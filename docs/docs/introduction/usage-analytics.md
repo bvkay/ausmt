@@ -292,8 +292,8 @@ export carries the reach figure, `networks_peak`; the browser and scripted split
 and `downloads_scripted`; the per-month label columns; unattributed downloads, `unattributed`; and the
 per-state request columns, `state_*`. The survey export carries each survey's country count and file
 and bundle split, `countries`, `files` and `bundles`, where `bundles` includes sets of other
-processing. The monthly export gives each download kind its own `kind_` column, so those downloads
-read as `kind_processing`. The country export carries each country's `requests`, `api` and
+processing. The monthly export gives each download kind its own `kind_*` column, sets of other
+processing included. The country export carries each country's `requests`, `api` and
 `download_bytes`.
 
 Four figures the earlier screen showed are kept in `stats.json` only, and are neither shown nor
