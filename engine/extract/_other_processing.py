@@ -36,6 +36,7 @@ import datetime as _dt
 import hashlib
 import io
 import re
+import unicodedata
 import zipfile
 from pathlib import Path, PurePath
 from typing import NamedTuple
@@ -51,6 +52,11 @@ _ID_RE = re.compile(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z")
 ID_MAX_LEN = 40
 LABEL_MAX_LEN = 80
 NOT_STATED = "not stated"
+RESERVED_WORD = "processing"
+# Unicode categories a text field may not carry: control characters and the line and paragraph
+# separators. A one-line field is printed on one line of README.txt and of the page; attribution
+# and note may break with a line feed and nothing else.
+_UNPRINTED = ("Cc", "Zl", "Zp")
 _DATE_RE = re.compile(r"\A(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\Z")
 
 _REQUIRED = ("id", "label", "processed_by", "attribution", "files_written", "software", "source",
@@ -105,10 +111,17 @@ def bundle_folder(slug: str, set_id: str) -> str:
     return f"{slug}-processing-{set_id}"
 
 
-def _text(entry: dict, key: str, where: str, max_len: int | None = None) -> str:
+def _text(entry: dict, key: str, where: str, max_len: int | None = None,
+          multiline: bool = False) -> str:
     value = entry.get(key)
     if not isinstance(value, str) or not value.strip():
         raise _Refused(f"{where}: `{key}` must be non-empty text")
+    bad = next((c for c in value if unicodedata.category(c) in _UNPRINTED
+                and not (multiline and c == "\n")), None)
+    if bad is not None:
+        why = "only a line feed may break it" if multiline else "it is printed on one line"
+        raise _Refused(f"{where}: `{key}` carries a control character or a line or paragraph "
+                       f"separator (U+{ord(bad):04X}); {why}")
     value = value.strip()
     if max_len is not None and len(value) > max_len:
         raise _Refused(f"{where}: `{key}` is {len(value)} characters; at most {max_len}")
@@ -190,18 +203,19 @@ def _entry(raw, index: int) -> SetEntry:
         raise _Refused(f"{where} lacks {', '.join(missing)}")
     set_id = raw["id"]
     if (not isinstance(set_id, str) or not _ID_RE.match(set_id) or len(set_id) > ID_MAX_LEN
-            or "-processing-" in set_id):
+            or RESERVED_WORD in set_id.split("-")):
         raise _Refused(f"{where}: `id` must match [a-z0-9]+(-[a-z0-9]+)*, be at most {ID_MAX_LEN} "
-                       f"characters and not contain '-processing-'")
+                       f"characters and not have '{RESERVED_WORD}' as one of its hyphen-separated "
+                       f"words, so that a bundle name splits at '-processing-' one way only")
     return SetEntry(
         id=set_id,
         label=_text(raw, "label", where, LABEL_MAX_LEN),
         processed_by=_text(raw, "processed_by", where),
-        attribution=_text(raw, "attribution", where),
+        attribution=_text(raw, "attribution", where, multiline=True),
         files_written=_files_written(_text(raw, "files_written", where), where),
         software=_text(raw, "software", where),
         source=_source(raw["source"], where),
-        note=_text(raw, "note", where),
+        note=_text(raw, "note", where, multiline=True),
         formats=_formats(raw["formats"], where),
         stations=_stations(raw["stations"], where),
     )
@@ -237,8 +251,9 @@ def _check_folder(pkg_dir: Path, entry: SetEntry) -> None:
 
 
 def _strict_loader(yaml):
-    """A SafeLoader that refuses a key repeated within one mapping. PyYAML keeps the last value of
-    a repeated key without a word, so a file mapped twice would join to whichever line came last."""
+    """A SafeLoader that refuses a key repeated within one mapping, and a merge key (<<). PyYAML
+    keeps the last value of a repeated key without a word, so a file mapped twice would join to
+    whichever line came last; a merge key is a second way to state a key that is already there."""
 
     class _Loader(yaml.SafeLoader):
         pass
@@ -246,6 +261,10 @@ def _strict_loader(yaml):
     def mapping(loader, node, deep=False):
         seen = set()
         for key_node, _value in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise _Refused(f"{SIDE_FILE} uses a YAML merge key (<<) (line "
+                               f"{key_node.start_mark.line + 1}); merge keys are not accepted: "
+                               f"write every key out")
             key = loader.construct_object(key_node, deep=deep)
             try:
                 repeated = key in seen
