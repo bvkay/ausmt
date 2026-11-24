@@ -3110,12 +3110,13 @@ def _set_lines():
 
 def test_a_set_of_other_processing_resolves_to_its_survey_under_its_own_kind():
     """A set row's url resolves to the survey LABEL its own survey's bundle rows carry (the row names
-    the survey by slug, and every per-survey map is keyed on the label), with the slug, the row's
-    format and the kind `processing`. FAILS IF the set url is not indexed, is credited to the slug as
-    if it were a second survey, or takes the kind of a whole-survey bundle."""
+    the survey by slug, and every per-survey map is keyed on the label), with the slug, the format of
+    the zip it is (`edi-zip` for a set of EDI files) and the kind `processing`. FAILS IF the set url
+    is not indexed, is credited to the slug as if it were a second survey, or takes the kind of a
+    whole-survey bundle."""
     rmap = AGG.build_reverse_map(_manifest_with_sets())
     assert rmap[_SET_URL] == {"survey": "CI Sample Survey", "station": None, "slug": "sample-survey",
-                              "format": "edi", "kind": "processing"}
+                              "format": "edi-zip", "kind": "processing"}
     assert AGG._served_survey_count(rmap) == AGG._served_survey_count(
         AGG.build_reverse_map(json.loads(_MANIFEST.read_text(encoding="utf-8"))))
 
@@ -3219,3 +3220,17 @@ def test_a_set_or_bundle_row_naming_its_survey_by_a_non_string_never_crashes():
         rmap = AGG.build_reverse_map(manifest)
         assert set(rmap) == {"bundles/odd-edi.zip"}
         assert rmap["bundles/odd-edi.zip"]["kind"] == "bundle"
+
+
+def test_a_set_download_counts_as_an_edi_zip_not_as_a_single_edi_file():
+    """In the format dimension a set of EDI files is a zip of EDIs, so its download counts under
+    `edi-zip` beside the survey's own EDI zip, and `edi` keeps meaning single station files only. The
+    kind still keeps the set apart from the survey's bundle. FAILS IF a set download is added to the
+    single-file `edi` count at any grain."""
+    stats = AGG.aggregate(None, _set_lines(), AGG.build_reverse_map(_manifest_with_sets()),
+                          AGG.GeoIP.load(_DBIP), _RUN)
+    assert stats["downloads"]["by_format"] == {"edi": 1, "edi-zip": 3}
+    assert stats["monthly"][-1]["formats"] == {"edi": 1, "edi-zip": 3}
+    daily = {d["date"]: d for d in stats["daily"]}
+    assert daily["2026-07-09"]["formats"] == {"edi-zip": 1}
+    assert stats["downloads"]["by_dataset"][_SET_URL]["format"] == "edi-zip"
