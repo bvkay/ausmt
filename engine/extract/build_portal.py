@@ -4468,8 +4468,9 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     other station of `published_ids` (every station id the survey publishes, served or not) is
     left out, and a row naming none of them refuses its set. Their occupation windows come from the runs the deferred station
     jobs carry, the same runs station.json publishes. Each built set appends one manifest row to
-    `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal and each left-out row
-    becomes one counted survey warning, so a set that failed never hides behind a green build."""
+    `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal, each left-out row
+    and each set not offered (no row left, so no bundle and no manifest row) becomes one counted
+    survey warning, so a set that failed never hides behind a green build."""
     entries, refusals = otherproc.load(pkgdir)
     if not entries and not refusals:
         return []
@@ -4488,6 +4489,14 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
                                   licence_url=otherproc.licence_url(cid), licensor=custodian,
                                   citation=otherproc.citation_of(meta, org, label))
         rows.append(otherproc.report_row(entry.id, res))
+        if res.not_offered:
+            print(f"  {slug}: other processing {entry.id} not offered: none of its stations is "
+                  f"served in this build", file=sys.stderr)
+            warnings.append(f"other processing {entry.id} not offered: none of its "
+                            f"{len(res.left_out)} station(s) is served in this build "
+                            f"[{', '.join(x['station'] for x in res.left_out[:8])}"
+                            f"{', ...' if len(res.left_out) > 8 else ''}]")
+            continue
         if res.left_out:
             warnings.append(f"other processing {entry.id}: {len(res.left_out)} station(s) left out, "
                             f"not served in this build "

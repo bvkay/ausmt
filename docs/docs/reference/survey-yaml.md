@@ -895,7 +895,8 @@ required except `source.item`, and an unknown key at any level fails.
 | A key given twice in one mapping refuses the whole file | A YAML reader keeps the last value of a repeated key without a word, so a file listed twice in `stations` would join to whichever line came last. |
 | A `stations` value the survey does not publish refuses the set | An id that is no station of the survey, served or not, is a wrong join rather than a withheld station, so no zip is written and the reason names each such value and its file. |
 | A row whose published station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
-| A set declared and not offered stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row, naming the set and the reason. |
+| A set with no served station is not offered | When every station a set maps is withheld or dropped in this build, no zip and no manifest row is written, and `build_report.json` and a survey warning say why. That is a state of the build, not a fault of the package, so withholding a station never stops a deploy. |
+| A set refused or missing stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row and is not a set with no served station, naming the set and the reason. |
 
 ---
 

@@ -545,7 +545,8 @@ def readme_text(entry: SetEntry, *, slug: str, survey: str, n_stations: int, lic
 
 class SetResult(NamedTuple):
     """What one set's build produced. `path` and `rel` are None when the set was not built, and
-    `refused` then says why. `left_out` and `failures` are report rows."""
+    `refused` then says why, or is None for a set not offered (`not_offered`). `left_out` and
+    `failures` are report rows."""
 
     id: str
     path: Path | None
@@ -554,6 +555,12 @@ class SetResult(NamedTuple):
     left_out: list
     failures: list
     refused: str | None
+
+    @property
+    def not_offered(self) -> bool:
+        """True for a set left with no row because none of its stations is served in this build: a
+        state of the build, not a fault of the package, so it is reported and never refused."""
+        return self.path is None and self.refused is None
 
 
 def _reader(path: Path):
@@ -572,7 +579,7 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
     the reader cannot read fails the whole set (no bundle), reported under its full path inside the
     package, which cannot collide with a published file's `<slug>/<file>` key. A row whose published
     station is not served is left out of the bundle and reported; a set left with no row is not
-    built."""
+    offered: no bundle, `refused` None and every row in `left_out`."""
     pkg_dir, out = Path(pkg_dir), Path(out)
     edi_dir = set_root(pkg_dir) / entry.id / "edi"
     zpath = out / "bundles" / bundle_name(slug, entry.id)
@@ -608,8 +615,7 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
         return SetResult(entry.id, None, None, [], left_out, failures,
                          f"the engine reader could not read {len(failures)} file(s) of the set")
     if not rows:
-        return SetResult(entry.id, None, None, [], left_out, failures,
-                         "none of the set's stations is served in this build")
+        return SetResult(entry.id, None, None, [], left_out, failures, None)
     folder = bundle_folder(slug, entry.id)
     readme = readme_text(entry, slug=slug, survey=survey, n_stations=len(rows), licence=licence,
                          licence_url=licence_url, licensor=licensor, citation=citation)

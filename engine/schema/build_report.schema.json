@@ -209,7 +209,7 @@
         },
         "other_processing": {
           "type": "array",
-          "description": "one row per set of other processing the package declares or carries a folder for (extract/_other_processing), written only for a served survey that has one: `bundle` is the set's EDI bundle, or null with `refused` saying why the set was not built. `failures` are the set files the engine reader could not read and `left_out` the rows whose published station this build did not serve, each keyed by the file's full path inside the package (<slug>/transfer_functions/other_processing/<id>/edi/<file>), never by <slug>/<file>, which names a published file. A set's files are never stations: none of them appears in stations_dropped or source_parse_failures. scripts/verify.py FAILs on a row with no bundle. Optional; absent for every survey without sets.",
+          "description": "one row per set of other processing the package declares or carries a folder for (extract/_other_processing), written only for a served survey that has one: `bundle` is the set's EDI bundle, or null with `refused` saying why the set was not built. A set NOT OFFERED, because every station its map names is withheld or dropped in this build, has `bundle` and `refused` both null, `stations` 0 and every row in `left_out`; that is a state of the build, not a fault of the package. `failures` are the set files the engine reader could not read and `left_out` the rows whose published station this build did not serve, each keyed by the file's full path inside the package (<slug>/transfer_functions/other_processing/<id>/edi/<file>), never by <slug>/<file>, which names a published file. A set's files are never stations: none of them appears in stations_dropped or source_parse_failures. scripts/verify.py FAILs on a row with no bundle and a `refused` reason, and passes a set not offered. Optional; absent for every survey without sets.",
           "items": {
             "type": "object",
             "required": ["id", "bundle", "stations", "left_out", "failures", "refused"],
@@ -236,7 +236,7 @@
                   "properties": {"file": {"type": "string"}, "error": {"type": "string"}, "message": {"type": "string"}}
                 }
               },
-              "refused": {"type": ["string", "null"], "description": "why the set was not built; null for a built set"}
+              "refused": {"type": ["string", "null"], "description": "why the set was not built; null for a built set and for a set not offered"}
             }
           }
         },

@@ -314,7 +314,8 @@ def test_a_station_not_served_is_left_out_and_reported(tmp_path):
     with zipfile.ZipFile(res.path) as z:
         assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A2.edi"]
     _e, none = _build(tmp_path, pkg, served={})
-    assert none.path is None and none.refused == "none of the set's stations is served in this build"
+    assert none.path is None and none.refused is None and none.not_offered
+    assert [x["station"] for x in none.left_out] == ["A1", "A2"]
     assert not (tmp_path / "out" / "bundles" / "op-fixture-processing-contractor-2018-edi.zip").exists()
 
 
@@ -332,7 +333,7 @@ def test_a_map_value_the_survey_does_not_publish_refuses_the_set(tmp_path):
     assert not zpath.exists()
     # A published station that this build does not serve is still left out, not refused.
     _e, res = _build(tmp_path, pkg, served={}, published={"A1", "A2", "ZZ9"})
-    assert res.refused == "none of the set's stations is served in this build"
+    assert res.refused is None and res.not_offered
     assert {x["station"] for x in res.left_out} == {"A2", "ZZ9"}
 
 

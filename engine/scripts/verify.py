@@ -517,6 +517,12 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
     without one FAILs, naming the set and the reason the build gave for not building it: a curator
     who committed a set must never find it silently absent from a green build.
 
+    The one exception is a set NOT OFFERED: every station its map names is withheld or dropped in
+    this build, so no row is left to bundle. That is a state of the build, not a fault of the
+    package (withholding a station must not stop every deploy), so it passes and is counted. A
+    build_report row says so with `bundle` and `refused` both null; the package alone says so
+    when no station its `stations` map names has a served EDI file row in the manifest.
+
     The declared sets come from build_report.json's per-survey `other_processing` rows, and, when
     `surveys_root` is given, ALSO from each served package's own other-processing.yaml and set
     folders, read by the engine's own loader: the second source does not depend on anything the
@@ -525,9 +531,13 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
     Returns (ok, lines)."""
     problems, published = _other_processing_problems(base_dir, man)
     reasons: dict = {}
+    not_offered: set = set()
     for slug, entry in sorted(((rep or {}).get("surveys") or {}).items()):
         for row in (entry.get("other_processing") or []) if isinstance(entry, dict) else []:
             key = (slug, row.get("id"))
+            if row.get("bundle") is None and row.get("refused") is None:
+                not_offered.add(key)
+                continue
             reasons[key] = row.get("refused") or ("the build reported a bundle that the manifest "
                                                   "does not list")
     declared = {k for k, why in reasons.items() if k not in published}
@@ -535,6 +545,7 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
         import build_portal as bp  # noqa: PLC0415  (the build's own slug rule)
         import _other_processing as otherproc  # noqa: PLC0415
         served = {r.get("slug") for r in man.get("bundles", []) if r.get("format") == "edi-zip"}
+        served_files = {r.get("ausmt_id") for r in man.get("files", []) if r.get("format") == "edi"}
         for d in sorted(surveys_root.iterdir()):
             sy = d / "survey.yaml"
             if not d.is_dir() or d.name.startswith("_") or not sy.exists():
@@ -545,19 +556,25 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
                 continue
             entries, refusals = otherproc.load(d)
             for e in entries:
-                if (slug, e.id) not in published:
-                    declared.add((slug, e.id))
-                    reasons.setdefault((slug, e.id), "the build recorded no row for it")
+                if (slug, e.id) in published:
+                    continue
+                if not any(f"au.{slug}.{sid}" in served_files for sid in e.stations.values()):
+                    not_offered.add((slug, e.id))
+                    continue
+                declared.add((slug, e.id))
+                reasons.setdefault((slug, e.id), "the build recorded no row for it")
             for r in refusals:
                 declared.add((slug, r["id"]))
                 reasons.setdefault((slug, r["id"]), r["reason"])
+    not_offered -= declared | published
     for slug, sid in sorted(declared, key=lambda k: (k[0], k[1] or "")):
         problems.append(f"{slug} set {sid or 'other-processing.yaml'} has no manifest row: "
                         f"{reasons.get((slug, sid))}")
     if problems:
         return False, [f"   other_processing: FAIL - {len(problems)} problem(s); never swap this "
                        f"build in."] + [f"      {p}" for p in problems[:20]]
-    return True, [f"   other_processing: PASS ({len(published)} set(s) published, each verified; no "
+    return True, [f"   other_processing: PASS ({len(published)} set(s) published, each verified; "
+                  f"{len(not_offered)} not offered, no station of theirs served in this build; no "
                   f"declared set without a row)"]
 
 

@@ -69,8 +69,8 @@ and the output is byte-identical to a build from before the flag existed.
    one EDI zip each, from `other-processing.yaml` and the set folders: the only code that reads them
    (see [Other processing](../data-model/survey-package.md#other-processing)). A set is written only
    beside the survey's own EDI zip, every set file is read with the engine reader, a set row whose
-   published station the build did not serve is left out, and a row naming no station the survey
-   publishes refuses its set. With
+   published station the build did not serve is left out, a set left with no row is not offered,
+   and a row naming no station the survey publishes refuses its set. With
    `--sitemap-base`, the same step also writes the tier-3 entity pages, their link-preview cards and
    `sitemap.xml`; every sitemap URL is reconciled against a page this build actually wrote, and a
    mismatch fails the build. See [Discoverability](discoverability.md) for the page kinds, the
@@ -79,7 +79,8 @@ and the output is byte-identical to a build from before the flag existed.
    curve-file gate (every catalogued survey has its `tf/<slug>.json` with one row per catalogue row,
    and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), the
    other-processing gate (every `other_processing` row's size, SHA-256 and zip layout, no url shared
-   with `files` or `bundles`, and no set a served survey declares without a row), plus the
+   with `files` or `bundles`, and no set a served survey declares without a row, except a set not
+   offered because none of its stations was served), plus the
    cache-independent consistency check of served XML against current survey.yaml, read off the digest
    sidecar.
 
@@ -229,13 +230,18 @@ and never the whole corpus; the verifier is what stops a build that lost a stati
 
 `other_processing` is written only for a served survey that declares a set of other processing or
 carries a set folder: one row per set, with the bundle it published, or `null` and the reason it was
-not built (`refused`). `failures` are the set files the engine reader could not read and `left_out`
+not built (`refused`). A set NOT OFFERED, because every station its map names is withheld or dropped
+in this build, has `bundle` and `refused` both `null`, `stations` 0 and every row in `left_out`.
+`failures` are the set files the engine reader could not read and `left_out`
 the rows whose station this build did not serve, each keyed by the file's full path inside the package
 (`<slug>/transfer_functions/other_processing/<id>/edi/<file>`), so a set file can never be mistaken
 for the published file of the same name. A set's files are never stations and never appear in
-`stations_dropped` or `source_parse_failures`. Each refusal and each left-out row is also a counted
-survey warning, and `scripts/verify.py` FAILS on a declared set with no manifest row, naming the set
-and the reason.
+`stations_dropped` or `source_parse_failures`. Each refusal, each left-out row and each set not
+offered is also a counted survey warning, and `scripts/verify.py` FAILS on a declared set with no
+manifest row, naming the set and the reason. A set not offered is a state of the build, not a fault
+of the package, so withholding a station never stops a deploy: verify passes it, from the report row
+or, with `--surveys`, when no station its map names has a served EDI file row in the manifest, and
+its PASS line counts the sets published and the sets not offered.
 
 ## The build log and its folds
 
