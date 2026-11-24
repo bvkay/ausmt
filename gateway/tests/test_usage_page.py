@@ -1455,6 +1455,22 @@ def test_month_table_columns_and_order(tmp_path):
                                          "11.0 MB"]
 
 
+def test_month_table_names_other_processing_only_when_a_month_counted_any(tmp_path):
+    """Downloads of sets of other processing are their own kind, so when any held month counted one
+    the month table gains an "Other processing" column after Bundles, and a month's split columns
+    account for every download it counted; with none counted the table keeps its eleven columns.
+    FAILS IF set downloads are in Downloads but in no split column, or a column of zeros is shown."""
+    doc = _full_stats()
+    doc["monthly"][-2]["kinds"]["processing"] = 4
+    months = sections(_get(tmp_path / "a", doc))["months"]
+    head = table_head(months)
+    assert head[5:7] == ["Bundles", "Other processing"] and len(head) == 12
+    rows = table_rows(months)
+    assert rows[1][6] == "4" and rows[0][6] == "0"
+    plain = sections(_get(tmp_path / "b", _full_stats()))["months"]
+    assert "Other processing" not in table_head(plain)
+
+
 def _month_caption(page: str) -> str:
     months = sections(page)["months"]
     return text(months.split('<p class="u-sub">', 1)[1]) if '<p class="u-sub">' in months else ""
