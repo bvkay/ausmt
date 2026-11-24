@@ -843,20 +843,21 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
     # A set of other processing names its survey by SLUG, while every per-survey map here is keyed on
     # the LABEL, so the label comes from the survey's own bundle rows. A row with no such bundle row,
     # or whose url a file or bundle row already holds, is not indexed: it can neither invent a survey
-    # the build did not serve nor override a published artifact. Only a non-empty string is a slug,
-    # so a malformed row is skipped rather than used as a dict key.
+    # the build did not serve nor override a published artifact. Only a non-empty string is a slug or
+    # a format, so a malformed row is skipped, and its download is unattributed, rather than used as a
+    # dict key that stops the fold of every other download.
     labels = {r["slug"]: r["survey"] for r in manifest.get("bundles") or []
               if isinstance(r, dict) and _nonempty_str(r.get("slug")) and r.get("survey")}
     for row in manifest.get("other_processing") or []:
-        if not isinstance(row, dict) or not _nonempty_str(row.get("survey")):
+        if (not isinstance(row, dict) or not _nonempty_str(row.get("survey"))
+                or not _nonempty_str(row.get("format"))):
             continue
         url = _norm_url(row.get("url"))
         survey = labels.get(row["survey"])
-        fmt = row.get("format")
+        fmt = row["format"]
         if url and survey and url not in out:
             out[url] = {"survey": survey, "station": None, "slug": row["survey"],
-                        "format": _SET_FORMAT.get(fmt, fmt) if isinstance(fmt, str) else fmt,
-                        "kind": _KIND_PROCESSING}
+                        "format": _SET_FORMAT.get(fmt, fmt), "kind": _KIND_PROCESSING}
     return out
 
 
