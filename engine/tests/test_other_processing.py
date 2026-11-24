@@ -42,7 +42,7 @@ SERVED = {"A1": {"latitude": -30.1, "longitude": 136.9, "elevation_m": 100.0,
           "A2": {"latitude": -30.2, "longitude": 137.0, "elevation_m": None,
                  "start": None, "end": None}}
 TEXT = dict(survey="Other Processing Fixture", licence="CC-BY-4.0",
-            licence_url="https://creativecommons.org/licenses/by/4.0/", licensor="AusMT CI",
+            licence_deed="https://creativecommons.org/licenses/by/4.0/", licensor="AusMT CI",
             citation="AusMT CI (n.d.). Other Processing Fixture.")
 
 

@@ -509,7 +509,7 @@ def citation_of(meta: dict, org: str, label: str) -> str:
 
 
 def readme_text(entry: SetEntry, *, slug: str, survey: str, n_stations: int, licence: str,
-                licence_url: str, licensor: str, citation: str) -> str:
+                licence_deed: str, licensor: str, citation: str) -> str:
     """README.txt: the entry's own text, then the statements that hold for every set, then the
     survey's licence and citation. Deterministic, so the zip stays reproducible."""
     src = entry.source
@@ -551,8 +551,8 @@ def readme_text(entry: SetEntry, *, slug: str, survey: str, n_stations: int, lic
               "Licence",
               "-------",
               f"Licence:     {licence}"]
-    if licence_url:
-        lines.append(f"Licence URL: {licence_url}")
+    if licence_deed:
+        lines.append(f"Licence URL: {licence_deed}")
     lines += [f"Licensor:    {licensor}",
               "",
               "Citation",
@@ -588,7 +588,7 @@ def _reader(path: Path):
 
 
 def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, published, survey: str,
-              licence: str, licence_url: str, licensor: str, citation: str,
+              licence: str, licence_deed: str, licensor: str, citation: str,
               read=_reader) -> SetResult:
     """Read every file of one set with the engine reader and write its bundle under out/bundles/.
 
@@ -637,7 +637,7 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
         return SetResult(entry.id, None, None, [], left_out, failures, None)
     folder = bundle_folder(slug, entry.id)
     readme = readme_text(entry, slug=slug, survey=survey, n_stations=len(rows), licence=licence,
-                         licence_url=licence_url, licensor=licensor, citation=citation)
+                         licence_deed=licence_deed, licensor=licensor, citation=citation)
     zpath.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         z.writestr(_zipinfo(f"{folder}/README.txt"), readme.encode("utf-8"))

@@ -62,8 +62,9 @@ software; the station count and the download link with its size, both from the s
 the station ids, each linked to its station page; the curator's note; and the source record, item
 and folder. The text fields come from the package's `other-processing.yaml` and are escaped like any
 other curator text; the station count, the size and the link come from what the build published, the
-set's manifest row, and the station ids are the stations the build served the set for. The set bundles stay out of the page's JSON-LD `distribution`, which lists
-the published processing only, and the section is the only part of the page a set changes. The
+set's manifest row, and the station ids are the stations the build served the set for. The set
+bundles stay out of the page's JSON-LD `distribution`, which lists the published processing only,
+and the section is the only part of the page a set changes. The
 portal's survey drawer carries one line, "Other processing on the survey page", linking to
 `/surveys/<slug>#other-processing`, for the same surveys.
 

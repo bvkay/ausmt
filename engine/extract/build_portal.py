@@ -4464,10 +4464,11 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     """Build one survey's sets of other processing (extract/_other_processing) and return its
     build_report rows, [] for a package that declares none.
 
-    `served_records` are the station records this build served an EDI for; a set row naming any
-    other station of `published_ids` (every station id the survey publishes, served or not) is
-    left out, and a row naming none of them refuses its set. Their occupation windows come from the runs the deferred station
-    jobs carry, the same runs station.json publishes. Each built set appends one manifest row to
+    `served_records` are the station records this build served an EDI for. A set row naming a
+    station of `published_ids` (every station id the survey publishes, served or not) that is not
+    among the served records is left out; a row naming an id outside `published_ids` refuses its
+    set. The served records' occupation windows come from the runs the deferred station jobs
+    carry, the same runs station.json publishes. Each built set appends one manifest row to
     `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal, each left-out row
     and each set not offered (no row left, so no bundle and no manifest row) becomes one counted
     survey warning, so a set that failed never hides behind a green build."""
@@ -4486,7 +4487,7 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     for entry in entries:
         res = otherproc.build_set(entry, pkgdir, slug, out, served, published=published_ids,
                                   survey=label, licence=cid,
-                                  licence_url=otherproc.licence_url(cid), licensor=custodian,
+                                  licence_deed=otherproc.licence_url(cid), licensor=custodian,
                                   citation=otherproc.citation_of(meta, org, label))
         rows.append(otherproc.report_row(entry.id, res))
         if res.not_offered:

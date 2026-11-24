@@ -1254,9 +1254,10 @@ def _other_processing_section(records, docs) -> str:
     """The survey page's "Other processing" section: one block per built set, from the page records
     extract/_other_processing.page_record() wrote, or "" for a survey with none.
 
-    Every field of a record is curator text from the side file and is escaped. The station count and
-    the size are the manifest row's, so the page states what the manifest offers. A station id links
-    to its station page through the served documents' own ausmt_id, never a re-derived one."""
+    The text fields of a record come from the side file; the station count, the size and the link
+    are the manifest row's and the station ids are the stations the build bundled, so the page
+    states what the manifest offers. Everything is escaped. A station id links to its station page
+    through the served documents' own ausmt_id, never a re-derived one."""
     if not records:
         return ""
     aid_of = {str(d.get("station")): d["ausmt_id"] for d in docs if d.get("ausmt_id")}
