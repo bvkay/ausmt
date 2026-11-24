@@ -3148,7 +3148,7 @@ def test_a_set_download_counts_for_its_survey_and_never_as_unattributed():
     assert arc["2026-07-09"]["by_kind"] == {"processing": 1}
     assert arc["2026-07-09"]["by_survey"]["CI Sample Survey"] == {
         "downloads": 1, "bytes": 4321, "files": 0, "bundles": 1}
-    assert arc["2026-07-09"]["unattributed"] == 0
+    assert "unattributed" not in arc["2026-07-09"] and "unattributed" not in arc["2026-07-10"]
 
 
 def test_a_released_copy_of_a_set_bundle_attributes_like_the_live_one():
