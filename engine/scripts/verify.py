@@ -465,6 +465,102 @@ def _check_stations_dropped(rep, allow_path: Path):
                   f"{allow_path.name}, which carries {len(allow)} entry(s))"]
 
 
+def _other_processing_problems(base_dir: Path, man) -> tuple[list, set]:
+    """Integrity and layout problems of the manifest's other_processing rows, and the set of
+    (survey slug, set id) they publish. A row's bytes are recomputed from the file; its url is its
+    own (never a bundles or files url, never another set's); and its zip holds exactly `stations`
+    EDI members plus README.txt and FILES.csv, all under the one top-level folder
+    `<slug>-processing-<id>/`."""
+    import zipfile  # noqa: PLC0415
+    problems, published = [], set()
+    rows = man.get("other_processing") or []
+    taken = {r.get("url") for r in man.get("files", []) + man.get("bundles", []) if r.get("url")}
+    seen = set()
+    for row in rows:
+        url, slug, sid = row.get("url"), row.get("survey"), row.get("id")
+        published.add((slug, sid))
+        if not url or url in seen:
+            problems.append(f"{slug}/{sid}: url {url!r} is missing or names another set's bundle")
+            continue
+        seen.add(url)
+        if url in taken:
+            problems.append(f"{slug}/{sid}: url {url} is also a files or bundles row")
+            continue
+        f = base_dir / url
+        if not f.is_file():
+            problems.append(f"{slug}/{sid}: {url} is absent from the build")
+            continue
+        data = f.read_bytes()
+        if row.get("size") != len(data) or row.get("sha256") != hashlib.sha256(data).hexdigest():
+            problems.append(f"{slug}/{sid}: {url} does not match its manifest size/sha256")
+            continue
+        folder = f"{slug}-processing-{sid}/"
+        try:
+            with zipfile.ZipFile(f) as z:
+                names = z.namelist()
+        except zipfile.BadZipFile:
+            problems.append(f"{slug}/{sid}: {url} is not a zip")
+            continue
+        edis = [n for n in names if n.startswith(folder) and "/" not in n[len(folder):]
+                and n.lower().endswith(".edi")]
+        expected = {folder + "README.txt", folder + "FILES.csv", *edis}
+        if (set(names) != expected or len(names) != len(expected)
+                or len(edis) != row.get("stations")):
+            problems.append(f"{slug}/{sid}: {url} does not hold exactly {row.get('stations')} EDI "
+                            f"member(s) plus README.txt and FILES.csv under {folder}")
+    return problems, published
+
+
+def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None = None):
+    """THE OTHER-PROCESSING GATE. Every other_processing row holds its integrity and layout
+    (_other_processing_problems), and every set a served survey declares has a row. A declared set
+    without one FAILs, naming the set and the reason the build gave for not building it: a curator
+    who committed a set must never find it silently absent from a green build.
+
+    The declared sets come from build_report.json's per-survey `other_processing` rows, and, when
+    `surveys_root` is given, ALSO from each served package's own other-processing.yaml and set
+    folders, read by the engine's own loader: the second source does not depend on anything the
+    build wrote. A survey is served when the manifest carries its edi-zip bundle row.
+
+    Returns (ok, lines)."""
+    problems, published = _other_processing_problems(base_dir, man)
+    reasons: dict = {}
+    for slug, entry in sorted(((rep or {}).get("surveys") or {}).items()):
+        for row in (entry.get("other_processing") or []) if isinstance(entry, dict) else []:
+            key = (slug, row.get("id"))
+            reasons[key] = row.get("refused") or ("the build reported a bundle that the manifest "
+                                                  "does not list")
+    declared = {k for k, why in reasons.items() if k not in published}
+    if surveys_root is not None and surveys_root.is_dir():
+        import build_portal as bp  # noqa: PLC0415  (the build's own slug rule)
+        import _other_processing as otherproc  # noqa: PLC0415
+        served = {r.get("slug") for r in man.get("bundles", []) if r.get("format") == "edi-zip"}
+        for d in sorted(surveys_root.iterdir()):
+            sy = d / "survey.yaml"
+            if not d.is_dir() or d.name.startswith("_") or not sy.exists():
+                continue
+            y = bp._read_yaml(sy)
+            slug = bp.safe_component(y.get("slug", d.name)) if isinstance(y, dict) else d.name
+            if slug not in served:
+                continue
+            entries, refusals = otherproc.load(d)
+            for e in entries:
+                if (slug, e.id) not in published:
+                    declared.add((slug, e.id))
+                    reasons.setdefault((slug, e.id), "the build recorded no row for it")
+            for r in refusals:
+                declared.add((slug, r["id"]))
+                reasons.setdefault((slug, r["id"]), r["reason"])
+    for slug, sid in sorted(declared, key=lambda k: (k[0], k[1] or "")):
+        problems.append(f"{slug} set {sid or 'other-processing.yaml'} has no manifest row: "
+                        f"{reasons.get((slug, sid))}")
+    if problems:
+        return False, [f"   other_processing: FAIL - {len(problems)} problem(s); never swap this "
+                       f"build in."] + [f"      {p}" for p in problems[:20]]
+    return True, [f"   other_processing: PASS ({len(published)} set(s) published, each verified; no "
+                  f"declared set without a row)"]
+
+
 def _scan_nulls_and_empties(doc):
     """Every null and every empty array/object at any depth of one survey-metadata document (it
     defines no null at all); paths as '$.a.b[0]'."""
@@ -687,6 +783,10 @@ def _validate_data_dir(data_dir: Path, surveys_root: Path | None = None,
     for ln in sd_lines:
         print(ln)
     ok &= sd_ok
+    op_ok, op_lines = _check_other_processing(data_dir, man, rep, surveys_root)
+    for ln in op_lines:
+        print(ln)
+    ok &= op_ok
     sm_ok, sm_lines = _check_survey_metadata(data_dir, mtc, rep, jsonschema, sm_schema)
     for ln in sm_lines:
         print(ln)
@@ -806,6 +906,10 @@ def main(argv=None):
     for ln in sd_lines:
         print(ln)
     ok &= sd_ok
+    op_ok, op_lines = _check_other_processing(out, man, rep, Path(self_surveys))
+    for ln in op_lines:
+        print(ln)
+    ok &= op_ok
     sm_ok, sm_lines = _check_survey_metadata(out, mtc, rep, jsonschema, sm_schema)
     for ln in sm_lines:
         print(ln)
