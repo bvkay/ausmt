@@ -888,7 +888,19 @@ over several lines and carry nothing else of those.
 | `source.record`, `source.item`, `source.folder` | Where the files came from: the record, the download item, and the folder inside the download, with POSIX separators. `source.item` says something or is left out. |
 | `note` | The curator's note, plain text. |
 | `formats` | `[edi]`. Only EDI is built for a set; any other format is refused. |
-| `stations` | Bare file name in the set's `edi/` folder to the PUBLISHED station id: the id the survey serves, the `station_ids` map value where there is one and the file's `DATAID` otherwise. One file per station. Each value is quoted text where YAML would read it as a number or a date (`"101"`), with no space around it. A published file the build dropped counts under the id it would publish: its `station_ids` value, else its `DATAID`, and its file name only when it states no `DATAID`. |
+| `stations` | Bare file name in the set's `edi/` folder to the PUBLISHED station id, by the rule below. One file per station. Each value is a publishable id (letters, digits, `.`, `_` and `-` only, at most 96 characters, no `..`, no leading `.` or `-`), quoted text where YAML would read it as a number or a date (`"101"`), with no space around it. A row names the published id, never the label as written in the file. |
+
+The published station id of a published file is one rule for both gates and for every file, whether
+the engine reader can read it or not, so a file the build drops counts under the id it would publish:
+
+1. its `station_ids` map value, where the package declares one;
+2. else the id made from its `DATAID` line: the first line of the file that reads `DATAID = value`
+   with the value on that line (leading space and letter case ignored, space around `=` allowed,
+   surrounding double quotes dropped). From that label take the station of a Phoenix
+   remote-reference label `P=<station> R=<remote> (H)`, else the label itself. Then replace each
+   character outside `[A-Za-z0-9._-]` with `-`, collapse every `..` to `-`, and drop leading dots
+   and hyphens (`EX 01` is published as `EX-01`);
+3. else, for a file with no such line, its file stem under the same character rule.
 
 | Rule | Why it is that way |
 |---|---|
@@ -900,16 +912,20 @@ over several lines and carry nothing else of those.
 | A `stations` value the survey does not publish refuses the set | An id that is no station of the survey, served or not, is a wrong join rather than a withheld station, so no zip is written and the reason names each such value and its file. |
 | A row whose published station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
 | A set with no served station is not offered | When every station a set maps is withheld or dropped in this build, no zip and no manifest row is written, and `build_report.json` and a survey warning say why. That is a state of the build, not a fault of the package, so withholding a station never stops a deploy. |
-| A set refused or missing stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row and is not a set with no served station, naming the set and the reason. |
+| A set refused or missing stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row and is not a set with no served station, naming the set and the reason. It passes a set not offered only from its `build_report.json` row (`bundle` and `refused` both null), and only while no station that row leaves out has a served EDI file row in the manifest; with `--surveys`, also only while no station the package's own `stations` map names is served, and a set a served survey declares with no `build_report.json` row fails whatever its stations. |
 
 Some rules are applied by the surveys repository's validator alone, and the engine does not repeat
 them: each set file lies within 10 m of its mapped station with no other published station more than
 1 m nearer; `files_written` is a date from 1950 to today (the engine checks only that it is a
-calendar date); a set file's name ends in lower-case `.edi` (the engine also takes `.EDI`); and each
-set file has a `>FREQ` block and a non-empty `DATAID` (a file the engine reader refuses for any
-reason is found when the package is built, and refuses its set). The validator passes nothing the
-engine refuses, and its README (`ausmt-surveys/README.md`, section "Other processing") is the
-authority on what a package must satisfy.
+calendar date); a set file's name ends in lower-case `.edi` (the engine also takes `.EDI`);
+`source.folder` is a relative path with `/` separators and no `.`, `..` or empty segment (the
+engine refuses only a backslash or a leading `/`); and each set file has a `>FREQ` block and a
+non-empty `DATAID`. The two gates are held to one rule: the validator passes nothing the engine
+refuses, because an engine refusal stops the deploy at verify. The validator does not run the
+engine reader, so a file the reader refuses for any other reason is found only by building the
+package, and it refuses its set: build a package before it is merged. The validator's README
+(`ausmt-surveys/README.md`, section "Other processing") is the authority on what a package must
+satisfy.
 
 ---
 

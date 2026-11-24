@@ -464,7 +464,7 @@ byte-reproducible on the same terms as the survey EDI zip. Every member sits und
 | `file` | the member's name in this zip |
 | `source_path` | `<folder>/<original file name>` inside the source download |
 | `sha256`, `bytes` | of the file, identical to the member |
-| `label_in_file` | the file's `DATAID` as written. It is the custodian's label and not a join key: in a custodian's set it can equal another station's file name. Join on `station_id`. |
+| `label_in_file` | the file's `DATAID` as written: the value of the first `DATAID = value` line that holds one, surrounding double quotes dropped, blank where the file has none. It is the custodian's label and not a join key: in a custodian's set it can equal another station's file name. Join on `station_id`. |
 | `declared_rotation_deg` | the `ZROT` the file declares; blank where it declares none or more than one value |
 | `periods` | periods the engine reader reads from the file |
 | `removed_xy`, `removed_yx` | per mode, the periods where the file's apparent-resistivity or phase block carries the file's `EMPTY` value while that mode's impedance is a number: points the processor marked as removed that the impedance still carries. Blank where the file declares no `EMPTY` value. |

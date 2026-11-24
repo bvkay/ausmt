@@ -80,7 +80,8 @@ and the output is byte-identical to a build from before the flag existed.
    and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), the
    other-processing gate (every `other_processing` row's size, SHA-256 and zip layout, no url shared
    with `files` or `bundles`, and no set a served survey declares without a row, except a set not
-   offered because none of its stations was served), plus the
+   offered because none of its stations was served, which passes only from a `build_report.json`
+   row that no served station contradicts), plus the
    cache-independent consistency check of served XML against current survey.yaml, read off the digest
    sidecar.
 
@@ -236,12 +237,15 @@ in this build, has `bundle` and `refused` both `null`, `stations` 0 and every ro
 the rows whose station this build did not serve, each keyed by the file's full path inside the package
 (`<slug>/transfer_functions/other_processing/<id>/edi/<file>`), so a set file can never be mistaken
 for the published file of the same name. A set's files are never stations and never appear in
-`stations_dropped` or `source_parse_failures`. Each refusal, each left-out row and each set not
-offered is also a counted survey warning, and `scripts/verify.py` FAILS on a declared set with no
-manifest row, naming the set and the reason. A set not offered is a state of the build, not a fault
-of the package, so withholding a station never stops a deploy: verify passes it, from the report row
-or, with `--surveys`, when no station its map names has a served EDI file row in the manifest, and
-its PASS line counts the sets published and the sets not offered.
+`stations_dropped` or `source_parse_failures`. The build writes ONE counted survey warning per set
+that is refused, has rows left out, or is not offered, however many rows it leaves out (the row
+above lists them), and `scripts/verify.py` FAILS on a declared set with no manifest row, naming the
+set and the reason. A set not offered is a state of the build, not a fault of the package, so
+withholding a station never stops a deploy: verify passes it only from its report row (`bundle`
+and `refused` both `null`), and only while no station that row leaves out has a served EDI file row
+in the manifest; with `--surveys`, also only while no station the package's own `stations` map
+names is served, and a set a served survey declares with no report row fails whatever its
+stations. Its PASS line counts the sets published and the sets not offered.
 
 ## The build log and its folds
 
