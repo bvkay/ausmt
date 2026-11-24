@@ -1,7 +1,7 @@
 """A set of other processing with no served station is not offered, and that is not a fault.
 
 Pins, each over a real build written to disk and read back, in an open survey whose
-access.coordinate_overrides withholds station A1 and serves A2:
+access.coordinate_overrides withholds one of its two stations and serves the other:
   * a set whose every row maps to a withheld station is not offered: no bundle, no manifest row, a
     build_report row with bundle and refused both null, stations 0 and every row in left_out, and
     one counted survey warning that says the set is not offered and why;
