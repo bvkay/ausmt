@@ -840,14 +840,15 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
     # A set of other processing names its survey by SLUG, while every per-survey map here is keyed on
     # the LABEL, so the label comes from the survey's own bundle rows. A row with no such bundle row,
     # or whose url a file or bundle row already holds, is not indexed: it can neither invent a survey
-    # the build did not serve nor override a published artifact.
-    labels = {r.get("slug"): r.get("survey") for r in manifest.get("bundles") or []
-              if isinstance(r, dict) and r.get("slug") and r.get("survey")}
+    # the build did not serve nor override a published artifact. Only a non-empty string is a slug,
+    # so a malformed row is skipped rather than used as a dict key.
+    labels = {r["slug"]: r["survey"] for r in manifest.get("bundles") or []
+              if isinstance(r, dict) and _nonempty_str(r.get("slug")) and r.get("survey")}
     for row in manifest.get("other_processing") or []:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or not _nonempty_str(row.get("survey")):
             continue
         url = _norm_url(row.get("url"))
-        survey = labels.get(row.get("survey"))
+        survey = labels.get(row["survey"])
         if url and survey and url not in out:
             out[url] = {"survey": survey, "station": None, "slug": row.get("survey"),
                         "format": row.get("format"), "kind": _KIND_PROCESSING}
@@ -863,6 +864,10 @@ def _served_survey_count(reverse_map: dict[str, dict]) -> int:
     counting slugs would miss any survey whose rows are all files (a bundle row is where a slug lives),
     and could then render an absurd "3 of 2 served"."""
     return len({row.get("survey") for row in reverse_map.values() if row.get("survey")})
+
+
+def _nonempty_str(value) -> bool:
+    return isinstance(value, str) and bool(value)
 
 
 def _norm_url(url) -> str | None:
