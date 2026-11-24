@@ -110,6 +110,7 @@ function mfFileIndex(){
   _MF_IDX=ix;_MF_IDX_SRC=MANIFEST;return ix;}
 function artifactsFor(ausmt_id){return mfFileIndex().get(ausmt_id)||[];}
 function bundlesForSlug(slug){return slug?mfRows("bundles").filter(r=>r.slug===slug&&r.url):[];}
+function otherProcessingForSlug(slug){return slug?mfRows("other_processing").filter(r=>r&&r.survey===slug):[];}
 // ---- the time-series hand-off index ---------------------------------------------------------------
 // ts_access.json indexes the archive routes this deployment may hand a reader off to: {ausmt_id: {level
 // token: {bytes, url_path}}}. See docs: portal internals, data.js.

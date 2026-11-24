@@ -3764,6 +3764,20 @@ served. The MTH5 bundle holds TRANSFER FUNCTIONS ONLY (never time series), and t
 matching the engine's <slug>-tf.h5 filename.
 ```
 
+#### One line to the survey page's Other processing section ...
+
+```text
+One line to the survey page's Other processing section, only for a survey the manifest lists a set
+for. surveyOtherProcessingLine reads the manifest's other_processing rows (otherProcessingForSlug in
+data.js, keyed on the row's `survey`, which is the slug), the same manifest the survey drawer already
+loads for its bundle grid, so the line costs no request of its own and none on the map's first load.
+It sits under the Downloads grid and links to /surveys/<slug>#other-processing; the drawer offers no
+set itself, because the survey page is where each set's provenance, note and station list are stated
+beside its download. Before the manifest lands it renders nothing rather than a loading state: the
+line is an offer, and its absence claims nothing about the survey. When the manifest lands the open
+drawer re-renders (manifestLanded) and the line appears. Pinned by tests/test_other_processing_line.py.
+```
+
 #### ---- the survey DATA AT EVERY LEVEL tile grid ...
 
 ```text

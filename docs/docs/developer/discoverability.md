@@ -52,6 +52,20 @@ or curl command with the portal's own modules (`/src/fetchcmd.js`, `/src/fetchdi
 href is the SPA deep link `#/survey/<slug>?fetch=<level>`, which opens the same dialog, and the card
 also links the document itself as "Pointers file (JSON)".
 
+A survey that offers [other processing](../interoperability/api-reference.md#other-processing-of-a-survey)
+carries a section `<h2 id="other-processing">Other processing</h2>` directly after "Data and
+downloads", and only then: a survey whose manifest lists no set for it has no such section. A lead
+sentence says that the map, the curves and the station pages show the published processing and that
+the sets are offered as the custodian supplied them. Each set is one block, in the order its package
+lists it: the label; who processed it, with the evidence for that; when the files were written; the
+software; the station count and the download link with its size, both from the set's manifest row;
+the station ids, each linked to its station page; the curator's note; and the source record, item
+and folder. Every one of these comes from the package's `other-processing.yaml` and is escaped like
+any other curator text. The set bundles stay out of the page's JSON-LD `distribution`, which lists
+the published processing only, and the section is the only part of the page a set changes. The
+portal's survey drawer carries one line, "Other processing on the survey page", linking to
+`/surveys/<slug>#other-processing`, for the same surveys.
+
 The surveys hub can be searched, filtered and sorted in the browser. The page renders its controls
 hidden, with option lists drawn from the rows it lists and each card's facts as data attributes,
 and loads one script, `/src/surveys-hub.js`, at the end of the body to reveal and drive them; the

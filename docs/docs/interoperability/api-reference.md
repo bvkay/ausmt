@@ -439,6 +439,11 @@ and it is listed in the manifest's top-level `other_processing` list rather than
 | `sha256` | string, 64 hex | SHA-256 of the zip |
 | `stations` | integer | EDI files in the zip, one per published station |
 
+A survey's sets are described for a reader in the Other processing section of its survey page,
+`/surveys/<slug>#other-processing` ([what the section states](../developer/discoverability.md#the-pages-tier)),
+which the portal's survey drawer links to; the set bundles are not in that page's JSON-LD
+`distribution`.
+
 No `other_processing` url is ever also a `files` or `bundles` url. A set is offered only for a survey
 whose own EDI zip is served, and holds only stations whose EDI that build served. The zip is
 byte-reproducible on the same terms as the survey EDI zip. Every member sits under one top-level folder,

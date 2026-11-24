@@ -633,6 +633,9 @@ _CSS = """
   .lvlcover{margin:.2rem 0;font-size:.9rem}
   .lvlhost{margin:.15rem 0;font-size:.82rem;color:var(--muted)}
   .lvlact{margin:.45rem 0 .1rem;font-size:.9rem}
+  .opset dl{margin:.4rem 0}
+  .opattr{color:var(--muted);font-size:.85rem}
+  .opstations{font-size:.85rem;font-variant-numeric:tabular-nums}
   .tscroll{overflow-x:auto}
   .integrity{margin:.5rem 0 .1rem;font-size:.82rem}
   .integrity summary{cursor:pointer;color:var(--muted)}
@@ -1247,12 +1250,56 @@ def survey_dataset_stub(*, slug, base, title, kind, blurb, smeta):
                 **survey_dataset_fields(title=title, kind=kind, blurb=blurb, smeta=smeta))
 
 
+def _other_processing_section(records, docs) -> str:
+    """The survey page's "Other processing" section: one block per built set, from the page records
+    extract/_other_processing.page_record() wrote, or "" for a survey with none.
+
+    Every field of a record is curator text from the side file and is escaped. The station count and
+    the size are the manifest row's, so the page states what the manifest offers. A station id links
+    to its station page through the served documents' own ausmt_id, never a re-derived one."""
+    if not records:
+        return ""
+    aid_of = {str(d.get("station")): d["ausmt_id"] for d in docs if d.get("ausmt_id")}
+    blocks = []
+    for rec in records:
+        row = rec.get("row") or {}
+        src = rec.get("source") or {}
+        size = _fmt_bytes(row.get("size"))
+        n = row.get("stations")
+        stations = ", ".join(
+            f'<a href="/stations/{_e(aid_of[sid])}">{_e(sid)}</a>' if sid in aid_of else _e(sid)
+            for sid in rec.get("stations") or [])
+        source = " &#183; ".join(_e(src[k]) for k in ("record", "item", "folder") if src.get(k))
+        facts = (f"<dt>Processed by</dt><dd>{_e(rec.get('processed_by') or '')}"
+                 f'<br><span class="opattr">{_e(rec.get("attribution") or "")}</span></dd>'
+                 f"<dt>Files written</dt><dd>{_e(rec.get('files_written') or '')}</dd>"
+                 f"<dt>Software</dt><dd>{_e(rec.get('software') or '')}</dd>"
+                 f"<dt>Stations</dt><dd>{_plural(int(n), 'station') if n is not None else ''}</dd>")
+        blocks.append(
+            f'<div class="lvl opset"><div class="lvlhead">'
+            f'<span class="lvlname">{_e(rec.get("label") or rec.get("id") or "")}</span></div>'
+            f"<dl>{facts}</dl>"
+            f'<p class="lvlact"><a href="/data/{_e(row.get("url") or "")}">'
+            f"Download EDI bundle (.zip) &#8595;</a>{f' &#183; {size}' if size else ''}</p>"
+            f'<p class="opstations">{stations}</p>'
+            f'<p class="prose">{_e(rec.get("note") or "")}</p>'
+            f'<p class="lvlhost">Source: {source}</p></div>')
+    return ('<h2 id="other-processing">Other processing</h2>\n'
+            '<p class="prose">The map, the curves and the station pages show the published '
+            "processing of this survey. The sets below are other processing of some of its "
+            "stations, offered as the custodian supplied them, one EDI bundle per set.</p>\n"
+            + "\n".join(blocks) + "\n")
+
+
 def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_access,
-                base, extent=None, discovery=None, og_image=None) -> str:
+                base, extent=None, discovery=None, og_image=None, other_processing=None) -> str:
     """`og_image` is the absolute URL of the card the EMITTER has already written for this survey,
     or None for the portal's root card. It must never be derived from "is Pillow importable", which is
     a claim about the environment rather than about the file: a card whose write failed would leave the
-    page advertising it, and a link preview would then fetch a 404."""
+    page advertising it, and a link preview would then fetch a 404.
+
+    `other_processing` is this survey's page records of built sets of other processing. They render
+    their own section and never join the JSON-LD distribution, which lists the published processing."""
     smeta = smeta or {}
     # The DISPLAY title is the survey label (survey.yaml `name`), the string the portal's tree, cards
     # and recently-added strip print. The formal title (`project_name`) stays in the machine record
@@ -1692,7 +1739,8 @@ def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_acc
         f'<p class="crumb">{_e(kind_lead)} &#183; {_e(region)}'
         + (f" &#183; {_e(org)}" if org else "") + "</p>",
         coll_line, cite, embargo, lede, hero, stats,
-        about, downloads, table, provenance, pubs_html,
+        about, downloads, _other_processing_section(other_processing, docs), table, provenance,
+        pubs_html,
         '<h2 id="identifiers">Identifiers and provenance</h2>\n'
         f'<p><a href="/data/products/{_e(slug)}/survey-metadata.json">Machine-readable survey record</a>'
         ' &#183; catalogue schema <a href="/data/mtcat.schema.json">mtcat 2.0</a></p>',
@@ -3146,7 +3194,7 @@ def _og_hub_card(path, *, kind, title, lines, counts_line):
 
 def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collections,
                bundle_formats, survey_extent, survey_coll,
-               bundle_rows=None, ts_access=None, mtcat=None) -> int:
+               bundle_rows=None, ts_access=None, mtcat=None, other_processing=None) -> int:
     """Write every entity page under <out>/pages/ (and, when Pillow is importable, the per-survey
     link-preview cards under <out>/pages/og/ and the per-collection cards under
     <out>/pages/og/collections/). Inputs are the served documents and rollups the build already
@@ -3154,7 +3202,10 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
     must always agree, pinned in tests).
 
     Each card is written BEFORE the page that names it and the page is given the URL only once the
-    file is on disk, so a page can never advertise a card a failed write left missing."""
+    file is on disk, so a page can never advertise a card a failed write left missing.
+
+    `other_processing` is {survey slug: [page record]} for the sets of other processing this build
+    wrote; a survey absent from it renders no Other processing section."""
     base = base.rstrip("/")
     n = 0
     # The hub pages occupy pages/<kind>/index.html, so an entity id of "index" would silently
@@ -3255,7 +3306,8 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
                                base=base, extent=(survey_extent or {}).get(label),
                                og_image=og_image,
                                discovery={"stations": disc_stations.get(slug),
-                                          "survey": disc_survey.get(slug)})
+                                          "survey": disc_survey.get(slug)},
+                               other_processing=(other_processing or {}).get(slug))
         (sdir / f"{slug}.html").write_text(htmlpage, encoding="utf-8")
         n += 1
         # The hand-off document the page's cards fetch, beside the page and only where a card exists:
