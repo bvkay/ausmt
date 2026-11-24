@@ -3199,3 +3199,23 @@ def test_malformed_or_unjoinable_set_rows_never_override_or_invent_a_survey():
     rmap = AGG.build_reverse_map(manifest)
     assert rmap == AGG.build_reverse_map(json.loads(_MANIFEST.read_text(encoding="utf-8")))
     assert rmap["bundles/sample-survey-edi.zip"]["kind"] == "bundle"
+
+
+def test_a_set_or_bundle_row_naming_its_survey_by_a_non_string_never_crashes():
+    """A set row whose survey is a list or a mapping is not indexed, and a bundle row whose slug is a
+    list still resolves as a bundle while lending no label to any set, with or without an
+    `other_processing` list. FAILS IF any of these raises, or such a set row is credited."""
+    plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    base = AGG.build_reverse_map(plain)
+    for survey in (["sample-survey"], {"slug": "sample-survey"}):
+        bad = dict(plain, other_processing=[{"survey": survey, "id": "alt-2018", "format": "edi",
+                                             "url": _SET_URL}])
+        assert AGG.build_reverse_map(bad) == base
+    odd = {"bundles": [{"url": "bundles/odd-edi.zip", "survey": "Odd Survey", "slug": ["odd"],
+                        "format": "edi-zip"}]}
+    for manifest in (odd, dict(odd, other_processing=[
+            {"survey": "odd", "id": "alt", "format": "edi",
+             "url": "bundles/odd-processing-alt-edi.zip"}])):
+        rmap = AGG.build_reverse_map(manifest)
+        assert set(rmap) == {"bundles/odd-edi.zip"}
+        assert rmap["bundles/odd-edi.zip"]["kind"] == "bundle"
