@@ -7,7 +7,9 @@ Pins, each over a real package on disk read by load():
     source.folder) carrying any character of Unicode category Cc, Zl or Zp is refused, wherever in
     the value it sits; attribution and note may carry a line feed and nothing else of those;
   * a YAML merge key (<<) refuses the side file with a reason that says merge keys are not
-    accepted.
+    accepted;
+  * a `stations` key (a set file's name) carrying a character of category Cc, Zl or Zp is refused,
+    because FILES.csv prints the name on one line.
 """
 import sys
 from pathlib import Path

@@ -528,9 +528,9 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
     `surveys_root` is given, ALSO from each served package's own other-processing.yaml and set
     folders, read by the engine's own loader: the second source does not depend on anything the
     build wrote. There a not-offered set also fails when a station its own map names is served,
-    and a declared set with no build_report row fails whatever its stations, because that row is
-    the only record of why the build did not build it. A survey is served when the manifest
-    carries its edi-zip bundle row.
+    and a declared set with neither a manifest row nor a build_report row fails whatever its
+    stations, because that row is the only record of why the build did not build it. A survey is
+    served when the manifest carries its edi-zip bundle row.
 
     Returns (ok, lines)."""
     problems, published = _other_processing_problems(base_dir, man)

@@ -4440,10 +4440,11 @@ def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -
     """Every station id one survey publishes, served in this build or not: the id of each parsed
     station record, each station_ids map value, and for each file the build dropped the id it
     would publish, whether the reader read the file or not. That is its station_ids value where it
-    has one; else the id made from its DATAID line (otherproc.dataid_label, the label the parse
-    reads, then parse_dataid and safe_component, as a parsed file is named); else the name its drop
-    row gives, under safe_component. Only an EDI drop row is read for a label: an MTH5 drop row names
-    one record of a file that holds many, so its own name is the only id it states."""
+    has one; else the id made from its DATAID label (otherproc.dataid_label, the reading the parse
+    names a station by, then parse_dataid and safe_component, as a parsed file is named); else the
+    name its drop row gives, under safe_component, which also names a file that cannot be read
+    again. Only an EDI drop row is read for a label: an MTH5 drop row names one record of a file
+    that holds many, so its own name is the only id it states."""
     by_name = {Path(p).name: Path(p) for p in inputs}
     out = {r["id"] for (_p, r) in stations} | set(ids_map.values())
     for d in gate_report.get("stations_dropped", []):
@@ -4452,7 +4453,10 @@ def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -
         if sid is None:
             label = None
             if name.lower().endswith(".edi") and name in by_name:
-                label = otherproc.dataid_label(ep.read_norm(by_name[name]))
+                try:
+                    label = otherproc.dataid_label(ep.read_norm(by_name[name]))
+                except OSError:
+                    label = None
             sid = safe_component(cat.parse_dataid(label)[0] if label else d["station"])
         out.add(sid)
     return out

@@ -181,6 +181,9 @@ def _stations(raw, where: str) -> dict:
         if (not isinstance(name, str) or name != PurePath(name).name or "\\" in name
                 or name.startswith(".") or not name.lower().endswith(".edi")):
             raise _Refused(f"{where}: `stations` key {name!r} is not a bare .edi file name")
+        if any(unicodedata.category(c) in _UNPRINTED for c in name):
+            raise _Refused(f"{where}: `stations` key {name!r} carries a control character or a "
+                           f"line or paragraph separator; FILES.csv prints a file name on one line")
         if not isinstance(sid, str) or not station_id_is_safe(sid):
             raise _Refused(f"{where}: `stations` value for {name!r} is not a published station id")
         if sid in owner:
@@ -346,24 +349,14 @@ def load(pkg_dir) -> tuple[list, list]:
 
 # ---- the raw-text facts FILES.csv states about each set file --------------------------------------
 
-# A DATAID line with its value on the same line: [^\S\n] is the whitespace \s matches less the line
-# break, so an empty value never reads the next line as the label.
-_DATAID_LINE = re.compile(r"^DATAID[^\S\n]*=[^\S\n]*(.*?)[^\S\n]*$", re.MULTILINE | re.IGNORECASE)
-
-
 def dataid_label(text: str) -> str | None:
-    """The DATAID label of an EDI's text (latin-1 decoded): the value of the first line anywhere in
-    the text, normalised as the build normalises it, that reads DATAID = value with the value on
-    that line, letter case ignored, outer whitespace and surrounding double quotes dropped as the
-    catalogue's grab drops them; None where no such line holds a value. Where the first DATAID line
-    holds its value this is exactly what the build reads for a file it parses, so a file the reader
-    refuses, and FILES.csv's label_in_file, are named by the same text."""
-    import _ediparse as ep  # noqa: PLC0415  (the build's own normalisation; stdlib-only module)
-    for m in _DATAID_LINE.finditer(ep._norm(text)):
-        value = m.group(1).strip().strip('"')
-        if value:
-            return value
-    return None
+    """The DATAID label of an EDI's text (latin-1 decoded), read by the one function the build's
+    parse names a station by: the catalogue's grab over the text as the build normalises it. A file
+    the build drops, and FILES.csv's label_in_file, are so named by the text that names a parsed
+    file, whatever the shape of the line. None where that reading finds no label."""
+    import _edi_catalog as cat  # noqa: PLC0415  (stdlib-only, as is the normalisation below)
+    import _ediparse as ep  # noqa: PLC0415
+    return cat.grab(ep._norm(text), "DATAID") or None
 
 
 def _head_value(lines: list, key: str):

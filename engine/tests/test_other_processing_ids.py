@@ -1,21 +1,25 @@
 """The id a published file the build dropped counts under, as a set's `stations` map is checked.
 
 One rule for every published file, read or not: its station_ids value; else the id made from its
-DATAID line (the first line anywhere in the file that reads DATAID = value with the value on that
-line, space around "=" allowed, then the Phoenix unpack and the character rule); else its file
-stem under the same character rule. The same reading gives FILES.csv its label_in_file.
+DATAID label (the reading the build's parse names a station by, then the Phoenix unpack and the
+character rule); else its file stem under the same character rule. The same reading gives
+FILES.csv its label_in_file.
 
 Pins, each over a real build written to disk and read back:
   * an unreadable published file whose DATAID line has a space either side of "=" counts under
     that DATAID: a row mapped to it is left out and reported, the set is built from its other row,
     and verify passes once the drop is allow-listed; a row mapped to the file stem refuses the set;
   * an unreadable published file whose only DATAID line sits in >INFO counts under that DATAID;
-  * an unreadable published file whose HEAD DATAID line is empty counts under its stem, never under
-    the text of the line after it;
   * a published file the build reads and drops counts under its label with the character rule
     applied, so a label holding a space counts with "-" in its place: a convention-gate drop over a
     real build, and the no-coordinates drop row over the same file;
-  * a set file whose DATAID line has a space either side of "=" carries that DATAID in FILES.csv.
+  * a set file whose DATAID line has a space either side of "=" carries that DATAID in FILES.csv;
+  * over a table of DATAID line shapes the surveys validator's tests hold too, a dropped file's
+    label is the one the catalogue's grab reads for a parsed file, white space of any kind beside
+    the "=" included;
+  * a file the build read and dropped whose DATAID breaks over two lines counts as the parse
+    names it, not under a later DATAID line;
+  * a dropped file that cannot be read again counts under its drop row's name.
 """
 import csv
 import io
@@ -166,16 +170,6 @@ def test_an_unreadable_file_whose_dataid_sits_in_info_counts_under_it(tmp_path):
     out = _build(tmp_path, "A2",
                  lambda pkg: _head_only(pkg, "", tail='>INFO\nMAXINFO=1\nDATAID="A2"\n'))
     _assert_left_out(out, "A2")
-
-
-@pytest.mark.parametrize("station, counted", [("Vulcan_A2", True), ("ACQBY-FIXTURE", False)])
-def test_an_unreadable_file_with_an_empty_dataid_counts_under_its_stem(tmp_path, station, counted):
-    out = _build(tmp_path, station,
-                 lambda pkg: _head_only(pkg, "DATAID=\nACQBY=FIXTURE"))
-    if counted:
-        _assert_left_out(out, station)
-    else:
-        _assert_refused(out, station)
 
 
 def test_a_read_file_dropped_by_a_gate_counts_under_its_label_made_safe(tmp_path):

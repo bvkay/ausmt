@@ -244,8 +244,8 @@ set and the reason. A set not offered is a state of the build, not a fault of th
 withholding a station never stops a deploy: verify passes it only from its report row (`bundle`
 and `refused` both `null`), and only while no station that row leaves out has a served EDI file row
 in the manifest; with `--surveys`, also only while no station the package's own `stations` map
-names is served, and a set a served survey declares with no report row fails whatever its
-stations. Its PASS line counts the sets published and the sets not offered.
+names is served, and a set a served survey declares with neither a manifest row nor a report row
+fails whatever its stations. Its PASS line counts the sets published and the sets not offered.
 
 ## The build log and its folds
 
