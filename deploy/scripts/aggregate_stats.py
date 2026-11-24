@@ -848,7 +848,10 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
     # dict key that stops the fold of every other download.
     labels = {r["slug"]: r["survey"] for r in manifest.get("bundles") or []
               if isinstance(r, dict) and _nonempty_str(r.get("slug")) and r.get("survey")}
-    for row in manifest.get("other_processing") or []:
+    # Only a list carries sets: any other value is read as no sets, never iterated, so a malformed
+    # manifest cannot stop the fold of the downloads it does describe.
+    sets = manifest.get("other_processing")
+    for row in sets if isinstance(sets, list) else []:
         if (not isinstance(row, dict) or not _nonempty_str(row.get("survey"))
                 or not _nonempty_str(row.get("format"))):
             continue
