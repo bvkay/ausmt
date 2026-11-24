@@ -858,7 +858,10 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
         url = _norm_url(row.get("url"))
         survey = labels.get(row["survey"])
         fmt = row["format"]
-        if url and survey and url not in out:
+        # A set is a zip in bundles/, so only a url of that shape is indexed: a url joined onto a
+        # non-empty base_url can never match a served request, exactly as for a bundle row. Of two set
+        # rows with one url the first is kept, so a later row can never re-attribute a download.
+        if url and _is_bundle_path(url) and survey and url not in out:
             out[url] = {"survey": survey, "station": None, "slug": row["survey"],
                         "format": _SET_FORMAT.get(fmt, fmt), "kind": _KIND_PROCESSING}
     return out
@@ -883,6 +886,13 @@ def _norm_url(url) -> str | None:
     if not isinstance(url, str) or not url:
         return None
     return url.replace("\\", "/").lstrip("/")
+
+
+def _is_bundle_path(url: str) -> bool:
+    """True for a normalised `bundles/<file>` url: the one place a bundle's file lives, and the key
+    _release_bundle_row builds to find a frozen release copy."""
+    parts = url.split("/")
+    return len(parts) == 2 and parts[0] == _RELEASE_BUNDLE_SEGMENT and bool(parts[1])
 
 
 def build_collection_map(mtcat: dict | None, reverse_map: dict[str, dict]) -> dict[str, str]:
