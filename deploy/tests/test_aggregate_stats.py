@@ -3254,6 +3254,40 @@ def test_an_other_processing_value_that_is_not_a_list_carries_no_sets():
     assert outcome == {repr(v): True for v in (7, True, row, _SET_URL, None)}
 
 
+def test_a_set_row_is_indexed_only_when_its_url_is_a_bundle_path():
+    """A set is a zip in bundles/, so a set row whose url is anywhere else (a station file folder, a
+    folder below bundles/, a url joined onto a non-empty base_url) is not indexed and its download is
+    unattributed. Under a base_url a set behaves as the survey's own bundles do: neither is credited.
+    Two set rows with one url resolve to the first. FAILS IF a set url outside bundles/<file> is
+    credited, or a later row with the same url replaces the first."""
+    plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    base = AGG.build_reverse_map(plain)
+    geoip = AGG.GeoIP.load(_DBIP)
+    for url in ("edi/sample-survey/alt-2018.zip", "bundles/alt/sample-survey-alt-2018-edi.zip"):
+        manifest = _manifest_with_sets({"survey": "sample-survey", "id": "alt-2018",
+                                        "format": "edi", "url": url})
+        assert AGG.build_reverse_map(manifest) == base, url
+        stats = AGG.aggregate(None, [_line("/data/" + url, "192.0.2.9", size=4321)],
+                              AGG.build_reverse_map(manifest), geoip, _RUN)
+        assert stats["totals"]["unattributed"] == 1 and stats["downloads"]["by_kind"] == {}, url
+
+    root = "https://198.51.100.20/data/"
+    joined = dict(plain, base_url=root,
+                  bundles=[dict(r, url=root + r["url"]) for r in plain["bundles"]],
+                  other_processing=[{"survey": "sample-survey", "id": "alt-2018", "format": "edi",
+                                     "url": root + _SET_URL}])
+    rmap = AGG.build_reverse_map(joined)
+    assert all(r["kind"] != "processing" for r in rmap.values())
+    stats = AGG.aggregate(None, _set_lines()[1:3], rmap, geoip, _RUN)
+    assert stats["totals"]["unattributed"] == 2
+    assert "bundle" not in stats["downloads"]["by_kind"]
+    assert "processing" not in stats["downloads"]["by_kind"]
+
+    first, second = ({"survey": "sample-survey", "id": i, "format": f, "url": _SET_URL}
+                     for i, f in (("alt-2018", "edi"), ("alt-2019", "xml")))
+    assert AGG.build_reverse_map(_manifest_with_sets(first, second))[_SET_URL]["format"] == "edi-zip"
+
+
 def test_a_set_download_counts_as_an_edi_zip_not_as_a_single_edi_file():
     """In the format dimension a set of EDI files is a zip of EDIs, so its download counts under
     `edi-zip` beside the survey's own EDI zip, and `edi` keeps meaning single station files only. The
