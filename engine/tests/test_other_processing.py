@@ -5,13 +5,16 @@ Pins, each over real files on disk:
   * the engine refuses every shape the package contract forbids, per set where the fault is one
     set's and for the whole side file where it is the file's, with a message that names the fault;
     a set declaring any format but edi is refused with a message that says only EDI is built;
+    a side file that repeats a key in one mapping is refused whole, since the last value would win
+    unseen;
   * the raw-text facts FILES.csv states (DATAID as written, the declared ZROT, the removed points
     per mode) are what the file carries;
   * the bundle: every member under `<slug>-processing-<id>/`, README.txt and FILES.csv first, then
     one `<published id>.edi` per station holding the set file's bytes unchanged, the members written
     with the survey EDI zip's convention, and an unchanged input giving an unchanged sha256;
   * a file the engine reader cannot read fails that set only, keyed by its full path inside the
-    package; a station not served is left out and reported.
+    package; a published station not served is left out and reported, and a map value that names
+    no published station of the survey refuses the whole set.
 """
 import csv
 import hashlib
@@ -155,6 +158,25 @@ def test_whole_file_faults_refuse_every_set(tmp_path):
         assert any(r["id"] is None and words in r["reason"] for r in refusals), refusals
 
 
+def test_a_side_file_that_repeats_a_key_is_refused_whole(tmp_path):
+    base = fx.SIDE_YAML.format(set_id="contractor-2018")
+    cases = (
+        ("stations", base.replace('      "Vulcan_A1.edi": A2',
+                                  '      "Vulcan_A1.edi": A1\n      "Vulcan_A1.edi": A2'),
+         "'Vulcan_A1.edi'"),
+        ("label", base.replace("    label: Contractor processing, fixture",
+                               "    label: Contractor processing, fixture\n    label: Other label"),
+         "'label'"),
+    )
+    for name, text, key in cases:
+        pkg = fx.make_package(tmp_path / name, side=text)
+        entries, refusals = op.load(pkg)
+        assert entries == [], name
+        whole = [r for r in refusals if r["id"] is None]
+        assert len(whole) == 1 and key in whole[0]["reason"] and "more than once" in whole[0]["reason"], \
+            refusals
+
+
 def test_a_set_id_declared_twice_refuses_both(tmp_path):
     pkg = _pkg(tmp_path)
     body = fx.SIDE_YAML.format(set_id="contractor-2018").split("\n", 1)[1]
@@ -208,9 +230,11 @@ def test_a_removed_point_needs_a_numeric_impedance_in_that_mode():
     assert op.edi_facts(text.encode("latin-1"))["removed_xy"] == SAMPLE_REMOVED + 2
 
 
-def _build(tmp_path, pkg, served=SERVED, read=None):
+def _build(tmp_path, pkg, served=SERVED, read=None, published=None):
     (entry,) = op.load(pkg)[0]
     kw = {} if read is None else {"read": read}
+    if published is not None:
+        kw["published"] = published
     return entry, op.build_set(entry, pkg, SLUG, tmp_path / "out", served, **TEXT, **kw)
 
 
@@ -293,6 +317,24 @@ def test_a_station_not_served_is_left_out_and_reported(tmp_path):
     _e, none = _build(tmp_path, pkg, served={})
     assert none.path is None and none.refused == "none of the set's stations is served in this build"
     assert not (tmp_path / "out" / "bundles" / "op-fixture-processing-contractor-2018-edi.zip").exists()
+
+
+def test_a_map_value_the_survey_does_not_publish_refuses_the_set(tmp_path):
+    side = fx.SIDE_YAML.format(set_id="contractor-2018").replace('"Vulcan_A2.edi": A1',
+                                                                  '"Vulcan_A2.edi": ZZ9')
+    pkg = _pkg(tmp_path, side=side)
+    zpath = tmp_path / "out" / "bundles" / "op-fixture-processing-contractor-2018-edi.zip"
+    zpath.parent.mkdir(parents=True)
+    zpath.write_bytes(b"left from an earlier build")
+    _e, res = _build(tmp_path, pkg, published=set(SERVED))
+    assert res.path is None and res.rel is None and res.stations == [] and res.left_out == []
+    assert res.refused == ("the stations map names 1 station(s) the survey does not publish: ZZ9 "
+                           "(from Vulcan_A2.edi)")
+    assert not zpath.exists()
+    # A published station that this build does not serve is still left out, not refused.
+    _e, res = _build(tmp_path, pkg, served={}, published={"A1", "A2", "ZZ9"})
+    assert res.refused == "none of the set's stations is served in this build"
+    assert {x["station"] for x in res.left_out} == {"A2", "ZZ9"}
 
 
 def test_the_manifest_row_states_the_bytes_written(tmp_path):

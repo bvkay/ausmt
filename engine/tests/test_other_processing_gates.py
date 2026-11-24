@@ -94,6 +94,25 @@ def test_verify_fails_a_declared_set_with_no_row_naming_it_and_why(refused):
             "1 file(s) of the set") in r.stdout, _line(r)
 
 
+def test_a_map_value_naming_no_station_of_the_survey_refuses_the_set(tmp_path):
+    side = fx.SIDE_YAML.format(set_id="contractor-2018").replace('"Vulcan_A2.edi": A1',
+                                                                  '"Vulcan_A2.edi": ZZ9')
+    fx.make_package(tmp_path / "s", side=side)
+    out = tmp_path / "out"
+    fx.build(tmp_path / "s", out)
+    assert not (out / ZIP).exists()
+    assert _json(out / "manifest.json")["other_processing"] == []
+    rep = _json(out / "build_report.json")["surveys"][SLUG]
+    (row,) = rep["other_processing"]
+    reason = ("the stations map names 1 station(s) the survey does not publish: ZZ9 "
+              "(from Vulcan_A2.edi)")
+    assert row["bundle"] is None and row["left_out"] == [] and row["refused"] == reason
+    assert f"other processing contractor-2018 NOT built: {reason}" in rep["warnings"]
+    r = _verify(out)
+    assert r.returncode == 1
+    assert f"op-fixture set contractor-2018 has no manifest row: {reason}" in r.stdout, _line(r)
+
+
 def test_verify_reads_the_side_file_itself_when_given_the_surveys_root(pair, tmp_path):
     import shutil
     _plain, with_set, _log = pair
