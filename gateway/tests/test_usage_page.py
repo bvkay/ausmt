@@ -1457,9 +1457,9 @@ def test_month_table_columns_and_order(tmp_path):
 
 def test_month_table_names_other_processing_only_when_a_month_counted_any(tmp_path):
     """Downloads of sets of other processing are their own kind, so when any held month counted one
-    the month table gains an "Other processing" column after Bundles, and a month's split columns
-    account for every download it counted; with none counted the table keeps its eleven columns.
-    FAILS IF set downloads are in Downloads but in no split column, or a column of zeros is shown."""
+    the month table gains an "Other processing" column after Bundles that shows each month's count
+    of them, 0 for a month with none; with none counted in any month the table keeps its eleven
+    columns. FAILS IF a month's set downloads are shown in no column, or a column of zeros is shown."""
     doc = _full_stats()
     doc["monthly"][-2]["kinds"]["processing"] = 4
     months = sections(_get(tmp_path / "a", doc))["months"]
