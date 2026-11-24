@@ -144,6 +144,9 @@ _DOWNLOAD_FAMILIES = ("edi", "xml", "h5", "bundles")
 # bundles, and files + bundles stays equal to the survey's counted downloads.
 _KIND_PROCESSING = "processing"
 _SPLIT_COUNTER = {"file": "files", "bundle": "bundles", _KIND_PROCESSING: "bundles"}
+# A set row names the format of its member files, but what is downloaded is a zip of them, so the
+# format dimension counts it beside the survey's own zip of that format, never as a single file.
+_SET_FORMAT = {"edi": "edi-zip"}
 
 _DATA_PREFIX = "/data/"
 _VISIT_PATH = "/data/catalogue.json"
@@ -849,9 +852,11 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
             continue
         url = _norm_url(row.get("url"))
         survey = labels.get(row["survey"])
+        fmt = row.get("format")
         if url and survey and url not in out:
-            out[url] = {"survey": survey, "station": None, "slug": row.get("survey"),
-                        "format": row.get("format"), "kind": _KIND_PROCESSING}
+            out[url] = {"survey": survey, "station": None, "slug": row["survey"],
+                        "format": _SET_FORMAT.get(fmt, fmt) if isinstance(fmt, str) else fmt,
+                        "kind": _KIND_PROCESSING}
     return out
 
 
