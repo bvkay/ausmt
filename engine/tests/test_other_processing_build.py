@@ -3,7 +3,7 @@
 Pins, each over a real build written to disk and read back:
   * A SET IS NEVER A SURVEY OR A STATION. The same package built with and without a set publishes
     the same bytes in every output, file for file, apart from the set's own bundle, its manifest
-    other_processing row and its build_report row. The set's files reuse the published file names
+    other_processing row, its build_report row and the survey page that offers it. The set's files reuse the published file names
     for the other station, so a walker that picked a set file up, or joined it by name, would show.
   * The bundle is written only beside the survey's own EDI zip: a survey whose EDIs are not
     served builds no set, and a set row whose station the coordinate gate withholds is left out.
@@ -86,7 +86,9 @@ def test_a_set_changes_no_published_output(pair):
     assert b - a == {ZIP}, sorted(b - a)
     assert a - b == set()
     differ = [rel for rel in sorted(a) if _comparable(plain, rel) != _comparable(with_set, rel)]
-    assert differ == [], differ
+    # The survey page offers the set in its own section; tests/test_other_processing_page.py pins
+    # what that section says and that nothing else on the page moves.
+    assert differ == [f"pages/surveys/{SLUG}.html"], differ
 
 
 def test_the_manifest_lists_the_set_outside_files_and_bundles(pair):
