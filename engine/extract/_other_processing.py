@@ -236,6 +236,31 @@ def _check_folder(pkg_dir: Path, entry: SetEntry) -> None:
                        f"{', '.join(absent[:8])}")
 
 
+def _strict_loader(yaml):
+    """A SafeLoader that refuses a key repeated within one mapping. PyYAML keeps the last value of
+    a repeated key without a word, so a file mapped twice would join to whichever line came last."""
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    def mapping(loader, node, deep=False):
+        seen = set()
+        for key_node, _value in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            try:
+                repeated = key in seen
+                seen.add(key)
+            except TypeError:  # an unhashable key; construct_mapping refuses it below
+                continue
+            if repeated:
+                raise _Refused(f"{SIDE_FILE} gives the key {key!r} more than once in one mapping "
+                               f"(line {key_node.start_mark.line + 1}); only one value can stand")
+        return loader.construct_mapping(node, deep=deep)
+
+    _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, mapping)
+    return _Loader
+
+
 def load(pkg_dir) -> tuple[list, list]:
     """(entries, refusals) for one package. `entries` are the sets that meet the package contract,
     in side-file order; `refusals` are [{"id": set id or None, "reason": text}] for every set (or
@@ -261,7 +286,10 @@ def load(pkg_dir) -> tuple[list, list]:
         refusals.append({"id": None, "reason": f"{SIDE_FILE} needs PyYAML to be read"})
         return [], refusals
     try:
-        doc = yaml.safe_load(side.read_text(encoding="utf-8"))
+        doc = yaml.load(side.read_text(encoding="utf-8"), Loader=_strict_loader(yaml))  # noqa: S506
+    except _Refused as e:
+        refusals.append({"id": None, "reason": str(e)})
+        return [], refusals
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
         refusals.append({"id": None, "reason": f"{SIDE_FILE} could not be read as YAML "
                                                f"({type(e).__name__})"})
@@ -521,18 +549,29 @@ def _reader(path: Path):
     return mtm.read_with_parse_facts(path)[0]
 
 
-def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, survey: str, licence: str,
-              licence_url: str, licensor: str, citation: str, read=_reader) -> SetResult:
+def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, published, survey: str,
+              licence: str, licence_url: str, licensor: str, citation: str,
+              read=_reader) -> SetResult:
     """Read every file of one set with the engine reader and write its bundle under out/bundles/.
 
-    `served` is published_station_facts() for the stations this build serves. A file the reader
-    cannot read fails the whole set (no bundle), reported under its full path inside the package,
-    which cannot collide with a published file's `<slug>/<file>` key. A row whose station is not
-    served is left out of the bundle and reported; a set left with no row is not built."""
+    `served` is published_station_facts() for the stations this build serves; `published` is every
+    station id the survey publishes, served in this build or not. A map value outside both is a
+    wrong join, not a withheld station, and refuses the whole set before any file is read. A file
+    the reader cannot read fails the whole set (no bundle), reported under its full path inside the
+    package, which cannot collide with a published file's `<slug>/<file>` key. A row whose published
+    station is not served is left out of the bundle and reported; a set left with no row is not
+    built."""
     pkg_dir, out = Path(pkg_dir), Path(out)
     edi_dir = set_root(pkg_dir) / entry.id / "edi"
     zpath = out / "bundles" / bundle_name(slug, entry.id)
     zpath.unlink(missing_ok=True)
+    known = set(published) | set(served)
+    stray = sorted((sid, name) for name, sid in entry.stations.items() if sid not in known)
+    if stray:
+        named = ", ".join(f"{sid} (from {name})" for sid, name in stray[:8])
+        return SetResult(entry.id, None, None, [], [], [],
+                         f"the stations map names {len(stray)} station(s) the survey does not "
+                         f"publish: {named}{', ...' if len(stray) > 8 else ''}")
     left_out, failures, rows = [], [], []
     for name, sid in sorted(entry.stations.items(), key=lambda kv: kv[1]):
         key = f"{slug}/{'/'.join(SET_DIR)}/{entry.id}/edi/{name}"

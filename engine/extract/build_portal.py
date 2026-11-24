@@ -4437,12 +4437,14 @@ def _emit_survey_edi_zip(served_edis, slug, out, license_txt=None):
 
 
 def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
-                           served_records, station_jobs, manifest_rows, sets_by_slug, warnings):
+                           served_records, published_ids, station_jobs, manifest_rows, sets_by_slug,
+                           warnings):
     """Build one survey's sets of other processing (extract/_other_processing) and return its
     build_report rows, [] for a package that declares none.
 
     `served_records` are the station records this build served an EDI for; a set row naming any
-    other station is left out. Their occupation windows come from the runs the deferred station
+    other station of `published_ids` (every station id the survey publishes, served or not) is
+    left out, and a row naming none of them refuses its set. Their occupation windows come from the runs the deferred station
     jobs carry, the same runs station.json publishes. Each built set appends one manifest row to
     `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal and each left-out row
     becomes one counted survey warning, so a set that failed never hides behind a green build."""
@@ -4459,7 +4461,8 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
               f"{r['reason']}", file=sys.stderr)
         warnings.append(f"other processing {r['id'] or otherproc.SIDE_FILE} NOT built: {r['reason']}")
     for entry in entries:
-        res = otherproc.build_set(entry, pkgdir, slug, out, served, survey=label, licence=cid,
+        res = otherproc.build_set(entry, pkgdir, slug, out, served, published=published_ids,
+                                  survey=label, licence=cid,
                                   licence_url=otherproc.licence_url(cid), licensor=custodian,
                                   citation=otherproc.citation_of(meta, org, label))
         rows.append(otherproc.report_row(entry.id, res))
@@ -6566,10 +6569,17 @@ def _main_build(argv=None):
             # Sets of other processing, after the survey's own bundles and only beside a written
             # survey EDI zip, so a set rides exactly the licence, access and coordinate gates the
             # survey's EDIs passed. A set row's station must be one this build served an EDI for.
+            # The survey's published ids also count the stations the gates dropped, under the id
+            # station_ids declares for the file, so a withheld station is left out and reported
+            # while an id the survey never publishes refuses the set.
             if _zpath and pkgdir:
+                _op_ids = getattr(_station_ids, "ids", None) or {}
+                _op_published = {r["id"] for (_p, r) in stations} | set(_op_ids.values()) | {
+                    stnids.override_for(_op_ids, _d.get("file") or "") or _d["station"]
+                    for _d in _gate_report.get("stations_dropped", [])}
                 _op_report = _emit_other_processing(
                     pkgdir, slug, label, out, meta, org, lic, _custodian, base_url,
-                    [r for (_p, r) in stations if r["ausmt_id"] in available_ids],
+                    [r for (_p, r) in stations if r["ausmt_id"] in available_ids], _op_published,
                     _station_product_jobs, manifest["other_processing"], other_processing_sets,
                     _survey_warnings)
 

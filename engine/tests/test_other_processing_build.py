@@ -144,8 +144,8 @@ def test_the_page_records_hold_what_a_page_needs(pair):
     records = [{"id": "A1", "ausmt_id": f"au.{SLUG}.A1", "lat": -30.1, "lon": 136.9, "elev_m": None},
                {"id": "A2", "ausmt_id": f"au.{SLUG}.A2", "lat": -30.2, "lon": 137.0, "elev_m": None}]
     rows = bp._emit_other_processing(pkg, SLUG, "Other Processing Fixture", out, {}, "AusMT CI",
-                                     "CC-BY-4.0", "AusMT CI", "", records, [], manifest_rows, sets,
-                                     warnings)
+                                     "CC-BY-4.0", "AusMT CI", "", records, {"A1", "A2"}, [],
+                                     manifest_rows, sets, warnings)
     assert rows[0]["bundle"] == ZIP and warnings == []
     (rec,) = sets[SLUG]
     assert rec["stations"] == ["A1", "A2"] and rec["row"] == manifest_rows[0]

@@ -230,12 +230,11 @@ def test_a_removed_point_needs_a_numeric_impedance_in_that_mode():
     assert op.edi_facts(text.encode("latin-1"))["removed_xy"] == SAMPLE_REMOVED + 2
 
 
-def _build(tmp_path, pkg, served=SERVED, read=None, published=None):
+def _build(tmp_path, pkg, served=SERVED, read=None, published=frozenset(SERVED)):
     (entry,) = op.load(pkg)[0]
     kw = {} if read is None else {"read": read}
-    if published is not None:
-        kw["published"] = published
-    return entry, op.build_set(entry, pkg, SLUG, tmp_path / "out", served, **TEXT, **kw)
+    return entry, op.build_set(entry, pkg, SLUG, tmp_path / "out", served, published=published,
+                               **TEXT, **kw)
 
 
 def test_the_bundle_layout_is_the_contract(tmp_path):

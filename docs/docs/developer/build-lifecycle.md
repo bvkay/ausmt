@@ -68,8 +68,9 @@ and the output is byte-identical to a build from before the flag existed.
    survey's own bundles, `extract/_other_processing.py` builds that survey's sets of other processing,
    one EDI zip each, from `other-processing.yaml` and the set folders: the only code that reads them
    (see [Other processing](../data-model/survey-package.md#other-processing)). A set is written only
-   beside the survey's own EDI zip, every set file is read with the engine reader, and a set row whose
-   station the build did not serve is left out. With
+   beside the survey's own EDI zip, every set file is read with the engine reader, a set row whose
+   published station the build did not serve is left out, and a row naming no station the survey
+   publishes refuses its set. With
    `--sitemap-base`, the same step also writes the tier-3 entity pages, their link-preview cards and
    `sitemap.xml`; every sitemap URL is reconciled against a page this build actually wrote, and a
    mismatch fails the build. See [Discoverability](discoverability.md) for the page kinds, the

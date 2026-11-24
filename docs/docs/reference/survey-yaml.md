@@ -892,7 +892,9 @@ required except `source.item`, and an unknown key at any level fails.
 | The set folder holds exactly `edi/`, and `edi/` exactly the files `stations` names | A stray file is bytes the build would not describe; a symlink is bytes from outside the package. |
 | The engine refuses a set that breaks these rules | The surveys repository's validator gates the file, and the engine still refuses such a set, reporting why in `build_report.json`, because it never trusts that the gate ran. |
 | A file the engine reader cannot read fails its set | No zip is written for the set. The file is reported under its full path inside the package, which a published file's name cannot collide with. |
-| A row whose station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
+| A key given twice in one mapping refuses the whole file | A YAML reader keeps the last value of a repeated key without a word, so a file listed twice in `stations` would join to whichever line came last. |
+| A `stations` value the survey does not publish refuses the set | An id that is no station of the survey, served or not, is a wrong join rather than a withheld station, so no zip is written and the reason names each such value and its file. |
+| A row whose published station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
 | A set declared and not offered stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row, naming the set and the reason. |
 
 ---
