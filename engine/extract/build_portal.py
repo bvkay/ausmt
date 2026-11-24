@@ -50,6 +50,7 @@ import _presence as presence        # noqa: E402  (the presence rule: mt_metadat
 import _runfacts as rfacts          # noqa: E402  (the six >INFO dialect extractors for run acquisition facts)
 import _runids as runids            # noqa: E402  (the persistent per-survey run-id store)
 import _runsheet as runsheet        # noqa: E402  (whitelist ingest of survey-declared run-metadata.csv)
+import _other_processing as otherproc  # noqa: E402  (sets of other processing, one EDI bundle per set)
 import _tsindex as tsindex          # noqa: E402  (the per-survey verified-resource register, read offline)
 import _tsproject as tsproject      # noqa: E402  (the ONE projection: flag/count/route from the register)
 import _stationcheck as stcheck     # noqa: E402  (station semantics beyond JSON Schema; shared with scripts/verify.py)
@@ -4435,6 +4436,48 @@ def _emit_survey_edi_zip(served_edis, slug, out, license_txt=None):
     return f"bundles/{slug}-edi.zip", zpath
 
 
+def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
+                           served_records, station_jobs, manifest_rows, sets_by_slug, warnings):
+    """Build one survey's sets of other processing (extract/_other_processing) and return its
+    build_report rows, [] for a package that declares none.
+
+    `served_records` are the station records this build served an EDI for; a set row naming any
+    other station is left out. Their occupation windows come from the runs the deferred station
+    jobs carry, the same runs station.json publishes. Each built set appends one manifest row to
+    `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal and each left-out row
+    becomes one counted survey warning, so a set that failed never hides behind a green build."""
+    entries, refusals = otherproc.load(pkgdir)
+    if not entries and not refusals:
+        return []
+    ids = {r["ausmt_id"] for r in served_records}
+    runs_by_id = {job[0]["id"]: job[11] for job in station_jobs if job[0]["ausmt_id"] in ids}
+    served = otherproc.published_station_facts(served_records, runs_by_id)
+    cid = canon_license(lic)
+    rows = [otherproc.report_row(r["id"], refused=r["reason"]) for r in refusals]
+    for r in refusals:
+        print(f"  {slug}: other processing {r['id'] or otherproc.SIDE_FILE} NOT built: "
+              f"{r['reason']}", file=sys.stderr)
+        warnings.append(f"other processing {r['id'] or otherproc.SIDE_FILE} NOT built: {r['reason']}")
+    for entry in entries:
+        res = otherproc.build_set(entry, pkgdir, slug, out, served, survey=label, licence=cid,
+                                  licence_url=otherproc.licence_url(cid), licensor=custodian,
+                                  citation=otherproc.citation_of(meta, org, label))
+        rows.append(otherproc.report_row(entry.id, res))
+        if res.left_out:
+            warnings.append(f"other processing {entry.id}: {len(res.left_out)} station(s) left out, "
+                            f"not served in this build "
+                            f"[{', '.join(x['station'] for x in res.left_out[:8])}"
+                            f"{', ...' if len(res.left_out) > 8 else ''}]")
+        if res.refused:
+            print(f"  {slug}: other processing {entry.id} NOT built: {res.refused}", file=sys.stderr)
+            warnings.append(f"other processing {entry.id} NOT built: {res.refused}")
+            continue
+        row = otherproc.manifest_row(slug, entry, res, url_for(res.rel, "repo", base_url))
+        manifest_rows.append(row)
+        sets_by_slug.setdefault(slug, []).append(otherproc.page_record(entry, res, row))
+    return rows
+
+
 def _emit_survey_xml_zip(xml_paths, slug, out, license_txt=None):
     """Pre-build a per-survey EMTF-XML zip (out/bundles/<slug>-xml.zip) from the survey's
     already-emitted canonical EMTF-XMLs — the exact byte-reproducible convention as _emit_survey_edi_zip
@@ -5810,7 +5853,11 @@ def _main_build(argv=None):
 
     all_stations, all_tf, all_sci = [], [], []
     # manifest: per-station artifacts (files) + per-survey bundles (bundles). Key-based, NOT positional.
-    surveys_meta, manifest = {}, {"files": [], "bundles": []}
+    # other_processing: one row per built set of other processing (outside files and bundles).
+    surveys_meta, manifest = {}, {"files": [], "bundles": [], "other_processing": []}
+    # {slug: [otherproc.page_record]} for every set this build published, in side-file order: what a
+    # page needs to describe a survey's other processing without reading the side file again.
+    other_processing_sets: dict = {}
     dropped_surveys = []   # (label, n_inputs, reason|None): a survey that validated but yielded 0
                            # stations (reason None), or LAYER 2 dropped for an unserialisable SMETA
                            # (reason set) — either way it never silently vanishes from the build log.
@@ -5934,6 +5981,7 @@ def _main_build(argv=None):
     for label, org, inputs, kind, meta, pkgdir, slug, _survey_digest in work:
         _survey_t0 = _time.perf_counter()   # build_report.json duration_seconds (wall time for this survey)
         _survey_warnings: list = []         # structured survey-scoped warnings for build_report.json
+        _op_report: list = []               # this survey's other-processing rows for build_report.json
         # The coordinate-access policy for THIS survey (side-channel from discover_work; ('exact', {})
         # for a survey with no policy field and for every --raw entry). Drives the per-station byte gate
         # at the copy/emit sites below AND the post-QC mask seam. ONE source for both.
@@ -6515,6 +6563,15 @@ def _main_build(argv=None):
                         # byte-reproducible), so the SAME LICENSE.txt instrument is written BESIDE it as a
                         # sidecar (bundles/<slug>-tf.LICENSE.txt). Identical bytes to the zip-internal LICENSE.txt.
                         (_hpath.parent / f"{slug}-tf.LICENSE.txt").write_text(_lic_txt, encoding="utf-8")
+            # Sets of other processing, after the survey's own bundles and only beside a written
+            # survey EDI zip, so a set rides exactly the licence, access and coordinate gates the
+            # survey's EDIs passed. A set row's station must be one this build served an EDI for.
+            if _zpath and pkgdir:
+                _op_report = _emit_other_processing(
+                    pkgdir, slug, label, out, meta, org, lic, _custodian, base_url,
+                    [r for (_p, r) in stations if r["ausmt_id"] in available_ids],
+                    _station_product_jobs, manifest["other_processing"], other_processing_sets,
+                    _survey_warnings)
 
         # ---- survey-level conditioning NOTICE (Deliverable 1) + build_report entry (Deliverable 2) ----
         # ONE line per DISTINCT conditioning note (not one near-identical line per station — the
@@ -6720,6 +6777,9 @@ def _main_build(argv=None):
             "source_integrity": {"checked": _integrity["checked"],
                                  "verified": _integrity["verified"],
                                  "mismatches": list(_integrity["mismatches"])},
+            # What each declared set of other processing published, or why it was not built.
+            # Written ONLY for a served survey that declares a set or carries a set folder.
+            **({"other_processing": _op_report} if _op_report else {}),
             # Same shared aggregation as the log lines above: [{note,count,stations|null,except|null}].
             "conditioning": conditioning_report(conditioning_notes),
             # Frame/convention notes, same aggregation shape as `conditioning`.
@@ -7129,7 +7189,11 @@ def _main_build(argv=None):
                     "files": manifest["files"], "bundles": manifest["bundles"],
                     # The per-survey curve files, listed for their integrity; they are display
                     # products rather than downloads, so generated_count does not count them.
-                    "curves": curve_rows}
+                    "curves": curve_rows,
+                    # Sets of other processing: downloads of a survey that are not its published
+                    # processing, so generated_count does not count them and no url repeats one
+                    # in bundles.
+                    "other_processing": manifest["other_processing"]}
     (out / "manifest.json").write_text(_jdump(manifest_doc, separators=(",", ":")), encoding="utf-8")
 
     # ---- MTCAT discovery/federation document (portal owns data; shared minimal metadata) ----

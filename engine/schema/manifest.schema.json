@@ -11,7 +11,8 @@
     "base_url": {"type": "string", "description": "URL prefix applied to artifact urls; '' = portal-relative"},
     "files": {"type": "array", "items": {"$ref": "#/definitions/file"}},
     "bundles": {"type": "array", "items": {"$ref": "#/definitions/bundle"}},
-    "curves": {"type": "array", "items": {"$ref": "#/definitions/curve"}, "description": "One row per survey's transfer-function curve file (tf/<slug>.json, the survey's tf.json rows in catalogue order), listed for integrity. Display products, not downloads: generated_count does not count them."}
+    "curves": {"type": "array", "items": {"$ref": "#/definitions/curve"}, "description": "One row per survey's transfer-function curve file (tf/<slug>.json, the survey's tf.json rows in catalogue order), listed for integrity. Display products, not downloads: generated_count does not count them."},
+    "other_processing": {"type": "array", "items": {"$ref": "#/definitions/other_processing"}, "description": "One row per set of other processing a served survey offers: the custodian's files of a processing other than the published one, as one EDI bundle per set. Not the survey's published processing, so outside files and bundles, not counted by generated_count, and no url here is also a files or bundles url."}
   },
   "definitions": {
     "file": {
@@ -48,6 +49,21 @@
         "canon_license": {"type": "string", "description": "C46: canonical (de-aliased, normalised) licence id of the raw license string"},
         "custodian": {"type": ["string", "null"], "description": "C46: custodian of record (attribution.custodian, else the organisation)"},
         "n_stations": {"type": "integer", "minimum": 0}
+      }
+    },
+    "other_processing": {
+      "type": "object",
+      "required": ["survey", "id", "label", "format", "url", "size", "sha256", "stations"],
+      "additionalProperties": false,
+      "properties": {
+        "survey": {"type": "string", "description": "the survey slug"},
+        "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "the set id from the package's other-processing.yaml"},
+        "label": {"type": "string", "description": "the set's display name"},
+        "format": {"enum": ["edi"]},
+        "url": {"type": "string", "description": "bundles/<slug>-processing-<id>-edi.zip, joined onto base_url"},
+        "size": {"type": "integer", "minimum": 0},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "stations": {"type": "integer", "minimum": 1, "description": "EDI members in the bundle, one per published station"}
       }
     },
     "curve": {
