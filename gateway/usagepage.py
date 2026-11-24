@@ -861,10 +861,14 @@ def _month_table(frame: _Frame) -> str:
         return ('<h2>Month by month</h2>'
                 '<p class="u-empty">No months yet; the first fills in at the next nightly count.</p>')
     stats = frame.stats
+    # Sets of other processing are their own kind; the column is shown only when a held month counted
+    # any, so the split columns of every month still account for all of its downloads.
+    processing = any(_m_kind(row, "processing") for row in frame.rows)
     head = "".join(f'<th scope="col">{name}</th>' for name in (
         "Month", "Visits", "Downloads", "Export files",
-        'Exports <span class="k">at least</span>', "Bundles", "Single files", "API", "Hand-offs",
-        "Countries", "Volume"))
+        'Exports <span class="k">at least</span>', "Bundles")
+        + (("Other processing",) if processing else ())
+        + ("Single files", "API", "Hand-offs", "Countries", "Volume"))
     body, unmeasured = [], False
     for row in reversed(frame.rows):
         month = row["month"]
@@ -879,6 +883,8 @@ def _month_table(frame: _Frame) -> str:
                  _nm(select[0] if select else None), _nm(select[1] if select else None),
                  _nm(_m_kind(row, "bundle")), _nm(_m_single(stats, row)), _nm(_m_api(row)),
                  _nm(_m_handoffs(row)), _nm(_m_countries(row)), _m_volume(row)]
+        if processing:
+            cells.insert(5, _nm(_m_kind(row, "processing")))
         unmeasured = unmeasured or _NOT_MEASURED in cells
         body.append(f'<tr><th scope="row">{_esc(label)}</th>'
                     + "".join(f"<td>{_esc(cell)}</td>" for cell in cells) + "</tr>")
