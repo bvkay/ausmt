@@ -272,7 +272,7 @@ def test_the_bundle_layout_is_the_contract(tmp_path):
                   "The map, the curves and the station pages show the published processing",
                   "Licence:     CC-BY-4.0", "Cite the survey as: AusMT CI (n.d.)"):
         assert words in readme, words
-    assert "—" not in readme and "–" not in readme
+    assert "\u2014" not in readme and "\u2013" not in readme
 
 
 def test_the_bundle_is_reproducible_and_follows_the_survey_zip_convention(tmp_path):
