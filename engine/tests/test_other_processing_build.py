@@ -1,0 +1,216 @@
+"""Sets of other processing through the corpus build.
+
+Pins, each over a real build written to disk and read back:
+  * A SET IS NEVER A SURVEY OR A STATION. The same package built with and without a set publishes
+    the same bytes in every output, file for file, apart from the set's own bundle, its manifest
+    other_processing row and its build_report row. The set's files reuse the published file names
+    for the other station, so a walker that picked a set file up, or joined it by name, would show.
+  * The bundle is written only beside the survey's own EDI zip: a survey whose EDIs are not
+    served builds no set, and a set row whose station the coordinate gate withholds is left out.
+  * A set the engine reader cannot read is not built, the build still exits 0, and the failure is
+    reported under the file's full path inside the package, apart from the published-file ledgers.
+  * The >INFO pre-flight over a package does not report a set's files.
+"""
+import hashlib
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("mt_metadata")
+
+HERE = Path(__file__).resolve().parent
+ENGINE = HERE.parent
+sys.path.insert(0, str(ENGINE / "extract"))
+sys.path.insert(0, str(ENGINE))
+sys.path.insert(0, str(HERE))
+
+import _other_processing as op  # noqa: E402
+import _otherproc_fixtures as fx  # noqa: E402
+
+SLUG = "op-fixture"
+ZIP = f"bundles/{SLUG}-processing-contractor-2018-edi.zip"
+SET_KEY = f"{SLUG}/transfer_functions/other_processing/contractor-2018/edi"
+# Keys whose values are the build clock or the build host, different between any two builds.
+VOLATILE = {"generated", "generated_at", "build_id", "peak_rss_mib", "peak_rss_child_max_mib",
+            "duration_seconds"}
+
+
+_build = fx.build
+_json = fx.read_json
+
+
+def _strip(node):
+    if isinstance(node, dict):
+        return {k: _strip(v) for k, v in node.items() if k not in VOLATILE}
+    if isinstance(node, list):
+        return [_strip(v) for v in node]
+    return node
+
+
+def _comparable(out: Path, rel: str):
+    """A file's content with the build clock removed, and the set's own rows removed from the two
+    documents that list them."""
+    path = out / rel
+    if not rel.endswith(".json"):
+        return path.read_bytes()
+    doc = _strip(_json(path))
+    if rel.endswith("manifest.json"):
+        doc.pop("other_processing", None)
+    if rel == "build_report.json":
+        for entry in doc.get("surveys", {}).values():
+            entry.pop("other_processing", None)
+    return doc
+
+
+@pytest.fixture(scope="module")
+def pair(tmp_path_factory):
+    """The same package built without and with the set."""
+    base = tmp_path_factory.mktemp("op-pair")
+    fx.make_package(base / "plain", with_set=False)
+    fx.make_package(base / "with")
+    _build(base / "plain", base / "out-plain")
+    log = _build(base / "with", base / "out-with")
+    return base / "out-plain", base / "out-with", log.stderr
+
+
+def _files(out: Path) -> set:
+    return {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+
+
+def test_a_set_changes_no_published_output(pair):
+    plain, with_set, _log = pair
+    a, b = _files(plain), _files(with_set)
+    assert b - a == {ZIP}, sorted(b - a)
+    assert a - b == set()
+    differ = [rel for rel in sorted(a) if _comparable(plain, rel) != _comparable(with_set, rel)]
+    assert differ == [], differ
+
+
+def test_the_manifest_lists_the_set_outside_files_and_bundles(pair):
+    plain, with_set, _log = pair
+    man, man0 = _json(with_set / "manifest.json"), _json(plain / "manifest.json")
+    assert man0["other_processing"] == []
+    (row,) = man["other_processing"]
+    data = (with_set / ZIP).read_bytes()
+    assert row == {"survey": SLUG, "id": "contractor-2018", "label": "Contractor processing, fixture",
+                   "format": "edi", "url": ZIP, "size": len(data),
+                   "sha256": hashlib.sha256(data).hexdigest(), "stations": 2}
+    assert man["generated_count"] == len(man["files"]) + len(man["bundles"]) == man0["generated_count"]
+    assert ZIP not in {r["url"] for r in man["files"] + man["bundles"]}
+    jsonschema = pytest.importorskip("jsonschema")
+    jsonschema.validate(man, _json(ENGINE / "schema" / "manifest.schema.json"))
+
+
+def test_the_bundle_carries_the_published_station_facts(pair):
+    _plain, with_set, _log = pair
+    import csv
+    import io
+    with zipfile.ZipFile(with_set / ZIP) as z:
+        rows = list(csv.DictReader(io.StringIO(
+            z.read(f"{SLUG}-processing-contractor-2018/FILES.csv").decode("utf-8"))))
+    cat = {r[0]: r for r in _json(with_set / "catalogue.json")}
+    st = _json(with_set / "products" / SLUG / "A1" / "station.json")
+    assert [r["station_id"] for r in rows] == ["A1", "A2"]
+    assert rows[0]["latitude"] == repr(cat["A1"][2]) and rows[0]["longitude"] == repr(cat["A1"][3])
+    (run,) = st["runs"]
+    assert (rows[0]["start"], rows[0]["end"]) == (run["time_period"]["start"],
+                                                  run["time_period"]["end"])
+    assert rows[1]["start"] == "" and rows[1]["end"] == ""
+
+
+def test_the_build_report_records_the_set(pair):
+    _plain, with_set, _log = pair
+    rep = _json(with_set / "build_report.json")
+    entry = rep["surveys"][SLUG]
+    assert entry["other_processing"] == [{"id": "contractor-2018", "bundle": ZIP, "stations": 2,
+                                          "left_out": [], "failures": [], "refused": None}]
+    assert entry["stations_dropped"] == [] and entry["source_parse_failures"] == []
+    jsonschema = pytest.importorskip("jsonschema")
+    jsonschema.validate(rep, _json(ENGINE / "schema" / "build_report.schema.json"))
+
+
+def test_the_page_records_hold_what_a_page_needs(pair):
+    """The in-build page records, through the function the build calls, over the same package."""
+    import build_portal as bp
+    plain, with_set, _log = pair
+    pkg = with_set.parent / "with" / SLUG
+    out = with_set.parent / "records"
+    manifest_rows, sets, warnings = [], {}, []
+    records = [{"id": "A1", "ausmt_id": f"au.{SLUG}.A1", "lat": -30.1, "lon": 136.9, "elev_m": None},
+               {"id": "A2", "ausmt_id": f"au.{SLUG}.A2", "lat": -30.2, "lon": 137.0, "elev_m": None}]
+    rows = bp._emit_other_processing(pkg, SLUG, "Other Processing Fixture", out, {}, "AusMT CI",
+                                     "CC-BY-4.0", "AusMT CI", "", records, [], manifest_rows, sets,
+                                     warnings)
+    assert rows[0]["bundle"] == ZIP and warnings == []
+    (rec,) = sets[SLUG]
+    assert rec["stations"] == ["A1", "A2"] and rec["row"] == manifest_rows[0]
+    for key in ("label", "processed_by", "attribution", "files_written", "software", "source", "note"):
+        assert rec[key], key
+
+
+def test_a_survey_whose_edis_are_not_served_builds_no_set(tmp_path):
+    cases = (("embargo", {"access": "{ level: embargoed, embargo_until: 2999-01-01 }"}, True),
+             ("licence", {"licence": "All rights reserved"}, True),
+             ("no-bundle-flag", {}, False))
+    for name, kw, bundle in cases:
+        root, out = tmp_path / name, tmp_path / f"out-{name}"
+        fx.make_package(root, **kw)
+        r = subprocess.run([sys.executable, "-m", "extract.build_portal", "--surveys", str(root),
+                            "--out", str(out), "--no-validate", *(["--bundle-edi"] if bundle else [])],
+                           cwd=str(ENGINE), capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        assert not (out / ZIP).exists(), name
+        assert _json(out / "manifest.json")["other_processing"] == [], name
+        assert "other_processing" not in _json(out / "build_report.json")["surveys"][SLUG], name
+
+
+def test_a_station_the_coordinate_gate_withholds_is_left_out(tmp_path):
+    root, out = tmp_path / "s", tmp_path / "out"
+    fx.make_package(root, access="{ level: open, coordinate_overrides: { A1: withheld } }")
+    _build(root, out)
+    (row,) = _json(out / "manifest.json")["other_processing"]
+    assert row["stations"] == 1
+    with zipfile.ZipFile(out / ZIP) as z:
+        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A2.edi"]
+    rep = _json(out / "build_report.json")["surveys"][SLUG]
+    (op_row,) = rep["other_processing"]
+    assert op_row["left_out"] == [{"file": f"{SET_KEY}/Vulcan_A2.edi", "station": "A1",
+                                   "reason": "the published station is not served in this build"}]
+    assert any("left out" in w and "A1" in w for w in rep["warnings"])
+
+
+@pytest.fixture(scope="module")
+def refused(tmp_path_factory):
+    base = tmp_path_factory.mktemp("op-refused")
+    pkg = fx.make_package(base / "s")
+    (op.set_root(pkg) / "contractor-2018" / "edi" / "Vulcan_A1.edi").write_bytes(b"not an edi\n")
+    _build(base / "s", base / "out")
+    return base
+
+
+def test_an_unreadable_set_file_fails_the_set_and_not_the_build(refused):
+    out = refused / "out"
+    assert not (out / ZIP).exists()
+    assert _json(out / "manifest.json")["other_processing"] == []
+    rep = _json(out / "build_report.json")["surveys"][SLUG]
+    (row,) = rep["other_processing"]
+    assert row["bundle"] is None and "could not read 1 file" in row["refused"]
+    assert [f["file"] for f in row["failures"]] == [f"{SET_KEY}/Vulcan_A1.edi"]
+    assert rep["source_parse_failures"] == [] and rep["stations_dropped"] == []
+    assert rep["stations_built"] == 2
+    assert any("other processing contractor-2018 NOT built" in w for w in rep["warnings"])
+
+
+def test_the_preflight_does_not_report_a_set_file(tmp_path):
+    import edi_preflight
+    pkg = fx.make_package(tmp_path)
+    report = edi_preflight.preflight_tree(pkg)
+    paths = sorted(f["path"] for f in report["findings"])
+    assert paths == ["transfer_functions/edi/Vulcan_A1.edi", "transfer_functions/edi/Vulcan_A2.edi"]
+    assert report["summary"]["files"] == 2
+    root_report = edi_preflight.preflight_tree(tmp_path)
+    assert all(not op.is_set_path(f["path"]) for f in root_report["findings"])
+    assert edi_preflight.SET_DIR == op.SET_DIR
