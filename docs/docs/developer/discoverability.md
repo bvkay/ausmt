@@ -60,8 +60,9 @@ the sets are offered as the custodian supplied them. Each set is one block, in t
 lists it: the label; who processed it, with the evidence for that; when the files were written; the
 software; the station count and the download link with its size, both from the set's manifest row;
 the station ids, each linked to its station page; the curator's note; and the source record, item
-and folder. Every one of these comes from the package's `other-processing.yaml` and is escaped like
-any other curator text. The set bundles stay out of the page's JSON-LD `distribution`, which lists
+and folder. The text fields come from the package's `other-processing.yaml` and are escaped like any
+other curator text; the station count, the size and the link come from what the build published, the
+set's manifest row, and the station ids are the stations the build served the set for. The set bundles stay out of the page's JSON-LD `distribution`, which lists
 the published processing only, and the section is the only part of the page a set changes. The
 portal's survey drawer carries one line, "Other processing on the survey page", linking to
 `/surveys/<slug>#other-processing`, for the same surveys.
