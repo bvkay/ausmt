@@ -445,8 +445,8 @@ which the portal's survey drawer links to; the set bundles are not in that page'
 `distribution`.
 
 No `other_processing` url is ever also a `files` or `bundles` url. A set is offered only for a survey
-whose own EDI zip is served, and holds only stations whose EDI that build served; a set none of whose
-stations that build served is not offered and has no row. The zip is
+whose own EDI zip is served, and holds only stations whose EDI that build served; a set none of
+whose stations that build served is not offered and has no row. The zip is
 byte-reproducible on the same terms as the survey EDI zip. Every member sits under one top-level folder,
 `<slug>-processing-<id>/`, so two zips unpacked together cannot overwrite each other:
 

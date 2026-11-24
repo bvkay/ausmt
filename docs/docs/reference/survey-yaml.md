@@ -872,8 +872,8 @@ other_processing:
 ```
 
 The file is one mapping with the single key `other_processing`, a non-empty list. Every key shown is
-required except `source.item`, and an unknown key at any level fails. Every text field is a string as
-YAML reads it and says something: a field of spaces is a missing field. `label`, `processed_by`,
+required except `source.item`, and an unknown key at any level fails. Every text field is a string
+as YAML reads it and says something: a field of spaces is a missing field. `label`, `processed_by`,
 `software`, `files_written` and the `source` fields are one line each, with no control character and
 no line or paragraph separator (Unicode categories Cc, Zl and Zp); `attribution` and `note` may run
 over several lines and carry nothing else of those.
