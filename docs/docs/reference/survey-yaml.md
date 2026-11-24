@@ -897,16 +897,21 @@ the engine reader can read it or not, so a file the build drops counts under the
 2. else the id made from its `DATAID` label, read as the build's parse reads it: the first line
    that starts with `DATAID` (leading space and letter case ignored) and is followed by `=` and a
    value, with white space of any kind allowed either side of the `=`. The value is the rest of
-   the line it starts on, with outer white space and surrounding double quotes dropped. From that
+   the line it starts on, with outer white space and surrounding double quotes dropped (white
+   space inside the quotes stays in the label, and the character rule below drops it). From that
    label take the station of a Phoenix remote-reference label `P=<station> R=<remote> (H)`, else
    the label itself. Then replace each character outside `[A-Za-z0-9._-]` with `-`, collapse every
    `..` to `-`, and drop leading dots and hyphens (`EX 01` is published as `EX-01`); an id left
    empty by this rule is published as `x`;
-3. else, for a file with no such label, its file stem under the same character rule.
+3. else, for a file with no such label, its file stem under the same character rule. A parsed
+   file in which the engine reader finds a station name where this reading finds no label is
+   published under the reader's name; the validator knows such a file by its stem alone, so a set
+   row cannot name it.
 
-White space of any kind includes a line break, so a `DATAID` line with nothing after its `=` is
-read on into the next line. The engine reader refuses a file whose `>HEAD` block has such a line,
-and the validator fails it, so no served station is named that way.
+White space of any kind includes a line break, so a `DATAID` line with no visible value after its
+`=` is read on into the next line. The validator fails a file, published or in a set, whose
+`>HEAD` block holds such a line (the engine reader refuses most of them), so a package that
+passes the validator serves no station named from its header that way.
 
 | Rule | Why it is that way |
 |---|---|
@@ -926,10 +931,11 @@ them: each set file lies within 10 m of its mapped station with no other publish
 calendar date); a set file's name ends in lower-case `.edi` (the engine also takes `.EDI`);
 `source.folder` is a relative path with `/` separators and no `.`, `..` or empty segment (the
 engine refuses only a backslash or a leading `/`); and each set file has a `>FREQ` block and no
-`DATAID` line without a value in its `>HEAD` block. The two gates are held to one rule: the validator passes nothing the engine
-refuses, because an engine refusal stops the deploy at verify. The validator does not run the
-engine reader, so a file the reader refuses for any other reason is found only by building the
-package, and it refuses its set: build a package before it is merged. The validator's README
+`DATAID` line without a visible value in its `>HEAD` block. The two gates are held to one rule:
+the validator passes nothing the engine refuses, because an engine refusal stops the deploy at
+verify. The validator does not run the engine reader, so a file the reader refuses for any other
+reason is found only by building the package, and it refuses its set: build a package before it
+is merged. The validator's README
 (`ausmt-surveys/README.md`, section "Other processing") is the authority on what a package must
 satisfy.
 

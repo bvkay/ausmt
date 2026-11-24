@@ -247,7 +247,8 @@ def test_a_dropped_file_whose_dataid_breaks_over_two_lines_counts_as_the_parse_n
     assert 'DATAID="A2"\n' in text and ">INFO\n" in text
     path.write_text(text.replace('DATAID="A2"\n', 'DATAID\n="A 2"\n')
                     .replace(">INFO\n", '>INFO\nDATAID="B3"\n', 1), encoding="latin-1")
-    report = {"stations_dropped": [{"station": "A 2", "file": path.name, "gate": "rotation-frame",
+    report = {"stations_dropped": [{"station": "Vulcan_A2", "file": path.name,
+                                    "gate": "rotation-frame",
                                     "reason": "the frame differs at every period"}]}
     assert bp._published_station_ids([], {}, report, [path]) == {"A-2"}
 
