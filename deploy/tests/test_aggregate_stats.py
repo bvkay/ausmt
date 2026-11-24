@@ -3238,6 +3238,22 @@ def test_a_set_row_whose_format_is_not_a_non_empty_string_is_not_indexed():
         assert AGG.aggregate(None, _set_lines(), rmap, geoip, _RUN) == expected, fmt
 
 
+def test_an_other_processing_value_that_is_not_a_list_carries_no_sets():
+    """A manifest whose `other_processing` value is a number, a boolean, a mapping (even one shaped
+    like a set row), a string or null carries no sets: the reverse map is the one a manifest without
+    the key gives, and nothing raises. FAILS IF any of the five shapes raises or indexes a set."""
+    plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    base = AGG.build_reverse_map(plain)
+    row = {"survey": "sample-survey", "id": "alt-2018", "format": "edi", "url": _SET_URL}
+    outcome = {}
+    for value in (7, True, row, _SET_URL, None):
+        try:
+            outcome[repr(value)] = AGG.build_reverse_map(dict(plain, other_processing=value)) == base
+        except Exception as exc:
+            outcome[repr(value)] = type(exc).__name__
+    assert outcome == {repr(v): True for v in (7, True, row, _SET_URL, None)}
+
+
 def test_a_set_download_counts_as_an_edi_zip_not_as_a_single_edi_file():
     """In the format dimension a set of EDI files is a zip of EDIs, so its download counts under
     `edi-zip` beside the survey's own EDI zip, and `edi` keeps meaning single station files only. The
