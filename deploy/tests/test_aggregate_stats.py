@@ -3222,6 +3222,22 @@ def test_a_set_or_bundle_row_naming_its_survey_by_a_non_string_never_crashes():
         assert rmap["bundles/odd-edi.zip"]["kind"] == "bundle"
 
 
+def test_a_set_row_whose_format_is_not_a_non_empty_string_is_not_indexed():
+    """A set row whose format is a list, a mapping, a number, null or an empty string is not indexed,
+    so its download is unattributed, as it is for a manifest without sets, and the fold of every other
+    download goes on. FAILS IF such a row is indexed, or its download raises or is credited."""
+    plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    base = AGG.build_reverse_map(plain)
+    geoip = AGG.GeoIP.load(_DBIP)
+    expected = AGG.aggregate(None, _set_lines(), base, geoip, _RUN)
+    for fmt in (["edi"], {"edi": "edi"}, 7, None, ""):
+        bad = dict(plain, other_processing=[{"survey": "sample-survey", "id": "alt-2018",
+                                             "format": fmt, "url": _SET_URL}])
+        rmap = AGG.build_reverse_map(bad)
+        assert rmap == base, fmt
+        assert AGG.aggregate(None, _set_lines(), rmap, geoip, _RUN) == expected, fmt
+
+
 def test_a_set_download_counts_as_an_edi_zip_not_as_a_single_edi_file():
     """In the format dimension a set of EDI files is a zip of EDIs, so its download counts under
     `edi-zip` beside the survey's own EDI zip, and `edi` keeps meaning single station files only. The
