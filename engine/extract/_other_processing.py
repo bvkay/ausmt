@@ -344,6 +344,26 @@ def load(pkg_dir) -> tuple[list, list]:
 
 # ---- the raw-text facts FILES.csv states about each set file --------------------------------------
 
+# A DATAID line with its value on the same line: [^\S\n] is the whitespace \s matches less the line
+# break, so an empty value never reads the next line as the label.
+_DATAID_LINE = re.compile(r"^DATAID[^\S\n]*=[^\S\n]*(.*?)[^\S\n]*$", re.MULTILINE | re.IGNORECASE)
+
+
+def dataid_label(text: str) -> str | None:
+    """The DATAID label of an EDI's text (latin-1 decoded): the value of the first line anywhere in
+    the text, normalised as the build normalises it, that reads DATAID = value with the value on
+    that line, letter case ignored, outer whitespace and surrounding double quotes dropped as the
+    catalogue's grab drops them; None where no such line holds a value. Where the first DATAID line
+    holds its value this is exactly what the build reads for a file it parses, so a file the reader
+    refuses, and FILES.csv's label_in_file, are named by the same text."""
+    import _ediparse as ep  # noqa: PLC0415  (the build's own normalisation; stdlib-only module)
+    for m in _DATAID_LINE.finditer(ep._norm(text)):
+        value = m.group(1).strip().strip('"')
+        if value:
+            return value
+    return None
+
+
 def _head_value(lines: list, key: str):
     """The value of `key=` in the >HEAD block, outer whitespace stripped and one pair of surrounding
     double quotes removed, the inside kept as written. None where the block does not carry it."""
@@ -363,18 +383,6 @@ def _head_value(lines: list, key: str):
                 value = value[1:-1]
             return value
     return None
-
-
-def head_dataid(path) -> str | None:
-    """The HEAD DATAID of the EDI at `path` as written (the value FILES.csv calls label_in_file),
-    None where the file carries none, carries an empty one, or cannot be read. It is the only id a
-    file the engine reader refuses can state, so the build names such a file's station by it."""
-    try:
-        raw = Path(path).read_bytes()
-    except OSError:
-        return None
-    lines = raw.decode("latin-1").replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    return _head_value(lines, "DATAID") or None
 
 
 def _number(token: str):
@@ -405,7 +413,7 @@ def edi_facts(raw: bytes) -> dict:
     """The raw-text facts of one EDI, read from the data section the engine reader publishes (the
     section of record, for a file that carries several):
 
-      * label_in_file: the HEAD DATAID as written;
+      * label_in_file: the DATAID label as written (dataid_label), None where the file has none;
       * declared_rotation_deg: the ZROT the file declares, None when absent or not one constant;
       * removed_xy / removed_yx: per mode, the periods where the apparent-resistivity or phase block
         carries the file's EMPTY value while both parts of that mode's impedance are numbers; None
@@ -436,7 +444,7 @@ def edi_facts(raw: bytes) -> dict:
                 n += 1
         return n
 
-    return {"label_in_file": _head_value(head, "DATAID"),
+    return {"label_in_file": dataid_label(raw.decode("latin-1")),
             "declared_rotation_deg": rotation,
             "removed_xy": removed("XY"), "removed_yx": removed("YX")}
 
