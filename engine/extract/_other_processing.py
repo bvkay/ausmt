@@ -57,7 +57,9 @@ RESERVED_WORD = "processing"
 # separators. A one-line field is printed on one line of README.txt and of the page; attribution
 # and note may break with a line feed and nothing else.
 _UNPRINTED = ("Cc", "Zl", "Zp")
-_DATE_RE = re.compile(r"\A(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?\Z")
+# ASCII digits only: \d also matches full-width and other Unicode digits, which int() reads as a
+# date while the page and README.txt print the value as written.
+_DATE_RE = re.compile(r"\A([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\Z")
 
 _REQUIRED = ("id", "label", "processed_by", "attribution", "files_written", "software", "source",
              "note", "formats", "stations")
