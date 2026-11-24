@@ -1,9 +1,9 @@
 """Shared fixtures for the other-processing tests: a small served survey package built from the two
 sample EDIs, and a set of other processing whose files are synthetic edits of those EDIs.
 
-The set deliberately crosses the file names: the set file named like the published A2 file belongs
-to A1 and the other way round, so any code that joins a set file to a station by file name, or that
-picks up a set file as a published one, produces a visibly different output.
+The set deliberately crosses the file names: each set file carries the name of the OTHER station's
+published file, so any code that joins a set file to a station by file name, or that picks up a set
+file as a published one, produces a visibly different output.
 """
 import json
 import re
@@ -111,9 +111,8 @@ def make_package(root: Path, *, slug: str = "op-fixture", with_set: bool = True,
 
 def add_set(pkg: Path, *, set_id: str = "contractor-2018", side: str | None = None) -> Path:
     """The set folder and side file for `pkg`. Returns the set's edi/ folder."""
-    a1, a2 = (p for p in SAMPLE_EDIS if p.name == "Vulcan_A1.edi"), \
-        (p for p in SAMPLE_EDIS if p.name == "Vulcan_A2.edi")
-    a1, a2 = next(a1), next(a2)
+    a1 = SAMPLE / "transfer_functions" / "edi" / "Vulcan_A1.edi"
+    a2 = SAMPLE / "transfer_functions" / "edi" / "Vulcan_A2.edi"
     sdir = pkg / "transfer_functions" / "other_processing" / set_id / "edi"
     sdir.mkdir(parents=True)
     (sdir / "Vulcan_A2.edi").write_bytes(set_edi(a1, dataid="1 "))
