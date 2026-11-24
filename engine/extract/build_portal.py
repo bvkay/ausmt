@@ -4436,6 +4436,28 @@ def _emit_survey_edi_zip(served_edis, slug, out, license_txt=None):
     return f"bundles/{slug}-edi.zip", zpath
 
 
+def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -> set:
+    """Every station id one survey publishes, served in this build or not: the id of each parsed
+    station record, each station_ids map value, and for each file the build dropped the id it
+    would publish. That is its station_ids value where it has one; else, for a file the reader read
+    (a convention-gate or no-coordinate drop), the record id its drop row names; else, for a file
+    the reader could not read, the HEAD DATAID as written, put through the DATAID-to-station rule
+    a parsed file goes through (parse_dataid, then safe_component); else its stem. A file name
+    stands for a station only when the file states no DATAID, as the build itself publishes it."""
+    unread = {f.get("file") for f in gate_report.get("parse_failures", [])}
+    by_name = {Path(p).name: Path(p) for p in inputs}
+    out = {r["id"] for (_p, r) in stations} | set(ids_map.values())
+    for d in gate_report.get("stations_dropped", []):
+        name = d.get("file") or ""
+        sid = stnids.override_for(ids_map, name)
+        if sid is None and name in unread and name in by_name:
+            dataid = otherproc.head_dataid(by_name[name])
+            station = cat.parse_dataid(dataid)[0] if dataid else None
+            sid = safe_component(station) if station else None
+        out.add(sid or d["station"])
+    return out
+
+
 def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
                            served_records, published_ids, station_jobs, manifest_rows, sets_by_slug,
                            warnings):
@@ -6569,14 +6591,12 @@ def _main_build(argv=None):
             # Sets of other processing, after the survey's own bundles and only beside a written
             # survey EDI zip, so a set rides exactly the licence, access and coordinate gates the
             # survey's EDIs passed. A set row's station must be one this build served an EDI for.
-            # The survey's published ids also count the stations the gates dropped, under the id
-            # station_ids declares for the file, so a withheld station is left out and reported
-            # while an id the survey never publishes refuses the set.
+            # The survey's published ids also count the stations the build dropped, each under the
+            # id it would publish (_published_station_ids), so a withheld station is left out and
+            # reported while an id the survey never publishes refuses the set.
             if _zpath and pkgdir:
-                _op_ids = getattr(_station_ids, "ids", None) or {}
-                _op_published = {r["id"] for (_p, r) in stations} | set(_op_ids.values()) | {
-                    stnids.override_for(_op_ids, _d.get("file") or "") or _d["station"]
-                    for _d in _gate_report.get("stations_dropped", [])}
+                _op_published = _published_station_ids(stations, _station_ids.ids or {},
+                                                       _gate_report, inputs)
                 _op_report = _emit_other_processing(
                     pkgdir, slug, label, out, meta, org, lic, _custodian, base_url,
                     [r for (_p, r) in stations if r["ausmt_id"] in available_ids], _op_published,

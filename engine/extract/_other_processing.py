@@ -346,6 +346,18 @@ def _head_value(lines: list, key: str):
     return None
 
 
+def head_dataid(path) -> str | None:
+    """The HEAD DATAID of the EDI at `path` as written (the value FILES.csv calls label_in_file),
+    None where the file carries none, carries an empty one, or cannot be read. It is the only id a
+    file the engine reader refuses can state, so the build names such a file's station by it."""
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return None
+    lines = raw.decode("latin-1").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return _head_value(lines, "DATAID") or None
+
+
 def _number(token: str):
     try:
         return float(token)
