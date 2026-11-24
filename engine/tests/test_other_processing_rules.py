@@ -103,3 +103,13 @@ def test_a_merge_key_refuses_the_side_file_and_says_why(tmp_path):
     (refusal,) = [r for r in refusals if r["id"] is None]
     assert "merge key" in refusal["reason"] and "not accepted" in refusal["reason"], refusal
     assert "ConstructorError" not in refusal["reason"], refusal
+
+
+@pytest.mark.parametrize("char", sorted(CHARS))
+def test_a_stations_key_with_a_control_character_is_refused(tmp_path, char):
+    entries, refusals = _load(tmp_path, _side('"Vulcan_A1.edi": A2',
+                                              f'"Vulcan{CHARS[char]}A1.edi": A2'))
+    assert entries == []
+    (refusal,) = refusals
+    assert "`stations` key" in refusal["reason"], refusal
+    assert "carries a control character" in refusal["reason"], refusal

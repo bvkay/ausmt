@@ -34,6 +34,8 @@ ENGINE = HERE.parent
 sys.path.insert(0, str(ENGINE / "extract"))
 sys.path.insert(0, str(HERE))
 
+import _edi_catalog as cat  # noqa: E402
+import _ediparse as ep  # noqa: E402
 import _other_processing as op  # noqa: E402
 import _otherproc_fixtures as fx  # noqa: E402
 
@@ -206,3 +208,62 @@ def test_files_csv_carries_a_dataid_written_with_space_around_the_equals(tmp_pat
         rows = list(csv.DictReader(io.StringIO(
             z.read(f"{SLUG}-processing-{SET_ID}/FILES.csv").decode("utf-8"))))
     assert {r["station_id"]: r["label_in_file"] for r in rows} == {"A1": "1 ", "A2": "2"}
+
+
+# One table for both gates: the surveys validator's tests hold the same rows against its own
+# reading. The label is None where the build reads none and names the file by its stem.
+DATAID_READINGS = [
+    ('DATAID="A2"\n', "A2"),
+    ('DATAID = "A2"\n', "A2"),
+    ('dataid="A2"\n', "A2"),
+    ('   DATAID="A2"\n', "A2"),
+    ('DATAID="A2"\r\n', "A2"),
+    ('DATAID\t=\t"A2"\n', "A2"),
+    ('DATAID\xa0=\xa0"A2"\n', "A2"),
+    ('DATAID\x0c="A2"\n', "A2"),
+    ('DATAID="A2"\xa0\n', "A2"),
+    ('DATAID\n="A2"\n', "A2"),
+    ('DATAID\n\n=\n"A2"\n', "A2"),
+    ('DATAID="A2"\nDATAID="B3"\n', "A2"),
+    ('ACQBY="X"\n>INFO\nDATAID="A2"\n', "A2"),
+    ('DATAID="A2 "\n', "A2 "),
+    ('DATAID=A2\n', "A2"),
+    ('DATAID=" "\n', " "),
+    ('DATAID=\nACQBY="X"\n', 'ACQBY="X'),
+    ('DATAID=\xa0\nACQBY="X"\n', 'ACQBY="X'),
+    ('DATAID=""\n>INFO\nDATAID="B3"\n', None),
+    ('DATAID=\n', None),
+    ('DATAID="\n', None),
+    ('ACQBY="X"\n', None),
+    ('XDATAID="A2"\n', None),
+    ('DATAID "A2"\n', None),
+]
+
+
+@pytest.mark.parametrize("text, label", DATAID_READINGS)
+def test_a_dropped_file_is_named_by_the_reading_that_names_a_parsed_file(text, label):
+    assert (cat.grab(ep._norm(text), "DATAID") or None) == label
+    assert op.dataid_label(text) == label
+
+
+def test_a_dropped_file_whose_dataid_breaks_over_two_lines_counts_as_the_parse_names_it(tmp_path):
+    import build_portal as bp  # noqa: PLC0415
+    path = tmp_path / "Vulcan_A2.edi"
+    text = (fx.SAMPLE / "transfer_functions" / "edi" / "Vulcan_A2.edi").read_text(encoding="latin-1")
+    assert 'DATAID="A2"\n' in text and ">INFO\n" in text
+    path.write_text(text.replace('DATAID="A2"\n', 'DATAID\n="A 2"\n')
+                    .replace(">INFO\n", '>INFO\nDATAID="B3"\n', 1), encoding="latin-1")
+    report = {"stations_dropped": [{"station": "A 2", "file": path.name, "gate": "rotation-frame",
+                                    "reason": "the frame differs at every period"}]}
+    assert bp._published_station_ids([], {}, report, [path]) == {"A-2"}
+
+
+def test_a_dropped_file_that_cannot_be_read_again_counts_under_its_drop_row(tmp_path):
+    import build_portal as bp  # noqa: PLC0415
+    report = {"stations_dropped": [{"station": "A 2", "file": "gone.edi",
+                                    "reason": "the file could not be read"}]}
+    try:
+        ids = bp._published_station_ids([], {}, report, [tmp_path / "gone.edi"])
+    except OSError as e:
+        ids = e
+    assert ids == {"A-2"}
