@@ -4469,9 +4469,10 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     among the served records is left out; a row naming an id outside `published_ids` refuses its
     set. The served records' occupation windows come from the runs the deferred station jobs
     carry, the same runs station.json publishes. Each built set appends one manifest row to
-    `manifest_rows` and one page record to `sets_by_slug[slug]`; each refusal, each left-out row
-    and each set not offered (no row left, so no bundle and no manifest row) becomes one counted
-    survey warning, so a set that failed never hides behind a green build."""
+    `manifest_rows` and one page record to `sets_by_slug[slug]`. Each set that is refused, has rows
+    left out, or is not offered (no row left, so no bundle and no manifest row) becomes ONE counted
+    survey warning, however many rows it leaves out (its build_report row lists them; a refused
+    set's warning gives the refusal), so a set that failed never hides behind a green build."""
     entries, refusals = otherproc.load(pkgdir)
     if not entries and not refusals:
         return []
@@ -4498,15 +4499,15 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
                             f"[{', '.join(x['station'] for x in res.left_out[:8])}"
                             f"{', ...' if len(res.left_out) > 8 else ''}]")
             continue
+        if res.refused:
+            print(f"  {slug}: other processing {entry.id} NOT built: {res.refused}", file=sys.stderr)
+            warnings.append(f"other processing {entry.id} NOT built: {res.refused}")
+            continue
         if res.left_out:
             warnings.append(f"other processing {entry.id}: {len(res.left_out)} station(s) left out, "
                             f"not served in this build "
                             f"[{', '.join(x['station'] for x in res.left_out[:8])}"
                             f"{', ...' if len(res.left_out) > 8 else ''}]")
-        if res.refused:
-            print(f"  {slug}: other processing {entry.id} NOT built: {res.refused}", file=sys.stderr)
-            warnings.append(f"other processing {entry.id} NOT built: {res.refused}")
-            continue
         row = otherproc.manifest_row(slug, entry, res, url_for(res.rel, "repo", base_url))
         manifest_rows.append(row)
         sets_by_slug.setdefault(slug, []).append(otherproc.page_record(entry, res, row))
