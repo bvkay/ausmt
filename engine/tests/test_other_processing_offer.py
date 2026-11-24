@@ -5,15 +5,13 @@ access.coordinate_overrides withholds one of its two stations and serves the oth
   * a set whose every row maps to a withheld station is not offered: no bundle, no manifest row, a
     build_report row with bundle and refused both null, stations 0 and every row in left_out, and
     one counted survey warning that says the set is not offered and why;
-  * verify passes it from the build_report row, and from the package alone (--surveys) when none of
-    the stations its map names has a served file row, and its PASS line counts the sets published
-    and the sets not offered;
+  * verify passes it from the build_report row, with and without --surveys, and its PASS line
+    counts the sets published and the sets not offered;
   * a second set in the same survey with one withheld and one served station is published with the
     served one, as before, and a set with a served station and no manifest row still fails verify;
   * a set with no served station is still refused when its map names an id the survey does not
     publish, or when the reader cannot read one of its files, and verify fails it.
 """
-import json
 import shutil
 import subprocess
 import sys
@@ -109,29 +107,6 @@ def test_verify_passes_a_set_not_offered_and_counts_it(withheld):
         r = _verify(out, *extra)
         assert "other_processing: PASS (1 set(s) published" in r.stdout, _op_line(r)
         assert "1 not offered" in r.stdout, _op_line(r)
-
-
-def test_verify_passes_a_set_not_offered_from_the_package_alone(withheld, tmp_path):
-    bad = tmp_path / "unreported"
-    shutil.copytree(withheld / "out", bad)
-    rep = _json(bad / "build_report.json")
-    rep["surveys"][SLUG]["other_processing"] = [
-        r for r in rep["surveys"][SLUG]["other_processing"] if r["id"] != LONE]
-    (bad / "build_report.json").write_text(json.dumps(rep), encoding="utf-8")
-    r = _verify(bad, "--surveys", str(withheld / "s"))
-    assert "other_processing: PASS (1 set(s) published" in r.stdout, _op_line(r)
-    assert "1 not offered" in r.stdout, _op_line(r)
-    # A set with a station served and no manifest row is still a failure.
-    man = _json(bad / "manifest.json")
-    man["other_processing"] = []
-    (bad / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
-    rep["surveys"][SLUG].pop("other_processing")
-    (bad / "build_report.json").write_text(json.dumps(rep), encoding="utf-8")
-    r = _verify(bad, "--surveys", str(withheld / "s"))
-    assert r.returncode == 1
-    assert (f"{SLUG} set contractor-2018 has no manifest row: the build recorded no row for it"
-            in r.stdout), _op_line(r)
-    assert f"set {LONE} has no manifest row" not in r.stdout, _op_line(r)
 
 
 @pytest.mark.parametrize("rows, unreadable, reason", [

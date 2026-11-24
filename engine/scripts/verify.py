@@ -519,24 +519,41 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
 
     The one exception is a set NOT OFFERED: every station its map names is withheld or dropped in
     this build, so no row is left to bundle. That is a state of the build, not a fault of the
-    package (withholding a station must not stop every deploy), so it passes and is counted. A
-    build_report row says so with `bundle` and `refused` both null; the package alone says so
-    when no station its `stations` map names has a served EDI file row in the manifest.
+    package (withholding a station must not stop every deploy), so it passes and is counted. It
+    passes only from its build_report row, `bundle` and `refused` both null, and only while no
+    station that row leaves out has a served EDI file row in the manifest: a row the manifest
+    contradicts is no record of a state of the build.
 
     The declared sets come from build_report.json's per-survey `other_processing` rows, and, when
     `surveys_root` is given, ALSO from each served package's own other-processing.yaml and set
     folders, read by the engine's own loader: the second source does not depend on anything the
-    build wrote. A survey is served when the manifest carries its edi-zip bundle row.
+    build wrote. There a not-offered set also fails when a station its own map names is served,
+    and a declared set with no build_report row fails whatever its stations, because that row is
+    the only record of why the build did not build it. A survey is served when the manifest
+    carries its edi-zip bundle row.
 
     Returns (ok, lines)."""
     problems, published = _other_processing_problems(base_dir, man)
+    served_files = {r.get("ausmt_id") for r in man.get("files", []) if r.get("format") == "edi"}
     reasons: dict = {}
     not_offered: set = set()
+    reported: set = set()
+
+    def served_in(slug, stations):
+        return sorted({s for s in stations if f"au.{slug}.{s}" in served_files})
+
     for slug, entry in sorted(((rep or {}).get("surveys") or {}).items()):
         for row in (entry.get("other_processing") or []) if isinstance(entry, dict) else []:
             key = (slug, row.get("id"))
+            reported.add(key)
             if row.get("bundle") is None and row.get("refused") is None:
-                not_offered.add(key)
+                contradicted = served_in(slug, [x.get("station") for x in row.get("left_out") or []
+                                                if isinstance(x, dict)])
+                if not contradicted:
+                    not_offered.add(key)
+                    continue
+                reasons[key] = (f"the build reported it not offered, but station(s) "
+                                f"{', '.join(contradicted[:8])} it leaves out are served")
                 continue
             reasons[key] = row.get("refused") or ("the build reported a bundle that the manifest "
                                                   "does not list")
@@ -545,7 +562,6 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
         import build_portal as bp  # noqa: PLC0415  (the build's own slug rule)
         import _other_processing as otherproc  # noqa: PLC0415
         served = {r.get("slug") for r in man.get("bundles", []) if r.get("format") == "edi-zip"}
-        served_files = {r.get("ausmt_id") for r in man.get("files", []) if r.get("format") == "edi"}
         for d in sorted(surveys_root.iterdir()):
             sy = d / "survey.yaml"
             if not d.is_dir() or d.name.startswith("_") or not sy.exists():
@@ -556,13 +572,20 @@ def _check_other_processing(base_dir: Path, man, rep, surveys_root: Path | None 
                 continue
             entries, refusals = otherproc.load(d)
             for e in entries:
-                if (slug, e.id) in published:
+                key = (slug, e.id)
+                if key in published:
                     continue
-                if not any(f"au.{slug}.{sid}" in served_files for sid in e.stations.values()):
-                    not_offered.add((slug, e.id))
+                if key not in reported:
+                    declared.add(key)
+                    reasons[key] = "the build recorded no row for it"
                     continue
-                declared.add((slug, e.id))
-                reasons.setdefault((slug, e.id), "the build recorded no row for it")
+                if key not in not_offered:
+                    continue
+                contradicted = served_in(slug, e.stations.values())
+                if contradicted:
+                    declared.add(key)
+                    reasons[key] = (f"the build reported it not offered, but station(s) "
+                                    f"{', '.join(contradicted[:8])} its map names are served")
             for r in refusals:
                 declared.add((slug, r["id"]))
                 reasons.setdefault((slug, r["id"]), r["reason"])
