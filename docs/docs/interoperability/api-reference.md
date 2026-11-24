@@ -240,13 +240,15 @@ against `engine/schema/manifest.schema.json` (JSON Schema draft-07, `$id`
 `https://ausmt.org/schema/manifest-1.0.schema.json`) before publishing it. The portal's own download
 resolver reads the same document. Where this page and the schema disagree, the schema is right.
 
-The schema defines five top-level keys: `generated_count` (integer, `len(files) + len(bundles)`, a
+The schema defines six top-level keys: `generated_count` (integer, `len(files) + len(bundles)`, a
 cheap sanity check after parsing), `base_url` (optional string, `""` meaning portal-relative), `files`
-(one row per downloadable file per station), `bundles` (one row per pre-built per-survey download) and
-`curves`. `curves` is not a download list: it names the portal's own per-survey display files, one per
-catalogued survey with its size and digest so a build can be checked, and it covers embargoed surveys,
-whose files carry the same emptied curves the portal shows. `generated_count` does not count it, and
-the rules below are about `files` and `bundles`.
+(one row per downloadable file per station), `bundles` (one row per pre-built per-survey download),
+`curves` and `other_processing`. `curves` is not a download list: it names the portal's own per-survey
+display files, one per catalogued survey with its size and digest so a build can be checked, and it
+covers embargoed surveys, whose files carry the same emptied curves the portal shows.
+`other_processing` lists the downloads of a survey that are not its published processing (see
+[Other processing of a survey](#other-processing-of-a-survey)). `generated_count` counts neither,
+and the rules below are about `files` and `bundles`.
 The document root is open, and the build adds two keys beside them: `mth5_version` and
 `mt_metadata_version` (each a string, or `null` when the library was not importable in the build
 environment, as in an EDI-only build), the versions of the `mth5` and `mt_metadata` libraries the served
@@ -410,6 +412,57 @@ the funding source.
 
 To find a slug, read `/data/mtcat.json`. Its survey records carry the slug under `survey_id`, and the
 manifest's `bundles[]` rows carry it under `slug`.
+
+### Other processing of a survey
+
+Some surveys also offer another processing of some of their stations: the custodian's files of a
+solution other than the one AusMT publishes, offered so a user can compare the two and decide. Each
+such set is one zip, EDI only:
+
+```text
+/data/bundles/<slug>-processing-<id>-edi.zip
+```
+
+The map, the curves, the station pages and every other download show the published processing. A set
+is never a survey or a station: it has no catalogue row, no station record, no EMTF XML and no MTH5,
+and it is listed in the manifest's top-level `other_processing` list rather than in `files` or
+`bundles`. One row per set:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `survey` | string | the survey slug (not the display name `bundles[]` carries under `survey`) |
+| `id` | string | the set id, from the survey package's `other-processing.yaml` |
+| `label` | string | the set's display name |
+| `format` | string | `edi` |
+| `url` | string | `bundles/<slug>-processing-<id>-edi.zip`, joined onto `base_url` |
+| `size` | integer | bytes of the zip |
+| `sha256` | string, 64 hex | SHA-256 of the zip |
+| `stations` | integer | EDI files in the zip, one per published station |
+
+No `other_processing` url is ever also a `files` or `bundles` url. A set is offered only for a survey
+whose own EDI zip is served, and holds only stations whose EDI that build served. The zip is
+byte-reproducible on the same terms as the survey EDI zip. Every member sits under one top-level folder,
+`<slug>-processing-<id>/`, so two zips unpacked together cannot overwrite each other:
+
+| Member | What it is |
+|---|---|
+| `README.txt` | what the set is, who processed it and on what evidence, when the files were written, the software, the source record, item and folder, the curator's note, what the files do and do not state, and the survey's licence and citation |
+| `FILES.csv` | one row per EDI, columns below |
+| `<station id>.edi` | the custodian's file, byte for byte, named by the published station id it belongs to |
+
+`FILES.csv` columns, in this order:
+
+| Column | Meaning |
+|---|---|
+| `station_id` | the published station id |
+| `file` | the member's name in this zip |
+| `source_path` | `<folder>/<original file name>` inside the source download |
+| `sha256`, `bytes` | of the file, identical to the member |
+| `label_in_file` | the file's `DATAID` as written. It is the custodian's label and not a join key: in a custodian's set it can equal another station's file name. Join on `station_id`. |
+| `declared_rotation_deg` | the `ZROT` the file declares; blank where it declares none or more than one value |
+| `periods` | periods the engine reader reads from the file |
+| `removed_xy`, `removed_yx` | per mode, the periods where the file's apparent-resistivity or phase block carries the file's `EMPTY` value while that mode's impedance is a number: points the processor marked as removed that the impedance still carries. Blank where the file declares no `EMPTY` value. |
+| `latitude`, `longitude`, `elevation_m`, `start`, `end` | the published station's position, elevation and occupation window, exactly as the survey serves them; blank where the survey states none. A set file's own header fields may be placeholders. |
 
 25 of the 27 live surveys have bundles, three each, which is the 75 rows in the manifest's `bundles`
 list. The two that do not are the embargoed ones.

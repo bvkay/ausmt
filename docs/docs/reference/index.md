@@ -42,6 +42,7 @@ its row shape (`url`, `size`, `sha256`, `format`, `tier`, `license`) and nothing
 | Download index | `/data/manifest.json` | [Download inventory](../interoperability/api-reference.md#download-inventory-manifestjson) |
 | Transfer-function files | `/data/edi/<slug>/<file>.edi`, `/data/xml/<slug>/<station>.xml`, `/data/h5/<slug>/<station>.h5`, paths read from the index | [Per-station fetch](../interoperability/api-reference.md#per-station-fetch-through-the-manifest) |
 | Survey bundles | `/data/bundles/<slug>-edi.zip`, `-xml.zip`, `-tf.h5` | [Whole-survey bundles](../interoperability/api-reference.md#whole-survey-bundles) |
+| Other processing of a survey | `/data/bundles/<slug>-processing-<id>-edi.zip`, path read from the index | [Other processing of a survey](../interoperability/api-reference.md#other-processing-of-a-survey) |
 | Survey feed | `/data/feed.xml`, Atom 1.0 (RFC 4287) | [feed.xml](../interoperability/api-reference.md#feedxml) |
 | Stations GeoJSON | `/data/stations.geojson`, a GIS export (RFC 7946) | [stations.geojson](../interoperability/api-reference.md#stationsgeojson) |
 | Releases tier | `/data/releases/releases.json`, `/data/releases/<tag>/` | [Releases tier](releases.md) |

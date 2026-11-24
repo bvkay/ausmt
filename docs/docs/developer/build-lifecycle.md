@@ -64,14 +64,21 @@ and the output is byte-identical to a build from before the flag existed.
    resolutions applied; station-id variants disambiguated.
 6. QC: duplicate `ausmt_id` values fail the build (exit 2); other findings go to `qc_report.json`.
 7. Emit: the JSON product set, per-station products, canonical EMTF XML, bundles, the SHA-256 manifest
-   and the digest sidecar that verify reads (operator-only, never a served surface). With
+   and the digest sidecar that verify reads (operator-only, never a served surface). After a served
+   survey's own bundles, `extract/_other_processing.py` builds that survey's sets of other processing,
+   one EDI zip each, from `other-processing.yaml` and the set folders: the only code that reads them
+   (see [Other processing](../data-model/survey-package.md#other-processing)). A set is written only
+   beside the survey's own EDI zip, every set file is read with the engine reader, and a set row whose
+   station the build did not serve is left out. With
    `--sitemap-base`, the same step also writes the tier-3 entity pages, their link-preview cards and
    `sitemap.xml`; every sitemap URL is reconciled against a page this build actually wrote, and a
    mismatch fails the build. See [Discoverability](discoverability.md) for the page kinds, the
    structured data each carries, the sitemap's membership rule and the card families.
 8. Verify (`scripts/verify.py`, run separately by the deployment Makefile): schema checks, the
    curve-file gate (every catalogued survey has its `tf/<slug>.json` with one row per catalogue row,
-   and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), plus the
+   and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), the
+   other-processing gate (every `other_processing` row's size, SHA-256 and zip layout, no url shared
+   with `files` or `bundles`, and no set a served survey declares without a row), plus the
    cache-independent consistency check of served XML against current survey.yaml, read off the digest
    sidecar.
 
@@ -218,6 +225,16 @@ its reason). It is EMPTY: the one entry it ever carried was `capricorn-2010/CP3B
 collapses that run on a temporary copy so the station publishes.
 The build itself still exits 0 on a refused file, so one malformed legacy file costs its own station
 and never the whole corpus; the verifier is what stops a build that lost a station reaching a swap.
+
+`other_processing` is written only for a served survey that declares a set of other processing or
+carries a set folder: one row per set, with the bundle it published, or `null` and the reason it was
+not built (`refused`). `failures` are the set files the engine reader could not read and `left_out`
+the rows whose station this build did not serve, each keyed by the file's full path inside the package
+(`<slug>/transfer_functions/other_processing/<id>/edi/<file>`), so a set file can never be mistaken
+for the published file of the same name. A set's files are never stations and never appear in
+`stations_dropped` or `source_parse_failures`. Each refusal and each left-out row is also a counted
+survey warning, and `scripts/verify.py` FAILS on a declared set with no manifest row, naming the set
+and the reason.
 
 ## The build log and its folds
 

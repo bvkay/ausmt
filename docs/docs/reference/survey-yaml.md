@@ -842,6 +842,59 @@ A `*_pid` cell is a DOI, with or without the `https://doi.org/` resolver prefix;
 | An embargoed survey publishes when and with what, and no more | An embargo withholds the transfer functions and everything derived from them; when a station was occupied and by which instruments is neither. Its withheld station record therefore carries a [closed `runs`](station-products.md#118-the-withheld-record) read from this sheet alone and never from the withheld file: the run id, `start`, `end` and `time_basis`, the logger, and the sensor of each magnetic channel, each with its PIDs. `sample_rate_hz`, the dipole lengths, the azimuths and the electric channels stay withheld. |
 | A `metadata_only` survey publishes no `runs` | Its withheld station record carries none, whatever the sheet holds. |
 
+### 11.4 `other-processing.yaml`, sets of other processing
+
+A SEPARATE FILE beside `survey.yaml`, optional. It describes the sets of other processing a package
+carries under `transfer_functions/other_processing/<set id>/edi/`: a custodian's files of a solution
+other than the published one, offered as one EDI zip per set on the survey page and in the manifest's
+[`other_processing`](../interoperability/api-reference.md#other-processing-of-a-survey) list. It is a
+side file rather than a `survey.yaml` block so that editing a set's note does not rebuild the
+survey's published stations.
+
+```yaml
+other_processing:
+  - id: cgg-2018
+    label: CGG processing, 2018
+    processed_by: CGG
+    attribution: >-
+      Named by the folder in the custodian's release. The files name no processor.
+    files_written: "2018-03"
+    software: not stated
+    source:
+      record: SARIG mesac26852
+      item: the download item
+      folder: CGG-Final_EDI_Files
+    note: >-
+      The curator's note, shown on the survey page and in the zip's README.txt.
+    formats: [edi]
+    stations:
+      "1.edi": RD18-001
+```
+
+The file is one mapping with the single key `other_processing`, a non-empty list. Every key shown is
+required except `source.item`, and an unknown key at any level fails.
+
+| Key | Rule |
+|---|---|
+| `id` | `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 40 characters, never containing `-processing-`, unique in the file. It names the set's folder and its zip. |
+| `label` | The display name, at most 80 characters. |
+| `processed_by`, `attribution` | Who processed the set, and the evidence for that statement. |
+| `files_written` | `YYYY`, `YYYY-MM`, `YYYY-MM-DD`, or the literal `not stated`. |
+| `software` | Free text, or the literal `not stated`. |
+| `source.record`, `source.item`, `source.folder` | Where the files came from: the record, the download item (optional), and the folder inside the download, with POSIX separators. |
+| `note` | The curator's note, plain text. |
+| `formats` | `[edi]`. Only EDI is built for a set; any other format is refused. |
+| `stations` | Bare file name in the set's `edi/` folder to the PUBLISHED station id: the id the survey serves, the `station_ids` map value where there is one and the file's `DATAID` otherwise. One file per station. |
+
+| Rule | Why it is that way |
+|---|---|
+| `stations` is the only join | A custodian's set can reuse a published file name for another station, and the label inside a set file is the custodian's. A file name or a label never joins a set file to a station. |
+| The set folder holds exactly `edi/`, and `edi/` exactly the files `stations` names | A stray file is bytes the build would not describe; a symlink is bytes from outside the package. |
+| The engine refuses a set that breaks these rules | The surveys repository's validator gates the file, and the engine still refuses such a set, reporting why in `build_report.json`, because it never trusts that the gate ran. |
+| A file the engine reader cannot read fails its set | No zip is written for the set. The file is reported under its full path inside the package, which a published file's name cannot collide with. |
+| A row whose station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
+| A set declared and not offered stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row, naming the set and the reason. |
+
 ---
 
 ## 12 Collection membership

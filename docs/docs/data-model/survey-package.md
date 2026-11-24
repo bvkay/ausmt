@@ -20,12 +20,14 @@ survey-slug/
 ├── survey.yaml            (survey metadata, credit, identifiers, provenance, access)
 ├── run-ids.yaml           (where a station publishes runs: the persistent run ids)
 ├── run-metadata.csv       (optional: curated per-station acquisition facts)
+├── other-processing.yaml  (optional: the sets of other processing, see below)
 ├── README.md              (generated at intake when absent)
 ├── LICENSE.md             (generated at intake when absent)
 └── transfer_functions/
     ├── edi/               (one EDI per station occupation)
     ├── mth5/              (where a survey has it)
-    └── emtfxml/           (where a survey has it)
+    ├── emtfxml/           (where a survey has it)
+    └── other_processing/<set id>/edi/   (a set's files, custodian bytes, original names)
 ```
 
 `slug` and the folder name must match; the validator fails the package otherwise.
@@ -52,6 +54,22 @@ be regenerated without touching the published record. Raw time series are not st
 survey's time-series collection has a persistent identifier, `survey.yaml` records it.
 
 Every field is specified in the [survey.yaml reference](../reference/survey-yaml.md).
+
+## Other processing
+
+A package may also carry other processing of some of its stations: a custodian's files of a solution
+other than the one the package publishes, kept so a user can compare the two. Each set lives in
+`transfer_functions/other_processing/<set id>/edi/`, byte for byte and under the custodian's file
+names, and is described by one entry of `other-processing.yaml`
+([fields](../reference/survey-yaml.md#114-other-processingyaml-sets-of-other-processing)).
+
+A set is never a survey and never a station. The build reads the set folders in one place only and
+offers each set as one EDI zip on the survey's page
+([download](../interoperability/api-reference.md#other-processing-of-a-survey)); it adds no station,
+map point, catalogue row, curve, EMTF XML or MTH5, and the survey's published outputs are byte for
+byte what they are without the side file. A set file is joined to its station only through the
+entry's `stations` map, never by its file name or the station label inside it, because a custodian's
+set can reuse a published file name for another station. Only EDI is built for a set.
 
 ## Versions and releases
 

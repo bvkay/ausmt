@@ -41,8 +41,10 @@ that exists is a hard error. The one path allowed to touch an existing tag stamp
 `release.json` and regenerates `datacite.json`; it re-copies no data.
 
 Every copied bundle is re-hashed from the bytes that landed in the release directory and checked against
-the download manifest's own SHA-256 claim. Any mismatch, and any repository-tier bundle the manifest
-claims but the build does not hold, fails the cut and leaves nothing behind. A tag is a single safe path
+the download manifest's own SHA-256 claim. A set of other processing
+(`bundles/<slug>-processing-<id>-edi.zip`, a manifest `other_processing` row) is claimed the same way,
+because it is always written into the build's own `bundles/`. Any mismatch, and any repository-tier
+bundle or set the manifest claims but the build does not hold, fails the cut and leaves nothing behind. A tag is a single safe path
 component, matching `^[A-Za-z0-9][A-Za-z0-9._-]*$`, because it becomes both a directory name and a git
 tag suffix.
 
