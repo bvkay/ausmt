@@ -138,6 +138,13 @@ DEFAULT_DAILY_KEEP_DAYS = 184
 # station-h5 download would vanish from the analytics rather than surfacing as build/serve skew.
 # Silent absence, not undercounting. Pinned in deploy/tests/test_aggregate_stats.py.
 _DOWNLOAD_FAMILIES = ("edi", "xml", "h5", "bundles")
+
+# The download kinds a manifest row resolves to, and the per-survey split counter each one adds to.
+# A set of other processing is a zip of a survey's files, so it counts as one of that survey's
+# bundles, and files + bundles stays equal to the survey's counted downloads.
+_KIND_PROCESSING = "processing"
+_SPLIT_COUNTER = {"file": "files", "bundle": "bundles", _KIND_PROCESSING: "bundles"}
+
 _DATA_PREFIX = "/data/"
 _VISIT_PATH = "/data/catalogue.json"
 
@@ -808,9 +815,10 @@ def _bump_labels(totals: dict, month: dict, arc: dict, metric: str, client_class
 # tier=nci rows carry ABSOLUTE urls that never match a /data path, so they self-exclude harmlessly.
 # --------------------------------------------------------------------------------------------------
 def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
-    """{normalised_url: {survey, station, slug, format, kind}} over manifest files[] + bundles[]. A
-    file row resolves to a station (station set, slug None); a bundle to a survey package (slug set,
-    station None). Returns {} for a missing/malformed manifest — every download then falls to
+    """{normalised_url: {survey, station, slug, format, kind}} over manifest files[] + bundles[] +
+    other_processing[]. A file row resolves to a station (station set, slug None); a bundle to a survey
+    package (slug set, station None); a set of other processing to its survey with the kind
+    `processing`. Returns {} for a missing/malformed manifest: every download then falls to
     `unattributed`, never a crash."""
     out: dict[str, dict] = {}
     if not isinstance(manifest, dict):
@@ -829,6 +837,20 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
         if url:
             out[url] = {"survey": row.get("survey"), "station": None,
                         "slug": row.get("slug"), "format": row.get("format"), "kind": "bundle"}
+    # A set of other processing names its survey by SLUG, while every per-survey map here is keyed on
+    # the LABEL, so the label comes from the survey's own bundle rows. A row with no such bundle row,
+    # or whose url a file or bundle row already holds, is not indexed: it can neither invent a survey
+    # the build did not serve nor override a published artifact.
+    labels = {r.get("slug"): r.get("survey") for r in manifest.get("bundles") or []
+              if isinstance(r, dict) and r.get("slug") and r.get("survey")}
+    for row in manifest.get("other_processing") or []:
+        if not isinstance(row, dict):
+            continue
+        url = _norm_url(row.get("url"))
+        survey = labels.get(row.get("survey"))
+        if url and survey and url not in out:
+            out[url] = {"survey": survey, "station": None, "slug": row.get("survey"),
+                        "format": row.get("format"), "kind": _KIND_PROCESSING}
     return out
 
 
@@ -1798,9 +1820,10 @@ def aggregate(prev: dict | None, lines, reverse_map: dict[str, dict], geoip: Geo
             else:
                 fmt = row.get("format") or "unknown"
                 survey = row.get("survey")
-                # 'file' = one station's own artifact, 'bundle' = a whole-survey package. The reverse map
-                # already carries the distinction; this is what makes the single-station vs survey-bundle
-                # split derivable with no new collection.
+                # 'file' = one station's own artifact, 'bundle' = a whole-survey package, 'processing' =
+                # a set of other processing of the survey. The reverse map already carries the
+                # distinction; this is what makes the single-station vs survey-bundle split derivable
+                # with no new collection.
                 kind_key = row.get("kind") or "file"
                 d = by_dataset.get(rel)
                 if d is None:
@@ -2016,10 +2039,10 @@ def _bump_volume(index: dict, key: str, size: int, *, counted: bool = True,
     the collection rollup and the archive's per-survey map share. `counted` is False for a line the
     within-day dedupe already saw, whose bytes still sum because they really were served.
 
-    `kind` ('file' / 'bundle' from the manifest row) additionally splits the counted downloads into
-    `files` and `bundles`. It is passed ONLY by the archive's per-survey call site: those two keys
-    exist on a row that has them and are simply absent from one that does not, so the collection
-    rollup keeps the exact shape it has always written."""
+    `kind` ('file' / 'bundle' / 'processing' from the manifest row) additionally splits the counted
+    downloads into `files` and `bundles`. It is passed ONLY by the archive's per-survey call site:
+    those two keys exist on a row that has them and are simply absent from one that does not, so the
+    collection rollup keeps the exact shape it has always written."""
     row = index.get(key)
     if not isinstance(row, dict):
         row = {"downloads": 0, "bytes": 0}
@@ -2029,8 +2052,8 @@ def _bump_volume(index: dict, key: str, size: int, *, counted: bool = True,
     if kind is not None:
         for k in ("files", "bundles"):
             row[k] = _as_int(row.get(k))
-        if counted and kind in ("file", "bundle"):
-            row[kind + "s"] += 1
+        if counted and kind in _SPLIT_COUNTER:
+            row[_SPLIT_COUNTER[kind]] += 1
 
 
 def _bump_handoff(index: dict, key: str, size: int) -> None:
@@ -2063,10 +2086,11 @@ def _bump_survey(index: dict, survey: str, size: int, *, counted: bool = True,
     beside a named country is already a small cell in a community this size, and the same small-cell
     argument that rules out a city column rules out publishing the list itself.
 
-    `kind` is the manifest row's 'file' / 'bundle', which splits this survey's own counted downloads
-    into `files` and `bundles` -- the per-survey form of the global by_kind map, and the form the
-    question actually takes ("was my survey pulled station by station or taken whole"). A de-duplicated
-    line adds bytes and no split, exactly as it adds no download."""
+    `kind` is the manifest row's 'file' / 'bundle' / 'processing', which splits this survey's own
+    counted downloads into `files` and `bundles` (a set of other processing counts as a bundle) --
+    the per-survey form of the global by_kind map, and the form the question actually takes ("was my
+    survey pulled station by station or taken whole"). A de-duplicated line adds bytes and no split,
+    exactly as it adds no download."""
     row = index.get(survey)
     if not isinstance(row, dict):
         row = {"downloads": _as_int(row), "bytes": 0, "countries": [], "files": 0, "bundles": 0}
@@ -2075,8 +2099,8 @@ def _bump_survey(index: dict, survey: str, size: int, *, counted: bool = True,
     row["bytes"] = _as_int(row.get("bytes")) + size
     for k in ("files", "bundles"):
         row[k] = _as_int(row.get(k))
-    if counted and kind in ("file", "bundle"):
-        row[kind + "s"] += 1
+    if counted and kind in _SPLIT_COUNTER:
+        row[_SPLIT_COUNTER[kind]] += 1
     if country:
         codes = row.get("countries")
         if not isinstance(codes, list):

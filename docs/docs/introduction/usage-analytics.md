@@ -12,6 +12,7 @@ aggregate counts are stored.
 | Downloads by survey, station and format | Access-log paths (`/data/edi`, `/data/xml`, `/data/bundles`, `/data/releases/<tag>/bundles`) resolved through the build's `manifest.json`. A release bundle matches by filename and keeps its own row. |
 | Download volume | The response size the log records, summed per survey and per artifact. |
 | Single-station file vs whole-survey bundle | Whether the manifest resolved the path to a per-station artifact or a survey package, globally and per survey. |
+| Other processing | A download of a survey's set of other processing (a manifest `other_processing` row) is a download of that survey under its own kind, `processing`, never unattributed. Its row names the survey by slug, so it is credited to the survey name the survey's own bundles carry. In a survey's file and bundle split it counts as a bundle, so files and bundles still add up to the survey's downloads. A released copy matches by filename like any other release bundle. The curator Usage page names it as "Other processing" under the downloads figure in a month that counted any. |
 | Countries per survey | How many distinct countries downloaded a survey. Only the count: a named survey beside a named country is a small enough cell to identify a group. |
 | Portal visits | One `catalogue.json` fetch per single-page-app boot. |
 | API requests | Fetches of the four documented machine-readable entry points, `/data/products/manifest.json`, `/data/mtcat.json`, `/data/mtcat.schema.json` and `/data/stations.geojson`, which the portal itself never fetches. An upper bound (a person can click the footer link), counted as documents: a document served both at the data root and under `/data/products/` is one entry point, and both of its published paths count. |
@@ -290,8 +291,10 @@ These figures were on the earlier curator screen and are now in the CSV exports 
 export carries the reach figure, `networks_peak`; the browser and scripted split, `downloads_browser`
 and `downloads_scripted`; the per-month label columns; unattributed downloads, `unattributed`; and the
 per-state request columns, `state_*`. The survey export carries each survey's country count and file
-and bundle split, `countries`, `files` and `bundles`. The country export carries each country's
-`requests`, `api` and `download_bytes`.
+and bundle split, `countries`, `files` and `bundles`, where `bundles` includes sets of other
+processing. The monthly export gives each download kind its own `kind_` column, so those downloads
+read as `kind_processing`. The country export carries each country's `requests`, `api` and
+`download_bytes`.
 
 Four figures the earlier screen showed are kept in `stats.json` only, and are neither shown nor
 exported: the top datasets, downloads by collection (see the collection row under

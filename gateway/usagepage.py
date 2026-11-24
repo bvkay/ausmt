@@ -665,8 +665,13 @@ def _downloads_split(stats: dict, row: dict) -> str:
               else f"Whole-survey bundles: {_NOT_MEASURED}")
     single = _m_single(stats, row)
     third = f"{_n(single)} single files" if single is not None else f"Single files: {_NOT_MEASURED}"
+    lines = [first, second, third]
+    # Sets of other processing are their own kind; named only in a month that counted any.
+    processing = _m_kind(row, "processing")
+    if processing:
+        lines.append(f"Other processing: {_n(processing)}")
     return ('<ul class="u-split">' + "".join(f"<li>{_esc(line)}</li>"
-                                             for line in (first, second, third)) + "</ul>")
+                                             for line in lines) + "</ul>")
 
 
 def _tiles(frame: _Frame) -> str:
