@@ -1142,6 +1142,20 @@ def test_downloads_tile_split_wording(tmp_path):
                      "110 single files"]
 
 
+def test_downloads_tile_names_other_processing_only_when_counted(tmp_path):
+    """Downloads of a survey's sets of other processing carry their own kind, and the downloads tile
+    names it under "Other processing" as a fourth item when the month counted any; a month with none
+    keeps the three items. FAILS IF the kind is dropped from the split or a zero line is shown."""
+    doc = _full_stats()
+    doc["monthly"][-2]["kinds"]["processing"] = 4
+    split = tile(_get(tmp_path / "a", doc), "Downloads").split('<ul class="u-split">', 1)[1]
+    items = [text(li) for li in re.findall(r"<li>(.*?)</li>", split)]
+    assert items == ["220 files in at least 11 selection exports", "110 whole-survey bundles",
+                     "110 single files", "Other processing: 4"]
+    doc["monthly"][-2]["kinds"]["processing"] = 0
+    assert "Other processing" not in tile(_get(tmp_path / "b", doc), "Downloads")
+
+
 def test_split_not_measured_before_select_since(tmp_path):
     """A last full month wholly before the selection split began reads not measured for the export
     files and for single files, which derive from them; bundles stay measured. FAILS IF a zero is
