@@ -5634,6 +5634,14 @@ def discover_work(a, ap, validator):
             sy_digest = hashlib.sha256(sy_raw).hexdigest()   # the ONE digest this survey builds under
             label = y.get("name", d.name)
             slug = safe_component(y.get("slug", d.name))   # untrusted slug -> safe paths/ids
+            # Tested on the slug the build publishes, whether or not the package carries a set: the
+            # survey whose zip would take a set's name is not the one that declares the set.
+            if otherproc.has_reserved_word(slug):
+                _why = (f"slug '{slug}' has '{otherproc.RESERVED_WORD}' as one of its "
+                        f"hyphen-separated words, which is reserved for sets of other processing")
+                print(f"SKIP {d.name}: {_why} -- survey dropped", file=sys.stderr)
+                surveys_dropped.append((d.name, _why))
+                continue
             edis = sorted((d / "transfer_functions" / "edi").glob("*.edi"))
             mh = sorted((d / "transfer_functions" / "mth5").glob("*.h5")) \
                 + sorted((d / "transfer_functions" / "mth5").glob("*.mth5"))

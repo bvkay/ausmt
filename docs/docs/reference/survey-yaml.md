@@ -880,7 +880,7 @@ over several lines and carry nothing else of those.
 
 | Key | Rule |
 |---|---|
-| `id` | `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 40 characters, unique in the file, and never with `processing` as one of its hyphen-separated words, so `<slug>-processing-<id>` splits one way only (`reprocessing-2019` is fine). It names the set's folder and its zip. |
+| `id` | `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 40 characters, unique in the file, and never with `processing` as one of its hyphen-separated words, so `<slug>-processing-<id>` splits one way only (`reprocessing-2019` is fine). A survey `slug` keeps the same word rule, whether or not the package carries a set: the validator fails such a slug and the build drops the survey. It names the set's folder and its zip. |
 | `label` | The display name, one line, at most 80 characters. |
 | `processed_by`, `attribution` | Who processed the set, and the evidence for that statement. |
 | `files_written` | Quoted text: `"YYYY"`, `"YYYY-MM"`, `"YYYY-MM-DD"`, or `"not stated"`. Unquoted, YAML reads `2018` as a number and `2018-03-20` as a date, and the set is refused; an unquoted date no calendar holds (`2018-02-30`) stops YAML reading the file, so every set in it is refused. |

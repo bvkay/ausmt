@@ -101,6 +101,14 @@ def is_set_path(rel) -> bool:
     return any(parts[i:i + 2] == SET_DIR for i in range(len(parts) - 1))
 
 
+def has_reserved_word(name: str) -> bool:
+    """True when RESERVED_WORD is one of the name's hyphen-separated words.
+
+    Neither a set id nor a survey slug may have it: `<slug>-processing-<id>` would split two ways,
+    and one survey's own EDI zip could take the name of another survey's set."""
+    return RESERVED_WORD in name.split("-")
+
+
 def set_root(pkg_dir) -> Path:
     return Path(pkg_dir).joinpath(*SET_DIR)
 
@@ -208,7 +216,7 @@ def _entry(raw, index: int) -> SetEntry:
         raise _Refused(f"{where} lacks {', '.join(missing)}")
     set_id = raw["id"]
     if (not isinstance(set_id, str) or not _ID_RE.match(set_id) or len(set_id) > ID_MAX_LEN
-            or RESERVED_WORD in set_id.split("-")):
+            or has_reserved_word(set_id)):
         raise _Refused(f"{where}: `id` must match [a-z0-9]+(-[a-z0-9]+)*, be at most {ID_MAX_LEN} "
                        f"characters and not have '{RESERVED_WORD}' as one of its hyphen-separated "
                        f"words, so that a bundle name splits at '-processing-' one way only")
