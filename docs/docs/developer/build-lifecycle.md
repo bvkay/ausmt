@@ -71,7 +71,10 @@ and the output is byte-identical to a build from before the flag existed.
    structured data each carries, the sitemap's membership rule and the card families.
 8. Verify (`scripts/verify.py`, run separately by the deployment Makefile): schema checks, the
    curve-file gate (every catalogued survey has its `tf/<slug>.json` with one row per catalogue row,
-   and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), plus the
+   and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), the
+   MTH5 format gate (no dataset in any served MTH5 is newer than the HDF5 1.10 file format, read
+   from each file's own headers by `extract/_h5compat.py`, so a build host on a newer HDF5 than its
+   readers cannot publish arrays they cannot read), plus the
    cache-independent consistency check of served XML against current survey.yaml, read off the digest
    sidecar.
 

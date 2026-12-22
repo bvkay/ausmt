@@ -4746,7 +4746,8 @@ def _write_tf_mth5(stations, slug, label, hpath, smeta=None, failure_rows=None,
     writes; a manifest sha256 over one is a download-integrity hash for the bytes served, not a
     cross-build invariant. A build-cache hit serves the bytes of the write that populated the
     entry, so the sha256 holds across warm builds and moves whenever the file is written again."""
-    from mth5.mth5 import MTH5  # noqa: PLC0415
+    if not m5.available():
+        raise ImportError("mth5 and mt_metadata are needed to write an MTH5")
     hpath = Path(hpath)
     hpath.parent.mkdir(parents=True, exist_ok=True)
     # The unlink is load-bearing: a file already at hpath may be a hardlink to a build-cache
@@ -4758,8 +4759,7 @@ def _write_tf_mth5(stations, slug, label, hpath, smeta=None, failure_rows=None,
     # loop: one h5 failure must NOT abort the whole portal build (catalogue/tf/sci/manifest are written
     # after the survey loop), so swallow it and report "nothing written".
     try:
-        m = MTH5()
-        m.open_mth5(str(hpath), mode="w")
+        m = m5.open_for_write(hpath)
     except Exception as ex:  # noqa: BLE001
         print(f"  [h5] WARN open {hpath.name}: {type(ex).__name__}: {str(ex)[:120]}", file=sys.stderr)
         hpath.unlink(missing_ok=True)
@@ -5219,8 +5219,7 @@ def emit_collection_mth5(members, collection_id, out, *, smeta_by_slug=None):
     if hpath.exists():
         hpath.unlink()
     try:
-        m = MTH5()
-        m.open_mth5(str(hpath), mode="w")
+        m = m5.open_for_write(hpath)
     except Exception as ex:  # noqa: BLE001
         print(f"  [h5] WARN open {hpath.name}: {type(ex).__name__}: {str(ex)[:120]}", file=sys.stderr)
         hpath.unlink(missing_ok=True)
