@@ -999,6 +999,41 @@ deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # o
 restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". Run it
 once right after the first backup, and quarterly thereafter.
 
+#### Restore from the curator workbench
+
+A curator can ask for a restore on the Serve state page. The actions agent
+(`deploy/scripts/actions.sh`, run by `ausmt-actions.timer` as the operator) then:
+
+1. stops the gateway and drills the chosen snapshot. A failed drill ends the restore with the live
+   database untouched;
+2. moves the live database and its `-wal`/`-shm` sidecars into
+   `gateway/state/replaced-db/<utc-ts>/`;
+3. puts a copy of the snapshot in place, with the gateway's group and a group-writable mode. The copy
+   belongs to the operator, so the gateway reads and writes it through its group. The agent takes the
+   group from `deploy/docker/gateway.Dockerfile` and the mode from the umask in
+   `deploy/docker/gateway-entrypoint.sh`: group 10002, mode `0664`;
+4. starts a new gateway container and waits up to 180 seconds for its healthcheck to pass.
+
+`gateway/state/actions-audit.log` records `ok` only if step 4 passes. Any other end is recorded as
+`failed` or `refused`, with the reason. The operator must be in group 10002 (**Ownership prep** above),
+and `docker compose up` must accept `--wait` and `--wait-timeout`.
+
+After a failed health check the restored database stays in place. To return to the replaced one, take
+`<utc-ts>` from the audit line and run:
+
+```sh
+cd "$AUSMT_CODE_DIR/deploy"
+docker compose -f compose.yaml --profile gateway stop gateway
+STATE="${AUSMT_DATA_DIR:?}/gateway/state"
+ls -l "$STATE/replaced-db/<utc-ts>/"          # must list gateway.sqlite before you go on
+rm -f "$STATE/gateway.sqlite" "$STATE/gateway.sqlite-wal" "$STATE/gateway.sqlite-shm"
+mv "$STATE/replaced-db/<utc-ts>/"gateway.sqlite* "$STATE/"
+docker compose -f compose.yaml --profile gateway up -d gateway
+```
+
+Nothing deletes the `replaced-db/` folders, and the backup does not copy them. Each holds submitter
+personal data, so delete it once you are sure the restore is good.
+
 #### Real RESTORE procedure (when you actually need it)
 
 1. **Stop the gateway** so nothing writes the DB mid-restore:
@@ -1034,6 +1069,7 @@ reconstruct.
 | `backup.sh`: "backups dir does not exist and its parent is not writable … `sudo install -d`" | The backups dir was never pre-created and its parent (the data root) is root-owned, so `backup.sh` cannot create it. Run the printed `sudo install -d -o <operator> … -m 0750 <dir>` (the install-runbook prerequisite). |
 | `pull-backup.sh`: "could not resolve 'latest' … remote unreachable" | The tailnet is down, SSH auth failed, or no backup has run yet (`backups/latest` missing). Check `tailscale status`, your SSH key, and `systemctl list-timers ausmt-backup.timer` on the box. |
 | `restore-drill.sh`: "integrity_check did NOT return ok" | The snapshot is **corrupt** — it would not restore. Check `backup.sh` used the WAL-safe `.backup` (host `sqlite3` present?), then re-take and re-drill. Do not rely on that snapshot. |
+| Audit log: `failed: gateway did not report healthy` after a workbench restore | The new container did not pass its healthcheck in time, or compose refused the command. Read `docker compose --profile gateway logs gateway` and `journalctl -u ausmt-actions.service`. The audit line names the folder that holds the replaced database; put it back as in "Restore from the curator workbench". |
 | `restore-drill.sh`: "the uploader_keys table is MISSING (schema < v2)" | The DB predates curator-managed keys. Back up from a v2 gateway, or migrate first. |
 
 ---
