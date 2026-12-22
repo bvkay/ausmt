@@ -96,13 +96,17 @@ class _Refused(Exception):
 
 
 def _named(value, limit: int = 60) -> str:
-    """A value as a refusal quotes it: short text as written, else its type.
+    """A value as a refusal quotes it: short text and short scalars, else its type.
 
     Printing a number of thousands of digits raises, and a list built from YAML aliases can print
-    as text of any size, so neither is printed."""
+    as text of any size, so neither is ever turned into text."""
     if isinstance(value, str):
         return repr(value if len(value) <= limit else value[:limit] + "...")
-    return f"a {type(value).__name__}"
+    kind = type(value).__name__
+    if value is None or isinstance(value, (bool, float)) \
+            or (isinstance(value, int) and value.bit_length() <= 64):
+        return f"{kind} ({value})"
+    return f"a {kind}"
 
 
 def _key(value) -> str:
