@@ -130,7 +130,8 @@ def _assert_stripped(out: Path, slug: str, station: str, source: Path):
         assert not bool(row["has_tipper"]) and not tf5.has_tipper(), f"{path.name} carries a tipper"
         assert bool(row["has_impedance"]), path.name
         assert np.allclose(np.asarray(tf5.impedance.data), want), f"{path.name}: impedance moved"
-        assert not [g for g in groups if g.rsplit("/", 1)[-1] == "hz"], f"{path.name}: hz group"
+        assert not [g for g in groups if f"/Stations/{station}/" in g
+                    and g.rsplit("/", 1)[-1] == "hz"], f"{path.name}: hz group"
         assert "hz" not in recorded, f"{path.name}: station channels_recorded {recorded}"
 
 

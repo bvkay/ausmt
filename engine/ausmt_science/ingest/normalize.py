@@ -708,6 +708,7 @@ class NormalizeResult:
 def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
               station_id: Optional[str] = None, survey_meta: Optional[dict] = None,
               source_provenance: Optional[dict] = None,
+              tipper_withheld: Optional[str] = None,
               rtol: float = 1e-3, atol: float = 1e-6) -> NormalizeResult:
     """Read a TF (EDI/EMTF-XML) -> conditioned canonical EMTF XML + derived EDI, round-trip verified.
 
@@ -715,6 +716,9 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     / survey title / DOI): see condition_tf. `source_provenance` is the per-station third-party ingest
     record the custodian declared (original filename, their opaque record id, the acquisition stage);
     only its original_filename reaches the artifact, as a Site <Name> marker, and only when declared.
+    `tipper_withheld` is the reason the build withholds this station's tipper (an extract/_mtm
+    TIPPER_ constant), or None: when given, the tipper is removed from the object before anything is
+    written, both files are written without it, and the reason joins the conditioning notes.
     The returned NormalizeResult.conditioned notes list what
     was conditioned (rotation-unknown, source-id preservation, citation provenance); callers persist it.
 
@@ -756,12 +760,16 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     # `extract._mtm` in sys.modules. That is already true of _license_text and is harmless here --
     # the module has no mutable state, and `TF` resolves to the one class object either way.
     try:
-        from extract._mtm import read_with_fallback  # noqa: PLC0415
+        from extract._mtm import read_with_fallback, withhold_tipper  # noqa: PLC0415
     except ImportError:  # pragma: no cover - exercised only when extract/ (not engine/) is the path root
-        from _mtm import read_with_fallback  # noqa: PLC0415
+        from _mtm import read_with_fallback, withhold_tipper  # noqa: PLC0415
     tf, _parse_fallback = read_with_fallback(src)
+    if tipper_withheld:
+        withhold_tipper(tf, tipper_withheld)
     notes = condition_tf(tf, survey_id=survey_id, station_id=station_id, survey_meta=survey_meta,
                          source_format=src.suffix.lower(), source_provenance=source_provenance)
+    if tipper_withheld:
+        notes.append(tipper_withheld)
 
     canonical_xml = out_dir / f"{stem}.xml"
     # The canonical XML is mt_metadata's FAITHFUL standard EMTF-XML output. For missing components
