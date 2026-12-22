@@ -1,8 +1,9 @@
 """The side-file rules both gates apply, as the engine applies them (engine/extract/_other_processing.py).
 
 Pins, each over a real package on disk read by load():
-  * a set id may not have `processing` as one of its hyphen-separated words, so
-    `<slug>-processing-<id>` splits one way only; a word that merely contains it is legal;
+  * neither a set id nor a survey slug may have `processing` as one of its hyphen-separated words,
+    so `<slug>-processing-<id>` splits one way only; a word that merely contains it is legal. A set
+    with such an id is refused, and a survey with such a slug is dropped and recorded;
   * a one-line field (label, processed_by, software, files_written, source.record, source.item,
     source.folder) carrying any character of Unicode category Cc, Zl or Zp is refused, wherever in
     the value it sits; attribution and note may carry a line feed and nothing else of those;
@@ -13,6 +14,7 @@ Pins, each over a real package on disk read by load():
 """
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -39,19 +41,62 @@ def _load(tmp_path: Path, side: str | None = None, set_id: str = SET_ID):
     return op.load(fx.make_package(tmp_path / "surveys", set_id=set_id, side=side))
 
 
-@pytest.mark.parametrize("set_id", ["processing-x", "x-processing", "processing",
-                                    "a-processing-b"])
-def test_a_set_id_with_processing_as_a_word_is_refused(tmp_path, set_id):
+# One table for both gates: the surveys validator's tests hold the same rows against its own rule.
+# Each name is tried as a set id and as a survey slug; the flag is True where both are refused.
+RESERVED_WORD_CASES = [
+    ("processing", True),
+    ("processing-x", True),
+    ("x-processing", True),
+    ("a-processing-b", True),
+    ("north-processing-2019", True),
+    ("processing-processing", True),
+    ("reprocessing-2019", False),
+    ("preprocessing", False),
+    ("processing2-x", False),
+    ("x-processings", False),
+    ("contractor-2018", False),
+]
+
+
+@pytest.mark.parametrize("set_id, refused", RESERVED_WORD_CASES)
+def test_a_set_id_with_processing_as_a_word_is_refused(tmp_path, set_id, refused):
     entries, refusals = _load(tmp_path, set_id=set_id)
+    if not refused:
+        assert refusals == [] and [e.id for e in entries] == [set_id]
+        return
     assert entries == []
     (refusal,) = refusals
     assert refusal["id"] == set_id
     assert "'processing' as one of its hyphen-separated words" in refusal["reason"], refusal
 
 
-def test_a_set_id_with_processing_inside_a_word_is_legal(tmp_path):
-    entries, refusals = _load(tmp_path, set_id="reprocessing-2019")
-    assert refusals == [] and [e.id for e in entries] == ["reprocessing-2019"]
+def _discover(root: Path) -> tuple[list, list]:
+    """(slugs the build takes up, [(package folder, reason)] it drops) for the packages in `root`."""
+    import build_portal as bp  # noqa: PLC0415
+    args = SimpleNamespace(surveys=str(root), raw=None, input_format="auto")
+    found = bp.discover_work(args, None, None)
+    return [entry[6] for entry in found[0]], found[-1]
+
+
+@pytest.mark.parametrize("slug, refused", RESERVED_WORD_CASES)
+def test_a_survey_slug_with_processing_as_a_word_is_dropped(tmp_path, slug, refused):
+    fx.make_package(tmp_path, slug=slug, with_set=False)
+    slugs, dropped = _discover(tmp_path)
+    if not refused:
+        assert slugs == [slug] and dropped == []
+        return
+    assert slugs == [], "the build takes up a survey whose zips can carry another survey's set name"
+    ((folder, reason),) = dropped
+    assert folder == slug and "'processing' as one of its hyphen-separated words" in reason
+
+
+def test_the_slug_rule_reads_the_slug_the_build_publishes(tmp_path):
+    pkg = fx.make_package(tmp_path, slug="alpha", with_set=False)
+    text = (pkg / "survey.yaml").read_text(encoding="utf-8")
+    (pkg / "survey.yaml").write_text(text.replace("slug: alpha", "slug: alpha processing x"),
+                                     encoding="utf-8")
+    slugs, dropped = _discover(tmp_path)
+    assert slugs == [] and [d[0] for d in dropped] == ["alpha"]
 
 
 ONE_LINE = {

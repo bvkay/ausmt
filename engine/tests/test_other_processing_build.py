@@ -9,6 +9,7 @@ Pins, each over a real build written to disk and read back:
     served builds no set, and a set row whose station the coordinate gate withholds is left out.
   * A set the engine reader cannot read is not built, the build still exits 0, and the failure is
     reported under the file's full path inside the package, apart from the published-file ledgers.
+  * Two zips never share a name: a survey whose slug holds the set infix is dropped and recorded.
   * The >INFO pre-flight over a package does not report a set's files.
 """
 import hashlib
@@ -233,6 +234,24 @@ def test_an_unreadable_set_file_fails_the_set_and_not_the_build(refused):
     assert rep["source_parse_failures"] == [] and rep["stations_dropped"] == []
     assert rep["stations_built"] == 2
     assert any("other processing contractor-2018 NOT built" in w for w in rep["warnings"])
+
+
+def test_a_survey_whose_zip_would_take_a_sets_name_is_dropped(tmp_path):
+    """The survey EDI zip of `alpha-processing-x` and the set `x` of `alpha` are one file name."""
+    root, out = tmp_path / "s", tmp_path / "out"
+    fx.make_package(root, slug="alpha", set_id="x")
+    other = fx.make_package(root, slug="alpha-processing-x", with_set=False) / "survey.yaml"
+    other.write_text(other.read_text(encoding="utf-8").replace(
+        "Other Processing Fixture", "Other Survey"), encoding="utf-8")
+    _build(root, out)
+    man = _json(out / "manifest.json")
+    (row,) = man["other_processing"]
+    assert row["url"] == "bundles/alpha-processing-x-edi.zip"
+    assert hashlib.sha256((out / row["url"]).read_bytes()).hexdigest() == row["sha256"]
+    assert row["url"] not in {b["url"] for b in man["bundles"]}
+    (dropped,) = _json(out / "build_report.json")["surveys_dropped"]
+    assert dropped["survey"] == "alpha-processing-x"
+    assert "'processing' as one of its hyphen-separated words" in dropped["reason"]
 
 
 def test_the_preflight_does_not_report_a_set_file(tmp_path):
