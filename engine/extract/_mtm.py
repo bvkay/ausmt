@@ -1019,6 +1019,39 @@ def _z(Z, out, inp):
         return None
 
 
+VERTICAL_MAGNETIC = "hz"
+
+# Why a derived rendition carries no tipper. The text is the conditioning note a station record
+# prints, so it reads as a statement about the served file.
+TIPPER_NOT_RECORDED = ("tipper withheld: the survey declares no vertical magnetic channel "
+                       "recorded at this station")
+
+
+def withhold_tipper(tf, reason: str) -> None:
+    """Remove the tipper from a transfer function object, in place.
+
+    Zeros every estimate with the vertical magnetic field as output or input. That is how
+    mt_metadata holds an absent tipper: has_tipper() is then false and its EDI, EMTF XML and MTH5
+    writers emit none. Dropping the channel from the dataset instead breaks those writers.
+
+    Args:
+        tf: The mt_metadata TF object to change.
+        reason: One of the TIPPER_ constants. For TIPPER_NOT_RECORDED the vertical magnetic
+            channel also leaves every run and the station's recorded channels, so a written
+            file names no vertical magnetometer.
+    """
+    data = tf.dataset
+    for name in data.data_vars:
+        for axis in ("output", "input"):
+            if axis in data[name].dims and VERTICAL_MAGNETIC in data[name].coords[axis].values:
+                data[name].loc[{axis: VERTICAL_MAGNETIC}] = 0
+    if reason == TIPPER_NOT_RECORDED:
+        for run in tf.station_metadata.runs:
+            if run.has_channel(VERTICAL_MAGNETIC):
+                run.remove_channel(VERTICAL_MAGNETIC)
+        tf.station_metadata.update_channels_recorded()
+
+
 def components_from_tf(tf, notes=None):
     """(periods, canonical component dict) from a parsed TF object — same layout the regex path
     emits, reusable whether the TF came from an EDI or an MTH5 file. ρ/φ from Z, ρ- AND φ-errors
