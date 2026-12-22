@@ -314,7 +314,8 @@ def load(pkg_dir) -> tuple[list, list]:
     except _Refused as e:
         refusals.append({"id": None, "reason": str(e)})
         return [], refusals
-    except (OSError, UnicodeDecodeError, yaml.YAMLError) as e:
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        # ValueError covers undecodable text and an unquoted date no calendar holds.
         refusals.append({"id": None, "reason": f"{SIDE_FILE} could not be read as YAML "
                                                f"({type(e).__name__})"})
         return [], refusals

@@ -883,7 +883,7 @@ over several lines and carry nothing else of those.
 | `id` | `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 40 characters, unique in the file, and never with `processing` as one of its hyphen-separated words, so `<slug>-processing-<id>` splits one way only (`reprocessing-2019` is fine). It names the set's folder and its zip. |
 | `label` | The display name, one line, at most 80 characters. |
 | `processed_by`, `attribution` | Who processed the set, and the evidence for that statement. |
-| `files_written` | Quoted text: `"YYYY"`, `"YYYY-MM"`, `"YYYY-MM-DD"`, or `"not stated"`. Unquoted, YAML reads `2018` as a number and `2018-03-20` as a date, and the set is refused. |
+| `files_written` | Quoted text: `"YYYY"`, `"YYYY-MM"`, `"YYYY-MM-DD"`, or `"not stated"`. Unquoted, YAML reads `2018` as a number and `2018-03-20` as a date, and the set is refused; an unquoted date no calendar holds (`2018-02-30`) stops YAML reading the file, so every set in it is refused. |
 | `software` | Free text, or the literal `not stated`. |
 | `source.record`, `source.item`, `source.folder` | Where the files came from: the record, the download item, and the folder inside the download, with POSIX separators. `source.item` says something or is left out. |
 | `note` | The curator's note, plain text. |
