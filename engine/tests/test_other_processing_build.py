@@ -171,10 +171,12 @@ def test_the_page_records_hold_what_a_page_needs(pair):
     manifest_rows, sets, warnings = [], {}, []
     records = [{"id": "A1", "ausmt_id": f"au.{SLUG}.A1", "lat": -30.1, "lon": 136.9, "elev_m": None},
                {"id": "A2", "ausmt_id": f"au.{SLUG}.A2", "lat": -30.2, "lon": 137.0, "elev_m": None}]
-    rows = bp._emit_other_processing(pkg, SLUG, "Other Processing Fixture", out, {}, "AusMT CI",
-                                     "CC-BY-4.0", "AusMT CI", "", records, {"A1", "A2"}, [],
-                                     manifest_rows, sets, warnings, licence_text="the licence\n",
-                                     page_url=f"https://example.org/surveys/{SLUG}")
+    rows = bp._emit_other_processing(
+        pkgdir=pkg, slug=SLUG, label="Other Processing Fixture", out=out, meta={}, org="AusMT CI",
+        lic="CC-BY-4.0", custodian="AusMT CI", base_url="", served_records=records,
+        published_ids={"A1", "A2"}, runs_by_id={}, manifest_rows=manifest_rows, sets_by_slug=sets,
+        warnings=warnings, licence_text="the licence\n",
+        page_url=f"https://example.org/surveys/{SLUG}")
     assert rows[0]["bundle"] == ZIP and warnings == []
     (rec,) = sets[SLUG]
     assert rec["stations"] == ["A1", "A2"] and rec["row"] == manifest_rows[0]

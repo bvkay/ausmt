@@ -4463,7 +4463,7 @@ def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -
 
 
 def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
-                           served_records, published_ids, station_jobs, manifest_rows, sets_by_slug,
+                           served_records, published_ids, runs_by_id, manifest_rows, sets_by_slug,
                            warnings, *, licence_text, page_url):
     """Build one survey's sets of other processing (extract/_other_processing) and return its
     build_report rows, [] for a package that declares none.
@@ -4471,8 +4471,8 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     `served_records` are the station records this build served an EDI for. A set row naming a
     station of `published_ids` (every station id the survey publishes, served or not) that is not
     among the served records is left out; a row naming an id outside `published_ids` refuses its
-    set. The served records' occupation windows come from the runs the deferred station jobs
-    carry, the same runs station.json publishes. Each built set appends one manifest row to
+    set. `runs_by_id` is {station id: runs}, the runs station.json publishes; the served
+    records' occupation windows come from it. Each built set appends one manifest row to
     `manifest_rows` (a bundle row's keys under format `edi-zip`, plus the set's `id` and `label`)
     and one page record to `sets_by_slug[slug]`. `licence_text` is the LICENSE.txt the survey's own
     zips carry and `page_url` the survey page's address, the citation's locator where the record
@@ -4484,8 +4484,6 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     entries, refusals = otherproc.load(pkgdir)
     if not entries and not refusals:
         return []
-    ids = {r["ausmt_id"] for r in served_records}
-    runs_by_id = {job[0]["id"]: job[11] for job in station_jobs if job[0]["ausmt_id"] in ids}
     served = otherproc.published_station_facts(served_records, runs_by_id)
     cid = canon_license(lic)
     rows = [otherproc.report_row(r["id"], refused=r["reason"]) for r in refusals]
@@ -6361,6 +6359,7 @@ def _main_build(argv=None):
         _survey_run_sheet, _sheet_notes = runsheet.load(pkgdir)
         _run_notes += _sheet_notes
         _sheet_rows_consumed: set = set()
+        _runs_by_id: dict = {}   # {station id: the runs its station.json publishes}
         # The verified-resource register (--ts-index), read OFFLINE from a ROOT of per-survey files
         # (rule 14). UNLIKE the run-id store this is HARD: the store is a nice-to-have whose absence
         # costs a station its runs[], while a register row is a ROUTE to bytes on another host, so a
@@ -6521,6 +6520,7 @@ def _main_build(argv=None):
                 # it stays curation-only here. The record gets the run sheet's window and instruments.
                 _runs = withheld_station_runs(_acc["embargo_active"], _sheet_row, _survey_run_ids,
                                               r["id"])
+            _runs_by_id[r["id"]] = _runs
             _station_product_jobs.append(
                 (r, srow, label, org, meta, lic, slug, p,
                  (f"edi/{slug}/{served_edi.name}" if served_edi is not None else None),
@@ -6628,10 +6628,12 @@ def _main_build(argv=None):
                 _op_published = _published_station_ids(stations, _station_ids.ids or {},
                                                        _gate_report, inputs)
                 _op_report = _emit_other_processing(
-                    pkgdir, slug, label, out, meta, org, lic, _custodian, base_url,
-                    [r for (_p, r) in stations if r["ausmt_id"] in available_ids], _op_published,
-                    _station_product_jobs, manifest["other_processing"], other_processing_sets,
-                    _survey_warnings, licence_text=_lic_txt,
+                    pkgdir=pkgdir, slug=slug, label=label, out=out, meta=meta, org=org, lic=lic,
+                    custodian=_custodian, base_url=base_url,
+                    served_records=[r for (_p, r) in stations if r["ausmt_id"] in available_ids],
+                    published_ids=_op_published, runs_by_id=_runs_by_id,
+                    manifest_rows=manifest["other_processing"], sets_by_slug=other_processing_sets,
+                    warnings=_survey_warnings, licence_text=_lic_txt,
                     page_url=pages.survey_url(a.sitemap_base, slug) if a.sitemap_base else "")
 
         # ---- survey-level conditioning NOTICE (Deliverable 1) + build_report entry (Deliverable 2) ----
