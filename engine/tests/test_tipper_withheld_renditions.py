@@ -11,11 +11,12 @@ Pins, each over a real build with every derived rendition switched on:
     file holds and no tipper, name no vertical magnetometer in them, and says so in the station
     record and the build report, while the served EDI is the source file's bytes;
   * a station_channels declaration strips the named station and leaves its neighbour's tipper;
+  * a station declared without a vertical coil whose file names a vertical channel and holds no
+    tipper names no vertical magnetometer in its XML or MTH5 either, under both declarations, and
+    no build warning says a tipper was masked for it;
   * a tipper-only station declared without a vertical coil has nothing left to derive and gets no
     XML and no MTH5;
   * a warm build over a cache strips exactly as the cold build did;
-  * a file whose tipper is a placeholder, flat at magnitude 1.0, serves no tipper in its XML or
-    MTH5 either, and keeps its vertical channel, because nothing says the coil was absent;
   * _mtm.withhold_tipper leaves the impedance and its error untouched, and removes the vertical
     channel only when asked to.
 """
@@ -43,10 +44,11 @@ import cache as cache_mod   # noqa: E402
 ZT = HERE / "fixtures" / "epikit" / "roxby-info-remote-h1.edi"                # DATAID 603
 ZT_OTHER = HERE / "fixtures" / "create-time" / "info-over-filedate.edi"      # DATAID INFODATE1
 T_ONLY = HERE / "fixtures" / "impedance" / "tipper-only-no-impedance.edi"    # DATAID TIPONLY1
-FLAT = HERE / "real_dialects" / "phoenix_empower_A01.edi"
+FLAT = HERE / "real_dialects" / "phoenix_empower_A01.edi"                    # holds covariances
+BARE = HERE / "fixtures" / "epikit" / "roxby-info-single.edi"                # DATAID 119, no tipper
 NO_COIL = "[Ex, Ey, Bx, By]"
 RENDITIONS = ("--bundle-edi", "--survey-h5", "--station-h5")
-NOTE = "tipper withheld"
+NOTE = mtm.TIPPER_NOT_RECORDED
 
 SURVEY_YAML = ("schema_version: \"0.1\"\nname: {name}\nslug: {slug}\ncountry: Australia\n"
                "organisation: Test Org\naccess: open\nlicense: CC-BY-4.0\n"
@@ -89,8 +91,9 @@ def _xml(out: Path, slug: str, station: str):
 
 
 def _mth5(path: Path, station: str):
-    """(tf_summary row, the TF read back, every group path, the station's channels_recorded) for
-    one station of an MTH5 file."""
+    """One station of an MTH5 file, as read back.
+
+    Returns (tf_summary row, the TF, every group path, the station's channels_recorded)."""
     import h5py  # noqa: PLC0415
     from mth5.mth5 import MTH5  # noqa: PLC0415
     assert path.is_file(), path
@@ -113,7 +116,7 @@ def _mth5(path: Path, station: str):
 
 
 def _carries_tipper_blocks(text: str) -> bool:
-    """A tipper, tipper variance or tipper covariance block, or any value with Hz as its output."""
+    """True for a tipper, tipper variance or covariance block, or any Hz output."""
     return bool(re.search(r'<T[.\s>]|output="Hz"', text))
 
 
@@ -190,6 +193,29 @@ def _undeclared_xml(tmp_path) -> str:
     return res.canonical_xml.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("declaration", [
+    f"channels_recorded: {NO_COIL}\n", f'station_channels:\n  "119": {NO_COIL}\n',
+], ids=["survey", "station"])
+def test_a_declared_station_whose_file_holds_no_tipper_names_no_vertical_channel(
+        tmp_path, declaration):
+    """The file names an HZ channel in its header and carries no tipper block."""
+    source = BARE.read_bytes().upper()
+    assert b"CHTYPE=HZ" in source and b">TX" not in source, "the fixture changed"
+    _survey(tmp_path, "bare", [BARE])
+    _survey(tmp_path, "nocoil-bare", [BARE], declaration=declaration)
+    out = _build(tmp_path)
+    control, _tf = _xml(out, "bare", "119")
+    assert _names_vertical_channel(control), "undeclared, the XML no longer names the channel"
+    _assert_stripped(out, "nocoil-bare", "119", BARE)
+    notes = _station_doc(out, "nocoil-bare", "119").get("canonical_conditioning") or []
+    assert mtm.TIPPER_NOT_RECORDED in notes, notes
+    assert mtm.TIPPER_NOT_RECORDED not in (
+        _station_doc(out, "bare", "119").get("canonical_conditioning") or [])
+    report = json.loads((out / "build_report.json").read_text(encoding="utf-8"))
+    warnings = report["surveys"]["nocoil-bare"]["warnings"]
+    assert not any("tipper masked" in w for w in warnings), warnings
+
+
 def test_a_station_declaration_strips_that_station_and_not_its_neighbour(tmp_path):
     _survey(tmp_path, "mixed", [ZT, ZT_OTHER],
             declaration=f'station_channels:\n  "603": {NO_COIL}\n')
@@ -232,28 +258,7 @@ def test_a_warm_cache_build_strips_exactly_as_the_cold_build(tmp_path, capfd, mo
             == (tmp_path / "warm" / "xml" / "nocoil" / "603.xml").read_bytes())
 
 
-def test_a_placeholder_tipper_is_withheld_from_xml_and_mth5_and_its_channel_kept(tmp_path):
-    _survey(tmp_path, "flat", [FLAT])
-    out = _build(tmp_path)
-    (station,) = [p.stem for p in (out / "xml" / "flat").glob("*.xml")]
-    text, tf = _xml(out, "flat", station)
-    assert not tf.has_tipper() and not _carries_tipper_blocks(text), "the XML carries the placeholder"
-    assert "<Name>hz</Name>" in text, "the vertical channel left a file that never declared it absent"
-    want = _source_impedance(FLAT)
-    assert np.allclose(np.asarray(tf.impedance.data), want, rtol=1e-3)
-    for path in (out / "h5" / "flat" / f"{station}.h5", out / "bundles" / "flat-tf.h5"):
-        row, tf5, _groups, recorded = _mth5(path, station)
-        assert not bool(row["has_tipper"]) and not tf5.has_tipper(), f"{path.name}: placeholder"
-        assert np.allclose(np.asarray(tf5.impedance.data), want), path.name
-        assert "hz" in recorded, recorded
-    notes = _station_doc(out, "flat", station).get("canonical_conditioning") or []
-    assert any(NOTE in n and "placeholder" in n for n in notes), notes
-    served = out / "edi" / "flat" / FLAT.name
-    assert served.read_bytes() == FLAT.read_bytes()
-
-
-@pytest.mark.parametrize("reason, keeps_channel", [(mtm.TIPPER_NOT_RECORDED, False),
-                                                   (mtm.TIPPER_PLACEHOLDER, True)])
+@pytest.mark.parametrize("reason, keeps_channel", [(mtm.TIPPER_NOT_RECORDED, False)])
 def test_withholding_leaves_the_impedance_and_removes_the_channel_only_when_not_recorded(
         reason, keeps_channel):
     tf = mtm.read(ZT)

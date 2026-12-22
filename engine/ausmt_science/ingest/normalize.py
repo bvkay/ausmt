@@ -556,11 +556,11 @@ def _fix_enum_repr(xml_path: Path) -> bool:
 
 
 def _drop_tipper_blocks(xml_path: Path) -> int:
-    """Remove every tipper block from a written EMTF XML, in place. Returns how many went.
+    """Remove every tipper block from a written EMTF XML, in place.
 
     The writer emits T.INVSIGCOV and T.RESIDCOV for any transfer function that carries covariance
     estimates, whether or not it has a tipper, so a station whose tipper was withheld would still
-    name the vertical field in every period, as fill values."""
+    name the vertical field in every period, as fill values. Returns how many blocks went."""
     text = xml_path.read_text(encoding="utf-8")
     fixed, n = _TIPPER_BLOCKS.subn("", text)
     if n:
@@ -729,23 +729,35 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
               source_provenance: Optional[dict] = None,
               tipper_withheld: Optional[str] = None,
               rtol: float = 1e-3, atol: float = 1e-6) -> NormalizeResult:
-    """Read a TF (EDI/EMTF-XML) -> conditioned canonical EMTF XML + derived EDI, round-trip verified.
+    """Write a source transfer function as canonical EMTF XML and a derived EDI.
 
-    `survey_meta` (the survey's SMETA dict) sources the citation honestly (custodian org / creators
-    / survey title / DOI): see condition_tf. `source_provenance` is the per-station third-party ingest
-    record the custodian declared (original filename, their opaque record id, the acquisition stage);
-    only its original_filename reaches the artifact, as a Site <Name> marker, and only when declared.
-    `tipper_withheld` is the reason the build withholds this station's tipper (an extract/_mtm
-    TIPPER_ constant), or None: when given, the tipper is removed from the object before anything is
-    written, both files are written without it, and the reason joins the conditioning notes.
-    The returned NormalizeResult.conditioned notes list what
-    was conditioned (rotation-unknown, source-id preservation, citation provenance); callers persist it.
+    The source file is read and never modified: it remains the citable artifact. The transfer
+    function must survive the write and the re-read, which is the gate that stops a broken
+    canonical file being published. The impedance leads that gate where the station has one and
+    the tipper leads it for a tipper-only station.
 
-    Raises RuntimeError if the transfer function this station serves does not survive the
-    EDI->XML->re-read round-trip: the QC gate that stops a silently-broken canonical artifact from
-    being published. The impedance leads that gate where the station has one and the tipper leads it
-    for a tipper-only station; a TF with neither is refused rather than certified empty. The source
-    file is read but never modified (it remains the citable artifact)."""
+    Args:
+        src: The source EDI or EMTF XML.
+        out_dir: The folder both files are written to.
+        survey_id: The survey the station is published under.
+        station_id: The id the files are written under; the source file's stem when None.
+        survey_meta: The survey's SMETA dict, which sources the citation (see condition_tf).
+        source_provenance: The custodian's per-station ingest record. Only its original_filename
+            reaches the file, as a Site Name marker, and only when declared.
+        tipper_withheld: Why the build withholds this station's tipper (an extract/_mtm TIPPER_
+            constant), or None. When given, both files are written without the tipper and the
+            reason joins the conditioning notes.
+        rtol: Relative tolerance of the round-trip comparison.
+        atol: Absolute tolerance of the round-trip comparison.
+
+    Returns:
+        The two files written and the conditioning notes (rotation unknown, source id kept,
+        citation provenance, a withheld tipper), which the caller persists.
+
+    Raises:
+        RuntimeError: The served transfer function does not survive the round trip, or the
+            station has neither an impedance nor a tipper to certify.
+    """
     import numpy as np  # noqa: PLC0415
     from mt_metadata.transfer_functions.core import TF  # noqa: PLC0415
 

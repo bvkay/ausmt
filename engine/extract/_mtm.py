@@ -1022,11 +1022,10 @@ def _z(Z, out, inp):
 VERTICAL_MAGNETIC = "hz"
 
 # Why a derived rendition carries no tipper. The text is the conditioning note a station record
-# prints, so it reads as a statement about the served file.
-TIPPER_NOT_RECORDED = ("tipper withheld: the survey declares no vertical magnetic channel "
-                       "recorded at this station")
-TIPPER_PLACEHOLDER = ("tipper withheld: the source file's tipper is a placeholder, flat at "
-                      "magnitude 1.0 at every period")
+# prints, so it reads as a statement about the served file, and holds whether or not the source
+# file carries a tipper.
+TIPPER_NOT_RECORDED = ("no vertical magnetic channel: the survey declares none recorded at this "
+                       "station, and any tipper in the source file is withheld")
 
 
 def withhold_tipper(tf, reason: str) -> None:
@@ -1040,8 +1039,7 @@ def withhold_tipper(tf, reason: str) -> None:
         tf: The mt_metadata TF object to change.
         reason: One of the TIPPER_ constants. For TIPPER_NOT_RECORDED the vertical magnetic
             channel also leaves every run and the station's recorded channels, so a written
-            file names no vertical magnetometer. A placeholder says nothing about the coil, so
-            for TIPPER_PLACEHOLDER the channel stays.
+            file names no vertical magnetometer.
     """
     data = tf.dataset
     for name in data.data_vars:

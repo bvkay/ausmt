@@ -95,7 +95,9 @@ HDF5_LIBVER = ("v110", "v110")
 
 
 def open_for_write(path):
-    """A new MTH5 file at `path`, open for writing under HDF5_LIBVER. The caller closes it."""
+    """A new MTH5 file at `path`, open for writing under HDF5_LIBVER.
+
+    The caller closes it."""
     m = MTH5()
     m.open_mth5(str(path), mode="w", libver=HDF5_LIBVER)
     return m

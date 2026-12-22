@@ -380,17 +380,23 @@ def station_channel_masks(block) -> dict:
     return out
 
 
-def _withhold_tipper(r, tf) -> None:
-    """Drop the tipper from a parsed record and its tf row: components, the type derived from them
-    and the five tipper columns (tip_mag, tzx_re/im, tzy_re/im in TF_COLUMNS). `tipper_not_recorded`
-    rides the final record so the emitters that re-read the source file withhold it too."""
+def _withhold_tipper(r, tf) -> bool:
+    """Apply a declaration without a vertical coil to a parsed record and its tf row.
+
+    `tipper_not_recorded` rides the final record whether or not the file carries a tipper, so the
+    emitters that re-read the source file withhold the tipper and the vertical channel too. A
+    tipper the file does carry leaves the components, the type derived from them and the five
+    tipper columns (tip_mag, tzx_re/im, tzy_re/im in TF_COLUMNS). Returns True where it did."""
     r["tipper_not_recorded"] = True
+    if "T" not in (r.get("components") or []):
+        return False
     r["components"] = [c for c in r["components"] if c != "T"]
     r["type"] = mtm.classify(r.get("period_min_s"), "Z" in r["components"], False)
     if isinstance(tf, list):
         for _ti in (5, 14, 15, 16, 17):
             if _ti < len(tf) and tf[_ti]:
                 tf[_ti] = [None] * len(tf[_ti])
+    return True
 
 
 def _withhold_impedance(r, tf, srow, parsed):
@@ -440,28 +446,22 @@ def mask_impedance_sci_row(sci_row):
 
 
 def derived_tipper_withheld(r) -> str | None:
-    """Why no DERIVED rendition of this station may carry a tipper, or None where it may.
+    """Why no derived rendition of this station may carry a tipper, else None.
 
-    The same re-read as derived_rendition_withheld: the EMTF XML and both MTH5 tiers are rebuilt
-    from the source file, so a tipper the build masks in the record is republished there unless
-    each emitter removes it from the object it writes (_mtm.withhold_tipper). The reason is one of
-    the _mtm TIPPER_ constants and becomes the station's conditioning note. The custodian's EDI
-    keeps its bytes, tipper block included.
-
-    Two masks withhold a tipper: a channels_recorded or station_channels declaration without a
-    vertical coil (`tipper_not_recorded`, stamped after the cache), and the placeholder detector
-    in the parse (`tipper_masked`, which rides the cached parse product). The declaration is the
-    stronger statement and names the reason where both hold."""
+    The EMTF XML and both MTH5 tiers are rebuilt from the source file, so what a declaration
+    without a vertical coil withholds in the record is republished there unless each emitter
+    removes it from the object it writes (_mtm.withhold_tipper). The reason becomes the station's
+    conditioning note. The custodian's EDI keeps its bytes, tipper block included."""
     if r.get("tipper_not_recorded"):
         return mtm.TIPPER_NOT_RECORDED
-    if r.get("tipper_masked"):
-        return mtm.TIPPER_PLACEHOLDER
     return None
 
 
 def _withhold_derived_tipper(tf, r) -> str | None:
-    """Apply derived_tipper_withheld to a transfer function object about to be written or
-    compared. Returns the reason, None where nothing was withheld."""
+    """Withhold a transfer function's tipper where derived_tipper_withheld says so.
+
+    For an object about to be written or compared. Returns the reason, None where nothing was
+    withheld."""
     reason = derived_tipper_withheld(r)
     if reason:
         mtm.withhold_tipper(tf, reason)
@@ -469,23 +469,14 @@ def _withhold_derived_tipper(tf, r) -> str | None:
 
 
 def derived_rendition_withheld(r):
-    """True when AusMT must NOT build a DERIVED rendition of this station from its source file.
+    """True when AusMT must not build a derived rendition of this station.
 
-    The served EMTF XML and both MTH5 tiers are rebuilt by RE-READING the source EDI, so they never
-    see the masked record and the mask's own tf/sci nulling does not reach them. station.json labels
-    both renditions provenance_role 'derived', which is exactly the surface the channels_recorded
-    mask governs: a survey that declares no electric field has no impedance to publish in any AusMT
-    product, whatever format it is written in. The custodian's EDI keeps its bytes and is still
-    served; this is one home for the predicate all three emitters filter on, so a fourth rendition
-    inherits it rather than re-deciding it.
-
-    The per-station coordinate byte-gate is a SEPARATE, additional filter with its own home in
-    _coord_access; both are applied, neither subsumes the other.
-
-    A withheld tipper does not withhold the rendition: the emitters write it without the tipper
-    (derived_tipper_withheld), so the impedance stays downloadable in every format. The one
-    exception is a station left with no impedance either, which has nothing to derive.
-    """
+    The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source EDI, so they
+    never see the masked record. A survey that declares no electric field has no impedance to
+    publish in any AusMT product; the custodian's EDI keeps its bytes and is still served. A
+    withheld tipper does not withhold the rendition: the emitters write it without the tipper
+    (derived_tipper_withheld), unless the station is left with no impedance either. Every emitter
+    filters on this one predicate; the coordinate byte-gate (_coord_access) applies as well."""
     return bool(r.get("impedance_masked")) or (
         derived_tipper_withheld(r) is not None and "Z" not in (r.get("components") or []))
 
@@ -2523,11 +2514,9 @@ def process_edis(edi_paths, survey_label, org, slug, extractor="mt_metadata",
         # vertical coil, any tipper in the released files is a processing artifact and is masked
         # survey-wide - components, catalogue comps, the tf tipper columns. Applied HERE, after
         # the cache (the cached parse stays survey-independent), identically on hit and miss.
-        if mask_tipper and "T" in (r.get("components") or []):
-            _withhold_tipper(r, tf)
-            if report is not None:
-                report.setdefault("tipper_masked_by_declaration", []).append(
-                    str(r.get("id") or p.stem))
+        if mask_tipper and _withhold_tipper(r, tf) and report is not None:
+            report.setdefault("tipper_masked_by_declaration", []).append(
+                str(r.get("id") or p.stem))
         # The same declaration, read for the horizontal ELECTRIC pair: a survey that states its
         # recorded channels without Ex/Ey measured no electric field, so any impedance in the
         # released files was fabricated by a conversion and every product AusMT derives from it is
@@ -2598,10 +2587,8 @@ def process_edis(edi_paths, survey_label, org, slug, extractor="mt_metadata",
         # those lose the derived products: the same seam, the same withholding, its own ledger.
         _named_ids.add(r["id"])
         _st_mask_t, _st_mask_z = station_masks.get(r["id"], (False, False))
-        if _st_mask_t and "T" in (r.get("components") or []):
-            _withhold_tipper(r, tf)
-            if report is not None:
-                report.setdefault("tipper_masked_by_station_declaration", []).append(r["id"])
+        if _st_mask_t and _withhold_tipper(r, tf) and report is not None:
+            report.setdefault("tipper_masked_by_station_declaration", []).append(r["id"])
         if _st_mask_z and "Z" in (r.get("components") or []):
             srow = _withhold_impedance(r, tf, srow, parsed)
             if report is not None:

@@ -301,10 +301,12 @@ def _check_curves(base_dir: Path, cat, man):
 
 
 def _check_mth5_format(base_dir: Path, man):
-    """The MTH5 format gate. Every MTH5 the manifest serves from this build (repo tier, in files[]
-    and bundles[]) holds no dataset newer than the HDF5 1.10 file format (extract/_h5compat), so a
-    reader on any HDF5 from 1.10 on can read the arrays and tables, whatever HDF5 the build host
-    runs. A file that is absent or cannot be judged fails. Returns (ok, lines)."""
+    """The MTH5 format gate: no served MTH5 is newer than the HDF5 1.10 file format.
+
+    Covers every MTH5 the manifest serves from this build (repo tier, in files[] and bundles[]),
+    judged by extract/_h5compat, so a reader on any HDF5 from 1.10 on reads the arrays, tables and
+    attributes whatever HDF5 the build host runs. A file that is absent or cannot be judged fails.
+    Returns (ok, lines)."""
     import _h5compat  # noqa: PLC0415
     urls = sorted({r.get("url") for r in man.get("files", []) + man.get("bundles", [])
                    if r.get("format") == "mth5" and r.get("tier") == "repo" and r.get("url")})
@@ -312,11 +314,11 @@ def _check_mth5_format(base_dir: Path, man):
     for url in urls:
         found = _h5compat.beyond_hdf5_110(base_dir / url)
         if found:
-            problems.append(f"{url} ({len(found)} dataset(s), first: {found[0]})")
+            problems.append(f"{url} ({len(found)} finding(s), first: {found[0]})")
     ok = not problems
     lines = [f"   mth5 format: {len(urls)} file(s) -> "
-             + ("PASS" if ok else f"FAIL - {len(problems)} file(s) hold a dataset HDF5 1.10 "
-                                  f"cannot read; never swap this build in: "
+             + ("PASS" if ok else f"FAIL - {len(problems)} file(s) HDF5 1.10 cannot read in full, "
+                                  f"or cannot be judged; never swap this build in: "
                                   f"{'; '.join(problems[:3])}")]
     return ok, lines
 

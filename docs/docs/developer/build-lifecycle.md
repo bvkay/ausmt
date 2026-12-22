@@ -78,9 +78,9 @@ and the output is byte-identical to a build from before the flag existed.
 8. Verify (`scripts/verify.py`, run separately by the deployment Makefile): schema checks, the
    curve-file gate (every catalogued survey has its `tf/<slug>.json` with one row per catalogue row,
    and `manifest.json` `curves[]` matches the bytes; see [Portal data files](data-files.md)), the
-   MTH5 format gate (no dataset in any served MTH5 is newer than the HDF5 1.10 file format, read
-   from each file's own headers by `extract/_h5compat.py`, so a build host on a newer HDF5 than its
-   readers cannot publish arrays they cannot read), the
+   MTH5 format gate (no dataset, attribute or committed datatype in any served MTH5 is newer than
+   the HDF5 1.10 file format, read from each file by `extract/_h5compat.py`, so a build host on a
+   newer HDF5 than its readers cannot publish a file they cannot read in full), the
    other-processing gate (every `other_processing` row's size, SHA-256 and zip layout, no url shared
    with `files` or `bundles`, and no set a served survey declares without a row, except a set not
    offered because none of its stations was served, which passes only from a `build_report.json`
