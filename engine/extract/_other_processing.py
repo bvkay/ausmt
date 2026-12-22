@@ -8,8 +8,8 @@ its published files, each offered as one EDI bundle.
 A set is never a survey and never a station. It adds no station file, page, map point, catalogue
 row, curve, search entry, per-file manifest row, EMTF XML or MTH5: the published survey builds byte
 for byte as it would without the side file. This module is the only reader of the set folders; every
-other walker of a package either globs `transfer_functions/edi/` alone or must skip the folder
-(`is_set_path`).
+other walker of a package globs `transfer_functions/edi/` alone or skips the folder, as the >INFO
+pre-flight does.
 
 The side file's `stations` map (bare file name in the set's edi/ folder -> PUBLISHED station id) is
 the only join from a set file to a station. A file name or the label inside a file never joins: a
@@ -26,8 +26,7 @@ README.txt, FILES.csv, then `<published id>.edi` per station, the custodian's by
 zip follows the survey EDI zip's convention (fixed member order, timestamps, mode, compression and
 host byte) so an unchanged input gives an unchanged sha256.
 
-Leaf module: PyYAML and the engine reader are imported where they are used, so `is_set_path` is
-importable from the stdlib-only pre-flight.
+PyYAML and the engine reader are imported where they are used, so the module imports without them.
 """
 from __future__ import annotations
 
@@ -91,14 +90,6 @@ class SetEntry(NamedTuple):
 
 class _Refused(Exception):
     """One entry, or the whole side file, breaks the package contract."""
-
-
-def is_set_path(rel) -> bool:
-    """True when the relative path `rel` (inside a package, or inside a root of packages) lies under
-    transfer_functions/other_processing/. A walker that must not treat a set file as a published
-    file calls this on the path relative to the root it walks."""
-    parts = PurePath(rel).parts
-    return any(parts[i:i + 2] == SET_DIR for i in range(len(parts) - 1))
 
 
 def has_reserved_word(name: str) -> bool:

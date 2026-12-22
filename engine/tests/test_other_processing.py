@@ -199,13 +199,6 @@ def test_a_set_folder_no_entry_declares_is_reported(tmp_path):
     assert entries == [] and {r["id"] for r in refusals} == {"contractor-2018", "stray-set"}
 
 
-def test_is_set_path_names_the_set_folder_only():
-    assert op.is_set_path("transfer_functions/other_processing/x/edi/1.edi")
-    assert op.is_set_path("slug/transfer_functions/other_processing/x/edi/1.edi")
-    assert not op.is_set_path("slug/transfer_functions/edi/1.edi")
-    assert not op.is_set_path("other_processing/x/edi/1.edi")
-
-
 # The sample EDI already marks its last 8 periods EMPTY in every resistivity and phase block while
 # its impedance there is a number; the synthetic edits mark the first periods on top of those.
 SAMPLE_REMOVED = 8

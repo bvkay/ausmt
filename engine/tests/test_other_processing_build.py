@@ -264,5 +264,5 @@ def test_the_preflight_does_not_report_a_set_file(tmp_path):
     assert paths == ["transfer_functions/edi/Vulcan_A1.edi", "transfer_functions/edi/Vulcan_A2.edi"]
     assert report["summary"]["files"] == 2
     root_report = edi_preflight.preflight_tree(tmp_path)
-    assert all(not op.is_set_path(f["path"]) for f in root_report["findings"])
+    assert sorted(f["path"] for f in root_report["findings"]) == [f"{SLUG}/{p}" for p in paths]
     assert edi_preflight.SET_DIR == op.SET_DIR
