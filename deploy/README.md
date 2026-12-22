@@ -767,6 +767,8 @@ no sign, no leading zero, nothing after it. Any other value sends
 pass so a real fault still shows. In both cases the run fails, and its journal line names the checks:
 `checks FAILED (the alert itself could not judge: disk) -- sending fail ping:`. A kernel reading the
 host does not have is not a fault: the journal says there is no verdict to give and the run carries on.
+A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup unit
+are readings the alert could not take, so they fail as above.
 
 Keep comments in `deploy/.env` on their own lines. systemd treats everything after the `=` as the
 value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
@@ -787,7 +789,8 @@ lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service
    AUSMT_ALERT_URL=https://hc-ping.com/your-check-uuid
    ```
    If you install the units **before** doing this, `alert.sh` just prints a loud "alerting NOT
-   configured" note and exits 0 — the timer will not flap.
+   configured" note and exits 0 — the timer will not flap. It exits 1, with the failure lines in the
+   journal, only when the alert itself could not judge a check.
 
 #### Install the timer
 
@@ -833,7 +836,7 @@ Do step 2.
 
 | Symptom | Cause → fix |
 | --- | --- |
-| `alert.sh`: "ALERTING NOT CONFIGURED … no ping sent" (exit 0) | `AUSMT_ALERT_URL` is unset/empty in the unit's `EnvironmentFile`. Create the external check and paste its ping URL into `deploy/.env` (above). Deliberate: the timer runs harmlessly until you do. |
+| `alert.sh`: "ALERTING NOT CONFIGURED … no ping sent" (exit 0, or 1 when the alert itself could not judge a check) | `AUSMT_ALERT_URL` is unset/empty in the unit's `EnvironmentFile`. Create the external check and paste its ping URL into `deploy/.env` (above). Deliberate: the timer runs harmlessly until you do. |
 | Dashboard shows the check **red / late** but the box is fine | The box could not reach the monitor (tailnet/DNS/outbound HTTPS blocked), or the timer is not running. Check `systemctl list-timers ausmt-alert.timer`, run `sudo systemctl start ausmt-alert.service` and read `journalctl -u ausmt-alert.service` — a "success ping … FAILED (curl error)" line means outbound HTTPS to the monitor is blocked. |
 | Fail ping fires but names `services: … python … cannot parse` | `AUSMT_CODE_DIR` is unset/wrong (so `deploy/compose.yaml` is not found) or no `python3`/`python` is on the operator's PATH. Set `AUSMT_CODE_DIR` in `.env`; install python3. |
 | Fail ping says `alert: <SETTING> is not a plain whole number` | The value in `deploy/.env` carries a comment, a unit or a sign. Leave digits only and move any comment to its own line. The next pass picks it up. |

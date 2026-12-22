@@ -43,7 +43,8 @@
 # ENV (all documented in deploy/.env.example; the systemd unit's EnvironmentFile provides them):
 #   AUSMT_ALERT_URL             (required to alert) the service ping URL. UNSET/EMPTY => this script
 #                               prints ONE loud "alerting NOT configured" note and exits 0 — it never
-#                               fakes a ping and never breaks the timer.
+#                               fakes a ping and never breaks the timer. It exits 1 only when
+#                               the alert itself could not judge a check.
 #   AUSMT_DATA_DIR              (required) host root: gateway/state/, backups/, site-data/ live under it
 #   AUSMT_CODE_DIR              (required for the service check) this checkout; its deploy/ holds
 #                               compose.yaml, so the compose ps runs from $AUSMT_CODE_DIR/deploy
@@ -289,7 +290,8 @@ check_services() {
 
   # --profile gateway so gateway/clamd/gw-runner (all under that profile) are listed alongside portal.
   # shellcheck disable=SC2086 -- COMPOSE_CMD may be a multi-word command (e.g. `docker compose` or a shim).
-  ps_json="$($COMPOSE_CMD --profile gateway ps --format json --all 2>/dev/null)"
+  ps_json="$($COMPOSE_CMD --profile gateway ps --format json --all 2>/dev/null)" ||
+    check_broken "'docker compose ps' ended with an error, so its list may be incomplete"
   OPS_PS_JSON="$ps_json"   # hoist for the ops-status writer (the Box card's service list)
   if [ -z "$ps_json" ]; then
     # No output at all: the compose invocation itself failed (docker down? wrong dir?) — that IS a fault,
@@ -623,7 +625,9 @@ check_backup() {
 
   # systemd's own view of the last backup run, if systemctl exists (it will on the box; not on a Mac/CI).
   if command -v systemctl >/dev/null 2>&1; then
-    if [ "$(systemctl is-failed ausmt-backup.service 2>/dev/null || true)" = "failed" ]; then
+    unit_state="$(systemctl is-failed ausmt-backup.service 2>/dev/null)"
+    [ -n "$unit_state" ] || check_broken "systemctl gave no state for ausmt-backup.service"
+    if [ "$unit_state" = "failed" ]; then
       add_failure "backup: systemd reports ausmt-backup.service FAILED (last nightly backup errored) -- check 'systemctl status ausmt-backup.service'"
     fi
   fi
@@ -1249,7 +1253,8 @@ if [ -n "$ALERT_URL" ]; then _alert_installed=1; else _alert_installed=0; fi
 write_ops_status "$_checks_ok" "$_alert_installed"
 
 # --------------------------------------------------------------------------------------------------
-# Not-configured short-circuit: if AUSMT_ALERT_URL is unset/empty, print ONE loud note and exit 0.
+# Not-configured short-circuit: if AUSMT_ALERT_URL is unset/empty, print ONE loud note and exit 0,
+# or 1 with the failure lines in the journal when the alert itself could not judge a check.
 # NEVER fake a ping, NEVER break the timer. This lets the units be installed before the operator has
 # created the external check (the runbook order), without the timer flapping. (The ops-status.json
 # write above already ran, so the curator floor is populated on an unconfigured box too.)
@@ -1257,6 +1262,7 @@ write_ops_status "$_checks_ok" "$_alert_installed"
 if [ -z "$ALERT_URL" ]; then
   printf '%s alert: ALERTING NOT CONFIGURED -- AUSMT_ALERT_URL is unset/empty in the environment.\n' "$(date -u +%H:%M:%SZ)" >&2
   printf 'alert: create the external check + paste its ping URL into deploy/.env as AUSMT_ALERT_URL. See deploy/README.md "Alerting". No ping sent.\n' >&2
+  [ -z "$AT_FAULT" ] || { log "checks FAILED (the alert itself could not judge: $AT_FAULT)"; printf '%s\n' "$FAILURES" >&2; exit 1; }
   exit 0
 fi
 
