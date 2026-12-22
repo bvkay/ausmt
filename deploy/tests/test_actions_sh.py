@@ -15,6 +15,9 @@ Each test names its failure criterion (Invariant 10). The hardening + pins carri
     DB is byte-untouched.
   * restore drill-first - a FAILING drill ABORTS with the live DB byte-identical (proven against a
     passing-drill control that DOES swap).
+  * restore file identity - the restored DB carries the gateway's own group and mode.
+  * restore health - the outcome is ok only when the gateway reports healthy on the restored DB.
+  * restore keeps the replaced DB - the previous DB and its WAL sidecars stay recoverable.
   * update fixed-recipe - the executed command sequence is CONSTANT regardless of the intent's
     content (a hostile-content intent runs the identical git-pull + compose-pull + up -d).
   * single-flight - with two privileged intents pending, exactly ONE recipe runs per invocation.
@@ -31,7 +34,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -39,6 +44,8 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "deploy" / "scripts" / "actions.sh"
+
+_GATEWAY_IMAGE_FILES = ("gateway.Dockerfile", "gateway-entrypoint.sh")
 
 _SH = shutil.which("sh") or shutil.which("bash")
 pytestmark = pytest.mark.skipif(_SH is None, reason="no POSIX sh/bash to run actions.sh")
@@ -74,6 +81,27 @@ def _shim(path: Path, mark: Path, *, rc: int = 0) -> None:
     path.chmod(0o755)
 
 
+def _service_gid() -> int:
+    """A group this process may assign, and not its default group when it has another."""
+    if not hasattr(os, "getgid"):
+        return 0
+    return next((g for g in os.getgroups() if g not in (os.getgid(), os.stat(_REPO).st_gid)), os.getgid())
+
+
+def _write_gateway_image_files(code: Path) -> None:
+    """Copy the image files that define the gateway's group and umask into the fake checkout.
+
+    Only the group number changes, to one an unprivileged test process is allowed to assign."""
+    dest = code / "deploy" / "docker"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in _GATEWAY_IMAGE_FILES:
+        text = (_REPO / "deploy" / "docker" / name).read_text(encoding="utf-8")
+        if name == "gateway.Dockerfile":
+            text, n = re.subn(r"groupadd --gid \d+ gwuser", f"groupadd --gid {_service_gid()} gwuser", text)
+            assert n == 1, "the gateway group must be defined exactly once in gateway.Dockerfile"
+        (dest / name).write_text(text, encoding="utf-8")
+
+
 def _make_tree(tmp: Path, *, builds=("20260101T000000Z", "20260202T000000Z"),
                snaps=("20260303T000000Z",), drill_rc: int = 0, ratelimit_s: int = 0) -> dict:
     """Build the fake tree + shims. Returns {paths, env}."""
@@ -93,6 +121,8 @@ def _make_tree(tmp: Path, *, builds=("20260101T000000Z", "20260202T000000Z"),
     # real `git pull` is replaced by the recording shim; the guard is a real existence check).
     (code / ".git").mkdir(exist_ok=True)
     (code / "deploy").mkdir(exist_ok=True)
+
+    _write_gateway_image_files(code)
 
     mark = tmp / "mark.txt"
     _shim(tmp / "compose-shim.sh", mark)
@@ -287,6 +317,129 @@ def test_restore_success_swaps_db(tmp_path):
     assert tags == ["COMPOSE", "DRILL", "COMPOSE"], f"expected stop, drill, up-d order: {marks}"
     assert any("intent=restore" in ln and "ok:" in ln for ln in _audit_lines(t["state"])), \
         _audit_lines(t["state"])
+
+
+def _fake_gateway(t: dict, *, healthy: bool) -> None:
+    """Replace the compose shim with one that models a gateway start.
+
+    `up` returns 0 as soon as the container is started, as the real command does. Only `up --wait`
+    reports health. Each wait also copies the audit log as it stood at that moment."""
+    seen = t["mark"].parent / "audit-at-wait.txt"
+    log = t["state"] / "actions-audit.log"
+    shim = t["mark"].parent / "compose-shim.sh"
+    shim.write_text(
+        "#!/bin/sh\n"
+        f'echo "COMPOSE $*" >> "{t["mark"].as_posix()}"\n'
+        'case " $* " in\n'
+        f'  *" --wait "*) cat "{log.as_posix()}" > "{seen.as_posix()}" 2>/dev/null\n'
+        f"    exit {0 if healthy else 1} ;;\n"
+        "esac\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    shim.chmod(0o755)
+    t["audit_at_wait"] = seen
+
+
+def _restore_tree(tmp_path: Path, *, healthy: bool) -> dict:
+    """A tree with a live DB, a WAL sidecar, a snapshot and a pending restore.request."""
+    t = _make_tree(tmp_path)
+    _fake_gateway(t, healthy=healthy)
+    _live_db(t["state"], b"LIVE-DB-ORIGINAL")
+    (t["state"] / "gateway.sqlite-wal").write_bytes(b"LIVE-WAL")
+    _snapshot_db(t["backups"], "20260303T000000Z", b"SNAPSHOT-DB-BYTES")
+    _write_intent(t["state"], "restore", requested_by="c1", snapshot_id="20260303T000000Z")
+    return t
+
+
+def _kept(state: Path) -> dict[str, bytes]:
+    """The replaced database files the agent kept, by file name."""
+    return {p.name: p.read_bytes() for p in state.glob("replaced-db/*/*")}
+
+
+@pytest.mark.skipif(not hasattr(os, "getgid"), reason="POSIX groups and modes are not available")
+def test_restored_db_has_the_gateway_group_and_mode(tmp_path):
+    """RESTORE FILE-IDENTITY PIN. The agent's account is not the gateway's, so the gateway reaches the
+    restored DB through its group and must be able to write it. FAILS IF the file does not carry the
+    group from gateway.Dockerfile and the mode the entrypoint umask gives a new file (0664)."""
+    t = _restore_tree(tmp_path, healthy=True)
+    r = _run(t["env"])
+    assert r.returncode == 0, r.stderr
+    st = (t["state"] / "gateway.sqlite").stat()
+    assert (oct(stat.S_IMODE(st.st_mode)), st.st_gid) == (oct(0o664), _service_gid())
+
+
+def test_restore_refuses_before_the_stop_when_the_gateway_identity_is_unknown(tmp_path):
+    """FAILS IF a checkout that does not define the gateway's umask still leads to a stopped gateway
+    or a changed live DB. Non-vacuous: the same tree restores when the definition is present."""
+    t = _restore_tree(tmp_path, healthy=True)
+    (t["code"] / "deploy" / "docker" / "gateway-entrypoint.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    r = _run(t["env"])
+    assert (t["state"] / "gateway.sqlite").read_bytes() == b"LIVE-DB-ORIGINAL"
+    assert _marks(t["mark"]) == [], "nothing may be stopped before the preconditions hold"
+    assert r.returncode == 1
+    assert any("intent=restore" in ln and "outcome=failed" in ln for ln in _audit_lines(t["state"]))
+
+
+def test_restore_records_failure_when_the_gateway_never_becomes_healthy(tmp_path):
+    """RESTORE HEALTH PIN, negative leg. FAILS IF the audit says ok, or the exit code is 0, while the
+    gateway never reports healthy; or if the outcome does not give the reason."""
+    t = _restore_tree(tmp_path, healthy=False)
+    r = _run(t["env"])
+    lines = [ln for ln in _audit_lines(t["state"]) if "intent=restore" in ln]
+    assert len(lines) == 1, lines
+    assert "outcome=failed" in lines[0] and "healthy" in lines[0], lines
+    assert r.returncode == 1
+    assert "up -d gateway" in _marks(t["mark"])[-1], "the gateway must still be asked to run"
+
+
+def test_restore_records_ok_only_after_the_gateway_is_healthy(tmp_path):
+    """RESTORE HEALTH PIN, positive leg. FAILS IF ok is recorded without a bounded health wait, if it
+    is recorded before the wait returns, or if a container that survived the stop (and still holds
+    the replaced DB open) could satisfy the wait."""
+    t = _restore_tree(tmp_path, healthy=True)
+    r = _run(t["env"])
+    assert r.returncode == 0, r.stderr
+    waits = [m for m in _marks(t["mark"]) if " --wait " in m]
+    assert len(waits) == 1, f"ok needs exactly one health wait: {_marks(t['mark'])}"
+    assert re.search(r" --wait-timeout [1-9]\d* ", waits[0]), waits
+    assert " --force-recreate " in waits[0], waits
+    assert "intent=restore" not in t["audit_at_wait"].read_text(encoding="utf-8")
+    assert any("outcome=ok" in ln and "intent=restore" in ln for ln in _audit_lines(t["state"]))
+
+
+@pytest.mark.parametrize("healthy", [True, False])
+def test_restore_keeps_the_replaced_db(tmp_path, healthy):
+    """RESTORE KEEP PIN. FAILS IF the replaced DB or its WAL sidecar (which can hold committed rows)
+    is gone after a restore, or the audit line does not say where they are."""
+    t = _restore_tree(tmp_path, healthy=healthy)
+    _run(t["env"])
+    assert (t["state"] / "gateway.sqlite").read_bytes() == b"SNAPSHOT-DB-BYTES"
+    assert not (t["state"] / "gateway.sqlite-wal").exists(), "a stale WAL must not sit beside the restored DB"
+    assert _kept(t["state"]) == {"gateway.sqlite": b"LIVE-DB-ORIGINAL", "gateway.sqlite-wal": b"LIVE-WAL"}
+    where = next(t["state"].glob("replaced-db/*")).name
+    assert any(f"replaced-db/{where}" in ln for ln in _audit_lines(t["state"])), _audit_lines(t["state"])
+
+
+def test_restore_puts_the_live_db_back_when_the_swap_fails(tmp_path):
+    """FAILS IF a swap that cannot move the staged copy into place leaves the live DB or its WAL
+    sidecar missing or changed. A `mv` on PATH that refuses the staged file forces that failure."""
+    t = _restore_tree(tmp_path, healthy=True)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    mv = bindir / "mv"
+    mv.write_text('#!/bin/sh\ncase "$*" in *.restore.*) exit 1 ;; esac\n'
+                  f'exec "{shutil.which("mv")}" "$@"\n', encoding="utf-8")
+    mv.chmod(0o755)
+    t["env"]["PATH"] = f"{bindir}{os.pathsep}{t['env']['PATH']}"
+    r = _run(t["env"])
+    assert r.returncode == 1
+    assert (t["state"] / "gateway.sqlite").read_bytes() == b"LIVE-DB-ORIGINAL"
+    wal = t["state"] / "gateway.sqlite-wal"
+    assert wal.is_file() and wal.read_bytes() == b"LIVE-WAL", "committed rows in the WAL must survive"
+    assert not list(t["state"].glob("gateway.sqlite.restore.*")), "the staged copy must not linger"
+    assert any("up -d gateway" in m for m in _marks(t["mark"])), "the gateway must be restarted"
+    assert any("outcome=failed" in ln for ln in _audit_lines(t["state"])), _audit_lines(t["state"])
 
 
 # ---- update fixed-recipe ------------------------------------------------------------------------
