@@ -147,7 +147,7 @@ def _stored_version(type_id) -> int:
 
 
 def attribute_datatype_versions(path) -> dict:
-    """The stored datatype version of every attribute and committed datatype in an HDF5 file.
+    """The stored datatype version of each attribute and committed datatype in a file.
 
     Args:
         path: The HDF5 file.
@@ -178,7 +178,7 @@ def attribute_datatype_versions(path) -> dict:
 
 
 def beyond_hdf5_110(path) -> list[str]:
-    """Why HDF5 1.10 could not read a file in full, one line per finding; [] when it can.
+    """Why HDF5 1.10 cannot read a file in full, one line per finding; [] when it can.
 
     Anything whose version cannot be established is reported, never passed: this is a gate.
 
