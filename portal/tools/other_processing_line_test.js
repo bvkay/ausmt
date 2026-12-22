@@ -49,8 +49,9 @@ function ok(cond, msg) { if (!cond) die(msg); }
 
 const A = win.__api;
 const TEXT = "Other processing on the survey page";
-const row = (survey, id) => ({ survey, id, label: "Set " + id, format: "edi",
-  url: "bundles/" + survey + "-processing-" + id + "-edi.zip", size: 100, sha256: "0".repeat(64), stations: 2 });
+const row = (slug, id) => ({ survey: "Survey " + slug, slug, id, label: "Set " + id, format: "edi-zip",
+  url: "bundles/" + slug + "-processing-" + id + "-edi.zip", size: 100, sha256: "0".repeat(64),
+  tier: "repo", license: "CC-BY-4.0", canon_license: "CC-BY-4.0", custodian: "Example", n_stations: 2 });
 
 function anchors(markup) {
   const holder = win.document.createElement("div");
@@ -94,6 +95,8 @@ A.setManifest({ files: [], bundles: [], other_processing: [] });
 ok(A.line("demo") === "", "no rows must render no line");
 A.setManifest({ files: [], bundles: [], other_processing: [row("other", "one")] });
 ok(A.line("demo") === "", "a row for another survey must not render a line here");
+A.setManifest({ files: [], bundles: [], other_processing: [Object.assign(row("other", "one"), { survey: "demo" })] });
+ok(A.line("demo") === "", "a row is matched by its slug, never by its survey name");
 A.setManifest({ files: [], bundles: [] });
 ok(A.line("demo") === "", "a manifest with no other_processing list must render no line");
 A.setManifest(null);

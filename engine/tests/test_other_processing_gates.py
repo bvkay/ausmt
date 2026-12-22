@@ -87,6 +87,23 @@ def test_verify_passes_a_good_set_and_fails_a_tampered_one(pair, tmp_path):
     assert "is also a files or bundles row" in r.stdout, _line(r)
 
 
+def test_verify_fails_a_set_bundle_without_its_licence_file(pair, tmp_path):
+    import shutil
+    _plain, with_set, _log = pair
+    bad = tmp_path / "unlicensed"
+    shutil.copytree(with_set, bad)
+    with zipfile.ZipFile(with_set / ZIP) as src, zipfile.ZipFile(bad / ZIP, "w") as dst:
+        for info in src.infolist():
+            if not info.filename.endswith("/LICENSE.txt"):
+                dst.writestr(info, src.read(info))
+    data = (bad / ZIP).read_bytes()
+    man = _json(bad / "manifest.json")
+    man["other_processing"][0].update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+    (bad / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    r = _verify(bad)
+    assert "other_processing: FAIL" in r.stdout and "LICENSE.txt" in r.stdout, _line(r)
+
+
 def test_verify_fails_a_declared_set_with_no_row_naming_it_and_why(refused):
     r = _verify(refused / "out")
     assert r.returncode == 1

@@ -337,6 +337,27 @@ def test_a_map_value_the_survey_does_not_publish_refuses_the_set(tmp_path):
     assert {x["station"] for x in res.left_out} == {"A2", "ZZ9"}
 
 
+def test_a_set_file_that_cannot_be_read_for_its_bytes_fails_the_set(tmp_path):
+    """The reader is stubbed to succeed, so only the read of the file's bytes can fail."""
+    pkg = _pkg(tmp_path)
+    (entry,) = op.load(pkg)[0]
+    lost = op.set_root(pkg) / "contractor-2018" / "edi" / "Vulcan_A1.edi"
+    lost.unlink()
+    lost.symlink_to(tmp_path / "nowhere.edi")
+
+    class _Read:
+        period = None
+
+    try:
+        res = op.build_set(entry, pkg, SLUG, tmp_path / "out", SERVED, published=frozenset(SERVED),
+                           read=lambda _path: _Read(), **TEXT)
+    except OSError as e:
+        pytest.fail(f"a set file's bytes that cannot be read stopped the build: {e!r}")
+    assert res.path is None and "could not read 1 file" in res.refused
+    (fail,) = res.failures
+    assert fail["file"].endswith("/contractor-2018/edi/Vulcan_A1.edi") and fail["error"]
+
+
 def test_the_manifest_row_states_the_bytes_written(tmp_path):
     pkg = _pkg(tmp_path)
     entry, res = _build(tmp_path, pkg)

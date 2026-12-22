@@ -97,13 +97,40 @@ def test_the_manifest_lists_the_set_outside_files_and_bundles(pair):
     assert man0["other_processing"] == []
     (row,) = man["other_processing"]
     data = (with_set / ZIP).read_bytes()
-    assert row == {"survey": SLUG, "id": "contractor-2018", "label": "Contractor processing, fixture",
-                   "format": "edi", "url": ZIP, "size": len(data),
-                   "sha256": hashlib.sha256(data).hexdigest(), "stations": 2}
+    (survey_zip,) = [r for r in man["bundles"] if r["format"] == "edi-zip"]
+    assert survey_zip["survey"] == "Other Processing Fixture" and survey_zip["slug"] == SLUG
+    assert row == {**survey_zip, "url": ZIP, "size": len(data),
+                   "sha256": hashlib.sha256(data).hexdigest(), "n_stations": 2,
+                   "id": "contractor-2018", "label": "Contractor processing, fixture"}
     assert man["generated_count"] == len(man["files"]) + len(man["bundles"]) == man0["generated_count"]
     assert ZIP not in {r["url"] for r in man["files"] + man["bundles"]}
     jsonschema = pytest.importorskip("jsonschema")
     jsonschema.validate(man, _json(ENGINE / "schema" / "manifest.schema.json"))
+
+
+def test_the_bundle_carries_the_licence_file_of_the_survey_zip(pair):
+    _plain, with_set, _log = pair
+    (survey_zip,) = [r for r in _json(with_set / "manifest.json")["bundles"]
+                     if r["format"] == "edi-zip"]
+    with zipfile.ZipFile(with_set / survey_zip["url"]) as z:
+        licence = z.read("LICENSE.txt")
+    with zipfile.ZipFile(with_set / ZIP) as z:
+        assert z.namelist()[0] == f"{SLUG}-processing-contractor-2018/LICENSE.txt"
+        assert z.read(z.namelist()[0]) == licence
+    assert b"CC-BY-4.0" in licence
+
+
+def test_the_readme_cites_the_survey_as_its_page_does(pair):
+    import html
+    import re
+    _plain, with_set, _log = pair
+    page = (with_set / "pages" / "surveys" / f"{SLUG}.html").read_text(encoding="utf-8")
+    line = re.search(r'<p class="citeline"><span[^>]*>Cite as:</span> (.*?)</p>', page, re.S).group(1)
+    cited = html.unescape(re.sub(r"<[^>]+>", "", line))
+    assert cited.endswith(f"https://example.org/surveys/{SLUG}"), cited
+    with zipfile.ZipFile(with_set / ZIP) as z:
+        readme = z.read(f"{SLUG}-processing-contractor-2018/README.txt").decode("utf-8")
+    assert f"Cite the survey as: {cited}\n" in readme, readme[-400:]
 
 
 def test_the_bundle_carries_the_published_station_facts(pair):
