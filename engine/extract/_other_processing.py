@@ -313,8 +313,11 @@ def load(pkg_dir) -> tuple[list, list]:
     except _Refused as e:
         refusals.append({"id": None, "reason": str(e)})
         return [], refusals
-    except (OSError, ValueError, yaml.YAMLError) as e:
-        # ValueError covers undecodable text and an unquoted date no calendar holds.
+    except Exception as e:  # noqa: BLE001
+        # PyYAML's constructors raise whatever a value breaks them with: ValueError for an unquoted
+        # date no calendar holds, AttributeError, KeyError or IndexError for a value under an
+        # explicit tag it does not fit, RecursionError for deep nesting. Any of them refuses the
+        # file; none may stop the build.
         refusals.append({"id": None, "reason": f"{SIDE_FILE} could not be read as YAML "
                                                f"({type(e).__name__})"})
         return [], refusals
