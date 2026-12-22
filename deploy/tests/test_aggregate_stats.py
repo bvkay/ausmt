@@ -3087,17 +3087,26 @@ def test_the_hand_off_route_is_logged_from_a_masked_cookie_free_block():
 
 
 # --------------------------------------------------------------------------------------------------
-# Sets of other processing: the manifest's top-level `other_processing` list. Each row names its
-# survey by SLUG and its url is a zip under bundles/. Fixture addresses are documentation ranges.
+# Sets of other processing: the manifest's top-level `other_processing` list. Each row
+# carries a bundles row's keys (`survey` the display name, `slug` the slug) plus the set's id and
+# label, and its url is a zip under bundles/. Fixture addresses are documentation ranges.
 # --------------------------------------------------------------------------------------------------
 _SET_URL = "bundles/sample-survey-processing-alt-2018-edi.zip"
 
 
+def _set_row(**changes) -> dict:
+    """One well-formed set row with `changes` applied; a change to `...` removes the key."""
+    row = {"survey": "CI Sample Survey", "slug": "sample-survey", "format": "edi-zip",
+           "url": _SET_URL, "size": 4321, "sha256": "0" * 64, "tier": "repo",
+           "license": "CC-BY-4.0", "canon_license": "CC-BY-4.0", "custodian": "Sample Custodian",
+           "n_stations": 2, "id": "alt-2018", "label": "Alternative processing, 2018"}
+    row.update(changes)
+    return {key: value for key, value in row.items() if value is not ...}
+
+
 def _manifest_with_sets(*rows) -> dict:
     manifest = json.loads(_MANIFEST.read_text(encoding="utf-8"))
-    manifest["other_processing"] = list(rows) or [
-        {"survey": "sample-survey", "id": "alt-2018", "label": "Alternative processing, 2018",
-         "format": "edi", "url": _SET_URL, "size": 4321, "sha256": "0" * 64, "stations": 2}]
+    manifest["other_processing"] = list(rows) or [_set_row()]
     return manifest
 
 
@@ -3109,9 +3118,9 @@ def _set_lines():
 
 
 def test_a_set_of_other_processing_resolves_to_its_survey_under_its_own_kind():
-    """A set row's url resolves to the survey LABEL its own survey's bundle rows carry (the row names
-    the survey by slug, and every per-survey map is keyed on the label), with the slug, the format of
-    the zip it is (`edi-zip` for a set of EDI files) and the kind `processing`. FAILS IF the set url
+    """A set row's url resolves, through its slug, to the survey LABEL that survey's bundle rows carry
+    (every per-survey map is keyed on the label), with the slug, the row's own format (`edi-zip`)
+    and the kind `processing`. FAILS IF the set url
     is not indexed, is credited to the slug as if it were a second survey, or takes the kind of a
     whole-survey bundle."""
     rmap = AGG.build_reverse_map(_manifest_with_sets())
@@ -3119,6 +3128,62 @@ def test_a_set_of_other_processing_resolves_to_its_survey_under_its_own_kind():
                               "format": "edi-zip", "kind": "processing"}
     assert AGG._served_survey_count(rmap) == AGG._served_survey_count(
         AGG.build_reverse_map(json.loads(_MANIFEST.read_text(encoding="utf-8"))))
+
+
+def test_a_set_row_whose_survey_name_disagrees_is_credited_by_its_slug():
+    """The slug alone decides the survey: a set row whose `survey` is another name, another served
+    survey's name, not a string, or absent is credited to the name the bundle rows of its slug
+    carry. FAILS IF the row's own name is used, which would split one survey's downloads over two
+    names, or if the disagreement leaves the download unattributed."""
+    geoip = AGG.GeoIP.load(_DBIP)
+    for name in ("Some Other Name", "Second Survey", ["CI Sample Survey"], None, ...):
+        manifest = _manifest_with_sets(_set_row(survey=name))
+        manifest["bundles"].append({"survey": "Second Survey", "slug": "second-survey",
+                                    "format": "edi-zip", "url": "bundles/second-survey-edi.zip"})
+        rmap = AGG.build_reverse_map(manifest)
+        assert _SET_URL in rmap, name
+        assert rmap[_SET_URL]["survey"] == "CI Sample Survey", name
+        stats = AGG.aggregate(None, _set_lines(), rmap, geoip, _RUN)
+        assert set(stats["downloads"]["by_survey"]) == {"CI Sample Survey"}, name
+        assert stats["totals"]["unattributed"] == 0, name
+
+
+def test_a_set_row_that_names_its_survey_by_slug_only_in_survey_is_not_credited():
+    """A row with the slug under `survey`, format `edi`, a `stations` count and no `slug` key is not a
+    set row: it is not indexed and its download is unattributed, whatever its format says. FAILS IF
+    `survey` is read as a slug."""
+    plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    base = AGG.build_reverse_map(plain)
+    for fmt in ("edi", "edi-zip"):
+        row = {"survey": "sample-survey", "id": "alt-2018", "label": "Alternative processing, 2018",
+               "format": fmt, "url": _SET_URL, "size": 4321, "sha256": "0" * 64, "stations": 2}
+        rmap = AGG.build_reverse_map(_manifest_with_sets(row))
+        assert rmap == base, fmt
+        stats = AGG.aggregate(None, _set_lines(), rmap, AGG.GeoIP.load(_DBIP), _RUN)
+        assert stats["totals"]["unattributed"] == 2, fmt
+        assert "processing" not in stats["downloads"]["by_kind"], fmt
+
+
+def test_the_descriptive_keys_of_a_set_row_reach_no_statistics_output():
+    """The licence, custodian, label, id and station count of a set row are ignored: the stats and
+    the archive are the same with each key present, changed or absent, and the row used here has
+    exactly the keys the manifest schema defines. FAILS IF any of them is stored, or its absence
+    stops the credit."""
+    schema = json.loads((_REPO / "engine" / "schema" / "manifest.schema.json").read_text("utf-8"))
+    assert set(_set_row()) == set(schema["definitions"]["other_processing"]["properties"])
+    geoip = AGG.GeoIP.load(_DBIP)
+
+    def fold(row):
+        archive: list = []
+        rmap = AGG.build_reverse_map(_manifest_with_sets(row))
+        return AGG.aggregate(None, _set_lines(), rmap, geoip, _RUN, archive_out=archive), archive
+
+    keys = ("license", "canon_license", "custodian", "label", "id", "n_stations", "tier")
+    expected = fold(_set_row())
+    assert expected[0]["downloads"]["by_kind"]["processing"] == 2
+    marked = fold(_set_row(**{key: f"marker-{key}" for key in keys}))
+    assert marked == expected and "marker-" not in json.dumps(marked)
+    assert fold(_set_row(**{key: ... for key in keys})) == expected
 
 
 def test_a_set_download_counts_for_its_survey_and_never_as_unattributed():
@@ -3192,47 +3257,44 @@ def test_malformed_or_unjoinable_set_rows_never_override_or_invent_a_survey():
     rather than a survey the build never served. FAILS IF a malformed row raises, overrides a bundle,
     or a slug becomes a survey of its own."""
     manifest = _manifest_with_sets(
-        "not-a-row", {"survey": "sample-survey", "id": "x"},
-        {"survey": "sample-survey", "id": "dup", "format": "edi",
-         "url": "bundles/sample-survey-edi.zip"},
-        {"survey": "no-such-survey", "id": "alt", "format": "edi",
-         "url": "bundles/no-such-survey-processing-alt-edi.zip"})
+        "not-a-row", _set_row(url=...), _set_row(url="bundles/sample-survey-edi.zip"),
+        _set_row(survey="No Such Survey", slug="no-such-survey",
+                 url="bundles/no-such-survey-processing-alt-edi.zip"))
     rmap = AGG.build_reverse_map(manifest)
     assert rmap == AGG.build_reverse_map(json.loads(_MANIFEST.read_text(encoding="utf-8")))
     assert rmap["bundles/sample-survey-edi.zip"]["kind"] == "bundle"
 
 
-def test_a_set_or_bundle_row_naming_its_survey_by_a_non_string_never_crashes():
-    """A set row whose survey is a list or a mapping is not indexed, and a bundle row whose slug is a
+def test_a_set_or_bundle_row_whose_slug_is_not_a_string_never_crashes():
+    """A set row whose slug is a list, a mapping, a number, null or empty is not indexed, and a bundle row whose slug is a
     list still resolves as a bundle while lending no label to any set, with or without an
     `other_processing` list. FAILS IF any of these raises, or such a set row is credited."""
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
-    for survey in (["sample-survey"], {"slug": "sample-survey"}):
-        bad = dict(plain, other_processing=[{"survey": survey, "id": "alt-2018", "format": "edi",
-                                             "url": _SET_URL}])
-        assert AGG.build_reverse_map(bad) == base
+    for slug in (["sample-survey"], {"slug": "sample-survey"}, 7, None, ""):
+        bad = dict(plain, other_processing=[_set_row(slug=slug)])
+        assert AGG.build_reverse_map(bad) == base, slug
     odd = {"bundles": [{"url": "bundles/odd-edi.zip", "survey": "Odd Survey", "slug": ["odd"],
                         "format": "edi-zip"}]}
     for manifest in (odd, dict(odd, other_processing=[
-            {"survey": "odd", "id": "alt", "format": "edi",
-             "url": "bundles/odd-processing-alt-edi.zip"}])):
+            _set_row(survey="Odd Survey", slug="odd", url="bundles/odd-processing-alt-edi.zip"),
+            _set_row(survey="Odd Survey", slug=["odd"],
+                     url="bundles/odd-processing-alt-edi.zip")])):
         rmap = AGG.build_reverse_map(manifest)
         assert set(rmap) == {"bundles/odd-edi.zip"}
         assert rmap["bundles/odd-edi.zip"]["kind"] == "bundle"
 
 
 def test_a_set_row_whose_format_is_not_a_non_empty_string_is_not_indexed():
-    """A set row whose format is a list, a mapping, a number, null or an empty string is not indexed,
-    so its download is unattributed, as it is for a manifest without sets, and the fold of every other
+    """A set row whose format is a list, a mapping, a number, null, an empty string or absent is not
+    indexed, so its download is unattributed, as it is for a manifest without sets, and the fold of every other
     download goes on. FAILS IF such a row is indexed, or its download raises or is credited."""
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
     geoip = AGG.GeoIP.load(_DBIP)
     expected = AGG.aggregate(None, _set_lines(), base, geoip, _RUN)
-    for fmt in (["edi"], {"edi": "edi"}, 7, None, ""):
-        bad = dict(plain, other_processing=[{"survey": "sample-survey", "id": "alt-2018",
-                                             "format": fmt, "url": _SET_URL}])
+    for fmt in (["edi-zip"], {"edi-zip": "edi-zip"}, 7, None, "", ...):
+        bad = dict(plain, other_processing=[_set_row(format=fmt)])
         rmap = AGG.build_reverse_map(bad)
         assert rmap == base, fmt
         assert AGG.aggregate(None, _set_lines(), rmap, geoip, _RUN) == expected, fmt
@@ -3244,7 +3306,7 @@ def test_an_other_processing_value_that_is_not_a_list_carries_no_sets():
     the key gives, and nothing raises. FAILS IF any of the five shapes raises or indexes a set."""
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
-    row = {"survey": "sample-survey", "id": "alt-2018", "format": "edi", "url": _SET_URL}
+    row = _set_row()
     outcome = {}
     for value in (7, True, row, _SET_URL, None):
         try:
@@ -3264,8 +3326,7 @@ def test_a_set_row_is_indexed_only_when_its_url_is_a_bundle_path():
     base = AGG.build_reverse_map(plain)
     geoip = AGG.GeoIP.load(_DBIP)
     for url in ("edi/sample-survey/alt-2018.zip", "bundles/alt/sample-survey-alt-2018-edi.zip"):
-        manifest = _manifest_with_sets({"survey": "sample-survey", "id": "alt-2018",
-                                        "format": "edi", "url": url})
+        manifest = _manifest_with_sets(_set_row(url=url))
         assert AGG.build_reverse_map(manifest) == base, url
         stats = AGG.aggregate(None, [_line("/data/" + url, "192.0.2.9", size=4321)],
                               AGG.build_reverse_map(manifest), geoip, _RUN)
@@ -3275,16 +3336,14 @@ def test_a_set_row_is_indexed_only_when_its_url_is_a_bundle_path():
     root = "https://198.51.100.20/data/"
     joined = dict(plain, base_url=root,
                   bundles=[dict(r, url=root + r["url"]) for r in plain["bundles"]],
-                  other_processing=[{"survey": "sample-survey", "id": "alt-2018", "format": "edi",
-                                     "url": root + _SET_URL}])
+                  other_processing=[_set_row(url=root + _SET_URL)])
     rmap = AGG.build_reverse_map(joined)
     assert all(r["kind"] != "processing" for r in rmap.values())
     stats = AGG.aggregate(None, _set_lines()[1:3], rmap, geoip, _RUN)
     assert stats["totals"]["unattributed"] == 2
     assert stats["downloads"]["by_kind"] == {"unattributed": 2}
 
-    first, second = ({"survey": "sample-survey", "id": i, "format": f, "url": _SET_URL}
-                     for i, f in (("alt-2018", "edi"), ("alt-2019", "xml")))
+    first, second = _set_row(), _set_row(id="alt-2019", format="xml-zip")
     assert AGG.build_reverse_map(_manifest_with_sets(first, second))[_SET_URL]["format"] == "edi-zip"
 
 
