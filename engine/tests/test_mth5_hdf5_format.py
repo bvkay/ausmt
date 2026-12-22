@@ -135,6 +135,14 @@ def test_the_scanner_passes_attributes_and_committed_datatypes_within_the_bound(
     assert _judged(tmp_path / "bound.h5") == []
 
 
+def test_the_scanner_judges_an_object_whose_name_is_not_utf8(tmp_path):
+    with h5py.File(_table_file(tmp_path / "named.h5", _mth5.HDF5_LIBVER), "a",
+                   libver=_mth5.HDF5_LIBVER) as f:
+        f.create_group(b"bad\xff").attrs.create("flag", True)
+        f.create_dataset(b"also\xff", data=TABLE)
+    assert _judged(tmp_path / "named.h5") == []
+
+
 def test_the_scanner_does_not_judge_a_virtual_dataset(tmp_path):
     with h5py.File(_table_file(tmp_path / "virtual.h5", _mth5.HDF5_LIBVER), "a",
                    libver=_mth5.HDF5_LIBVER) as f:

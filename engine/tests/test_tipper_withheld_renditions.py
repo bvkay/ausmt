@@ -186,6 +186,14 @@ def test_a_declared_station_whose_file_carries_covariances_keeps_no_tipper_block
     _assert_stripped(out, "nocoil-cov", "A01", FLAT)
 
 
+def test_normalize_refuses_a_station_left_with_nothing_once_its_tipper_is_withheld(tmp_path):
+    from ausmt_science.ingest.normalize import normalize  # noqa: PLC0415
+    with pytest.raises(RuntimeError, match="nothing"):
+        normalize(T_ONLY, tmp_path / "bare", survey_id="bare", station_id="TIPONLY1",
+                  tipper_withheld=mtm.TIPPER_NOT_RECORDED)
+    assert not list((tmp_path / "bare").glob("*")), "a refused station left a file behind"
+
+
 def _undeclared_xml(tmp_path) -> str:
     """The XML mt_metadata writes for the covariance fixture with nothing withheld."""
     from ausmt_science.ingest.normalize import normalize  # noqa: PLC0415
