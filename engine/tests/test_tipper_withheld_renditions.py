@@ -11,6 +11,9 @@ Pins, each over a real build with every derived rendition switched on:
     file holds and no tipper, name no vertical magnetometer in them, and says so in the station
     record and the build report, while the served EDI is the source file's bytes;
   * a station_channels declaration strips the named station and leaves its neighbour's tipper;
+  * a station declared without a vertical coil whose file names a vertical channel and holds no
+    tipper names no vertical magnetometer in its XML or MTH5 either, under both declarations, and
+    no build warning says a tipper was masked for it;
   * a tipper-only station declared without a vertical coil has nothing left to derive and gets no
     XML and no MTH5;
   * a warm build over a cache strips exactly as the cold build did;
@@ -42,6 +45,7 @@ ZT = HERE / "fixtures" / "epikit" / "roxby-info-remote-h1.edi"                # 
 ZT_OTHER = HERE / "fixtures" / "create-time" / "info-over-filedate.edi"      # DATAID INFODATE1
 T_ONLY = HERE / "fixtures" / "impedance" / "tipper-only-no-impedance.edi"    # DATAID TIPONLY1
 FLAT = HERE / "real_dialects" / "phoenix_empower_A01.edi"                    # holds covariances
+BARE = HERE / "fixtures" / "epikit" / "roxby-info-single.edi"                # DATAID 119, no tipper
 NO_COIL = "[Ex, Ey, Bx, By]"
 RENDITIONS = ("--bundle-edi", "--survey-h5", "--station-h5")
 NOTE = "tipper withheld"
@@ -186,6 +190,29 @@ def _undeclared_xml(tmp_path) -> str:
     from ausmt_science.ingest.normalize import normalize  # noqa: PLC0415
     res = normalize(FLAT, tmp_path / "plain", survey_id="plain", station_id="A01")
     return res.canonical_xml.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("declaration", [
+    f"channels_recorded: {NO_COIL}\n", f'station_channels:\n  "119": {NO_COIL}\n',
+], ids=["survey", "station"])
+def test_a_declared_station_whose_file_holds_no_tipper_names_no_vertical_channel(
+        tmp_path, declaration):
+    """The file names an HZ channel in its header and carries no tipper block."""
+    source = BARE.read_bytes().upper()
+    assert b"CHTYPE=HZ" in source and b">TX" not in source, "the fixture changed"
+    _survey(tmp_path, "bare", [BARE])
+    _survey(tmp_path, "nocoil-bare", [BARE], declaration=declaration)
+    out = _build(tmp_path)
+    control, _tf = _xml(out, "bare", "119")
+    assert _names_vertical_channel(control), "undeclared, the XML no longer names the channel"
+    _assert_stripped(out, "nocoil-bare", "119", BARE)
+    notes = _station_doc(out, "nocoil-bare", "119").get("canonical_conditioning") or []
+    assert mtm.TIPPER_NOT_RECORDED in notes, notes
+    assert mtm.TIPPER_NOT_RECORDED not in (
+        _station_doc(out, "bare", "119").get("canonical_conditioning") or [])
+    report = json.loads((out / "build_report.json").read_text(encoding="utf-8"))
+    warnings = report["surveys"]["nocoil-bare"]["warnings"]
+    assert not any("tipper masked" in w for w in warnings), warnings
 
 
 def test_a_station_declaration_strips_that_station_and_not_its_neighbour(tmp_path):
