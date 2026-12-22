@@ -3095,7 +3095,7 @@ _SET_URL = "bundles/sample-survey-processing-alt-2018-edi.zip"
 
 
 def _set_row(**changes) -> dict:
-    """One well-formed set row with `changes` applied; a change to `...` removes the key."""
+    """One well-formed set row with `changes` applied; `...` removes a key."""
     row = {"survey": "CI Sample Survey", "slug": "sample-survey", "format": "edi-zip",
            "url": _SET_URL, "size": 4321, "sha256": "0" * 64, "tier": "repo",
            "license": "CC-BY-4.0", "canon_license": "CC-BY-4.0", "custodian": "Sample Custodian",
@@ -3118,11 +3118,13 @@ def _set_lines():
 
 
 def test_a_set_of_other_processing_resolves_to_its_survey_under_its_own_kind():
-    """A set row's url resolves, through its slug, to the survey LABEL that survey's bundle rows carry
-    (every per-survey map is keyed on the label), with the slug, the row's own format (`edi-zip`)
-    and the kind `processing`. FAILS IF the set url
-    is not indexed, is credited to the slug as if it were a second survey, or takes the kind of a
-    whole-survey bundle."""
+    """A set row's url resolves, through its slug, to its survey.
+
+    The entry carries the survey LABEL that survey's bundle rows carry (every per-survey map is
+    keyed on the label), the slug, the row's own format (`edi-zip`) and the kind `processing`.
+    FAILS IF the set url is not indexed, is credited to the slug as if it were a second survey, or
+    takes the kind of a whole-survey bundle.
+    """
     rmap = AGG.build_reverse_map(_manifest_with_sets())
     assert rmap[_SET_URL] == {"survey": "CI Sample Survey", "station": None, "slug": "sample-survey",
                               "format": "edi-zip", "kind": "processing"}
@@ -3131,10 +3133,13 @@ def test_a_set_of_other_processing_resolves_to_its_survey_under_its_own_kind():
 
 
 def test_a_set_row_whose_survey_name_disagrees_is_credited_by_its_slug():
-    """The slug alone decides the survey: a set row whose `survey` is another name, another served
-    survey's name, not a string, or absent is credited to the name the bundle rows of its slug
-    carry. FAILS IF the row's own name is used, which would split one survey's downloads over two
-    names, or if the disagreement leaves the download unattributed."""
+    """The slug alone decides which survey a set row is credited to.
+
+    A row whose `survey` is another name, another served survey's name, not a string, or absent is
+    credited to the name the bundle rows of its slug carry. FAILS IF the row's own name is used,
+    which would split one survey's downloads over two names, or if the disagreement leaves the
+    download unattributed.
+    """
     geoip = AGG.GeoIP.load(_DBIP)
     for name in ("Some Other Name", "Second Survey", ["CI Sample Survey"], None, ...):
         manifest = _manifest_with_sets(_set_row(survey=name))
@@ -3149,9 +3154,11 @@ def test_a_set_row_whose_survey_name_disagrees_is_credited_by_its_slug():
 
 
 def test_a_set_row_that_names_its_survey_by_slug_only_in_survey_is_not_credited():
-    """A row with the slug under `survey`, format `edi`, a `stations` count and no `slug` key is not a
-    set row: it is not indexed and its download is unattributed, whatever its format says. FAILS IF
-    `survey` is read as a slug."""
+    """A row with its slug under `survey` and no `slug` key is not a set row.
+
+    With a `stations` count and either format, it is not indexed and its download is unattributed.
+    FAILS IF `survey` is read as a slug.
+    """
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
     for fmt in ("edi", "edi-zip"):
@@ -3165,10 +3172,12 @@ def test_a_set_row_that_names_its_survey_by_slug_only_in_survey_is_not_credited(
 
 
 def test_the_descriptive_keys_of_a_set_row_reach_no_statistics_output():
-    """The licence, custodian, label, id and station count of a set row are ignored: the stats and
-    the archive are the same with each key present, changed or absent, and the row used here has
-    exactly the keys the manifest schema defines. FAILS IF any of them is stored, or its absence
-    stops the credit."""
+    """The descriptive keys of a set row are ignored by the statistics.
+
+    The stats and the archive are the same with the licence, custodian, label, id, station count
+    and tier changed or absent, and the row used here has exactly the keys the manifest schema
+    defines. FAILS IF any of them is stored, or its absence stops the credit.
+    """
     schema = json.loads((_REPO / "engine" / "schema" / "manifest.schema.json").read_text("utf-8"))
     assert set(_set_row()) == set(schema["definitions"]["other_processing"]["properties"])
     geoip = AGG.GeoIP.load(_DBIP)
@@ -3259,16 +3268,22 @@ def test_malformed_or_unjoinable_set_rows_never_override_or_invent_a_survey():
     manifest = _manifest_with_sets(
         "not-a-row", _set_row(url=...), _set_row(url="bundles/sample-survey-edi.zip"),
         _set_row(survey="No Such Survey", slug="no-such-survey",
-                 url="bundles/no-such-survey-processing-alt-edi.zip"))
+                 url="bundles/no-such-survey-processing-alt-edi.zip"),
+        _set_row(slug="no-such-survey", url="bundles/no-such-survey-processing-name-edi.zip"),
+        _set_row(survey="sample-survey", slug="no-such-survey",
+                 url="bundles/no-such-survey-processing-slug-edi.zip"))
     rmap = AGG.build_reverse_map(manifest)
     assert rmap == AGG.build_reverse_map(json.loads(_MANIFEST.read_text(encoding="utf-8")))
     assert rmap["bundles/sample-survey-edi.zip"]["kind"] == "bundle"
 
 
 def test_a_set_or_bundle_row_whose_slug_is_not_a_string_never_crashes():
-    """A set row whose slug is a list, a mapping, a number, null or empty is not indexed, and a bundle row whose slug is a
-    list still resolves as a bundle while lending no label to any set, with or without an
-    `other_processing` list. FAILS IF any of these raises, or such a set row is credited."""
+    """A set or bundle row whose slug is not a usable string stops nothing.
+
+    A set row whose slug is a list, a mapping, a number, null or empty is not indexed. A bundle row
+    whose slug is a list still resolves as a bundle while lending no label to any set, with or
+    without an `other_processing` list. FAILS IF any of these raises, or such a set row is credited.
+    """
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
     for slug in (["sample-survey"], {"slug": "sample-survey"}, 7, None, ""):
@@ -3286,9 +3301,12 @@ def test_a_set_or_bundle_row_whose_slug_is_not_a_string_never_crashes():
 
 
 def test_a_set_row_whose_format_is_not_a_non_empty_string_is_not_indexed():
-    """A set row whose format is a list, a mapping, a number, null, an empty string or absent is not
-    indexed, so its download is unattributed, as it is for a manifest without sets, and the fold of every other
-    download goes on. FAILS IF such a row is indexed, or its download raises or is credited."""
+    """A set row without a usable format is not indexed.
+
+    With a format that is a list, a mapping, a number, null, an empty string or absent, the set's
+    download is unattributed, as it is for a manifest without sets, and the fold of every other
+    download goes on. FAILS IF such a row is indexed, or its download raises or is credited.
+    """
     plain = json.loads(_MANIFEST.read_text(encoding="utf-8"))
     base = AGG.build_reverse_map(plain)
     geoip = AGG.GeoIP.load(_DBIP)
