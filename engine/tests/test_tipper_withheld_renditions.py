@@ -48,7 +48,7 @@ FLAT = HERE / "real_dialects" / "phoenix_empower_A01.edi"                    # h
 BARE = HERE / "fixtures" / "epikit" / "roxby-info-single.edi"                # DATAID 119, no tipper
 NO_COIL = "[Ex, Ey, Bx, By]"
 RENDITIONS = ("--bundle-edi", "--survey-h5", "--station-h5")
-NOTE = "tipper withheld"
+NOTE = mtm.TIPPER_NOT_RECORDED
 
 SURVEY_YAML = ("schema_version: \"0.1\"\nname: {name}\nslug: {slug}\ncountry: Australia\n"
                "organisation: Test Org\naccess: open\nlicense: CC-BY-4.0\n"
@@ -91,8 +91,9 @@ def _xml(out: Path, slug: str, station: str):
 
 
 def _mth5(path: Path, station: str):
-    """(tf_summary row, the TF read back, every group path, the station's channels_recorded) for
-    one station of an MTH5 file."""
+    """One station of an MTH5 file, as read back.
+
+    Returns (tf_summary row, the TF, every group path, the station's channels_recorded)."""
     import h5py  # noqa: PLC0415
     from mth5.mth5 import MTH5  # noqa: PLC0415
     assert path.is_file(), path
@@ -115,7 +116,7 @@ def _mth5(path: Path, station: str):
 
 
 def _carries_tipper_blocks(text: str) -> bool:
-    """A tipper, tipper variance or tipper covariance block, or any value with Hz as its output."""
+    """True for a tipper, tipper variance or covariance block, or any Hz output."""
     return bool(re.search(r'<T[.\s>]|output="Hz"', text))
 
 

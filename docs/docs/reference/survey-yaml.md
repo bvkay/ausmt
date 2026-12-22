@@ -393,9 +393,10 @@ Unlike every other field on this page, this one is not a description. It is an a
 acts on, and it is the only value in `survey.yaml` that withholds served science.
 
 A declaration carrying no vertical coil masks any file-borne tipper across every station in the
-survey: in the catalogue, in the curves, and in the EMTF XML and MTH5 renditions the build writes,
-which carry the impedance without the tipper and name no vertical magnetic channel. The station
-record says so in `canonical_conditioning`. In an MTH5 file the transfer function array keeps the
+survey: in the catalogue, in the curves, and in the EMTF XML and MTH5 renditions the build serves,
+which carry the impedance without the tipper. Those renditions name no vertical magnetic channel
+at any station of the survey, whether or not its file holds a tipper. The station record says so
+in `canonical_conditioning`. In an MTH5 file the transfer function array keeps the
 library's three fixed output rows; the vertical one is all zero, which the library reads as no
 tipper (`has_tipper` is false). A station left with no impedance either gets no EMTF XML and no
 MTH5. A declaration carrying neither horizontal electric channel masks the impedance and
@@ -454,8 +455,9 @@ The per-station form of the same assertion, for a survey that measured the verti
 electric field at most sites but not all: a Phoenix set whose recorder wrote an HZ channel from no
 coil at some sites carries a numerical-noise tipper in exactly those files, and a survey-wide
 declaration cannot say which. A station's declared set is read exactly as the survey-wide one is: no
-vertical coil withholds its tipper, from the EMTF XML and MTH5 renditions as well as the catalogue
-and the curves, and neither horizontal electric channel withholds its impedance and everything
+vertical coil withholds its tipper and its vertical channel, from the served EMTF XML and MTH5
+renditions as well as the catalogue and the curves, and neither horizontal electric channel
+withholds its impedance and everything
 derived from it. Only the named stations are touched; the survey-wide declaration, when
 both are present, still applies to every station. The build report names each masked station and
 any key that matches nothing the survey publishes, which masks nothing and is reported rather than

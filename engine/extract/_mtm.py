@@ -1022,9 +1022,10 @@ def _z(Z, out, inp):
 VERTICAL_MAGNETIC = "hz"
 
 # Why a derived rendition carries no tipper. The text is the conditioning note a station record
-# prints, so it reads as a statement about the served file.
-TIPPER_NOT_RECORDED = ("tipper withheld: the survey declares no vertical magnetic channel "
-                       "recorded at this station")
+# prints, so it reads as a statement about the served file, and holds whether or not the source
+# file carries a tipper.
+TIPPER_NOT_RECORDED = ("no vertical magnetic channel: the survey declares none recorded at this "
+                       "station, and any tipper in the source file is withheld")
 
 
 def withhold_tipper(tf, reason: str) -> None:
