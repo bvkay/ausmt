@@ -176,6 +176,14 @@ def test_a_number_too_long_to_print_refuses_the_set(tmp_path, old, new):
     assert refusal["id"] == SET_ID
 
 
+@pytest.mark.parametrize("key, shown", [("123", "123"), ("true", "True"), ("1.5", "1.5"),
+                                        ("~", "None")])
+def test_an_unknown_key_that_is_a_short_scalar_is_named(tmp_path, key, shown):
+    (refusal,) = _refused(tmp_path, "    software: not stated",
+                          f"    software: not stated\n    {key}: 1")
+    assert "unknown key(s)" in refusal["reason"] and f"({shown})" in refusal["reason"], refusal
+
+
 def test_a_refusal_reason_is_bounded_whatever_the_value_prints_as(tmp_path):
     nested = ("formats: [&a [x, x, x, x, x, x], &b [*a, *a, *a, *a, *a, *a], "
               "&c [*b, *b, *b, *b, *b, *b], [*c, *c, *c, *c, *c, *c]]")
