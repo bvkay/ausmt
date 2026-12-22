@@ -14,6 +14,8 @@ Pins, each over a real build with every derived rendition switched on:
   * a tipper-only station declared without a vertical coil has nothing left to derive and gets no
     XML and no MTH5;
   * a warm build over a cache strips exactly as the cold build did;
+  * a file whose tipper is a placeholder, flat at magnitude 1.0, serves no tipper in its XML or
+    MTH5 either, and keeps its vertical channel, because nothing says the coil was absent;
   * _mtm.withhold_tipper leaves the impedance and its error untouched, and removes the vertical
     channel only when asked to.
 """
@@ -41,6 +43,7 @@ import cache as cache_mod   # noqa: E402
 ZT = HERE / "fixtures" / "epikit" / "roxby-info-remote-h1.edi"                # DATAID 603
 ZT_OTHER = HERE / "fixtures" / "create-time" / "info-over-filedate.edi"      # DATAID INFODATE1
 T_ONLY = HERE / "fixtures" / "impedance" / "tipper-only-no-impedance.edi"    # DATAID TIPONLY1
+FLAT = HERE / "real_dialects" / "phoenix_empower_A01.edi"
 NO_COIL = "[Ex, Ey, Bx, By]"
 RENDITIONS = ("--bundle-edi", "--survey-h5", "--station-h5")
 NOTE = "tipper withheld"
@@ -207,6 +210,26 @@ def test_a_warm_cache_build_strips_exactly_as_the_cold_build(tmp_path, capfd, mo
         _assert_stripped(tmp_path / name, "nocoil", "603", ZT)
     assert ((tmp_path / "cold" / "xml" / "nocoil" / "603.xml").read_bytes()
             == (tmp_path / "warm" / "xml" / "nocoil" / "603.xml").read_bytes())
+
+
+def test_a_placeholder_tipper_is_withheld_from_xml_and_mth5_and_its_channel_kept(tmp_path):
+    _survey(tmp_path, "flat", [FLAT])
+    out = _build(tmp_path)
+    (station,) = [p.stem for p in (out / "xml" / "flat").glob("*.xml")]
+    text, tf = _xml(out, "flat", station)
+    assert not tf.has_tipper() and 'output="Hz"' not in text, "the XML carries the placeholder"
+    assert "<Name>hz</Name>" in text, "the vertical channel left a file that never declared it absent"
+    want = _source_impedance(FLAT)
+    assert np.allclose(np.asarray(tf.impedance.data), want, rtol=1e-3)
+    for path in (out / "h5" / "flat" / f"{station}.h5", out / "bundles" / "flat-tf.h5"):
+        row, tf5, _groups, recorded = _mth5(path, station)
+        assert not bool(row["has_tipper"]) and not tf5.has_tipper(), f"{path.name}: placeholder"
+        assert np.allclose(np.asarray(tf5.impedance.data), want), path.name
+        assert "hz" in recorded, recorded
+    notes = _station_doc(out, "flat", station).get("canonical_conditioning") or []
+    assert any(NOTE in n and "placeholder" in n for n in notes), notes
+    served = out / "edi" / "flat" / FLAT.name
+    assert served.read_bytes() == FLAT.read_bytes()
 
 
 @pytest.mark.parametrize("reason, keeps_channel", [(mtm.TIPPER_NOT_RECORDED, False)])
