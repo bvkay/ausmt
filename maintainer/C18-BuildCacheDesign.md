@@ -479,16 +479,19 @@ member order does not (mth5 addresses stations by name)
   writer and gets no entry, and the survey key binds membership through its member keys.
   `test_record_fields_outside_the_key_cannot_reach_the_h5` writes a record carrying nulled
   coordinates, run facts and other fields and gets a semantically equal file and an equal key.
-* *The declared tipper flag* (`tipper_not_recorded`). It is not a membership decision: it changes
-  the bytes written, because the writer withholds the tipper and the vertical channel of a
-  station declared without a vertical coil (`derived_tipper_withheld`). It needs no key part of
-  its own. The flag is a function of the `channels_recorded` and `station_channels`
-  declarations and the station id; the declarations live in survey.yaml, whose digest is in
-  every key of that survey, and the id is a key part.
+* *The declared tipper flag* (`tipper_not_recorded`). It changes the bytes written, because the
+  writer withholds the tipper and the vertical channel of a station declared without a vertical
+  coil (`derived_tipper_withheld`). It decides membership in one case only: a declared station
+  with no impedance has nothing left to derive and reaches no writer
+  (`derived_rendition_withheld`). It needs no key part of its own. The flag is a function of
+  the `channels_recorded` and `station_channels` declarations and the station id; the
+  declarations live in survey.yaml, whose digest is in every key of that survey, and the id is
+  a key part.
 * *Run facts* (`run-metadata.csv`, the >INFO dialect facts in the parse row). `_write_tf_mth5`
-  reads the record in three places only: `r["id"]`, `source_provenance`, and the round-trip
-  gate's `_survey` lookup tag, which only the collection tier sets and which that tier's
-  `(None, id)` fallback makes irrelevant for the two cached tiers. Run facts reach station.json,
+  reads the record in four places only: `r["id"]`, `source_provenance`, the declared tipper flag
+  above, and the round-trip gate's `_survey` lookup tag, which only the collection tier sets and
+  which that tier's `(None, id)` fallback makes irrelevant for the two cached tiers. Run facts
+  reach station.json,
   not the MTH5 (same test, whose record also carries a `_survey` tag).
 * *The --pid-status resolution facets.* The one file outside the survey package that feeds SMETA
   (`/out/cache/pid_status.json` on the box) adds `doi_resolution` and related facets. They are not

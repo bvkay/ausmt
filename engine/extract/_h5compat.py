@@ -32,7 +32,9 @@ class HeaderError(ValueError):
 
 
 def _text(name) -> str:
-    """A name as text; h5py gives a name that is not UTF-8 as bytes."""
+    """A name as a finding prints it; h5py gives a name that is not UTF-8 as bytes.
+
+    For printing only. Two names can print alike, so nothing is keyed by this text."""
     return name.decode("utf-8", "replace") if isinstance(name, bytes) else name
 
 
@@ -97,12 +99,12 @@ def _messages(raw, addr: int, size_of_offsets: int, size_of_lengths: int):
 def dataset_message_versions(path) -> dict:
     """The datatype and layout message versions of every dataset in an HDF5 file.
 
-    Read from the bytes of each object header (version 1 and version 2 headers of the HDF5 file
-    format specification), because the layout version has no API. Returns {dataset path: (datatype
-    version, layout version)}. A version is None where the header carries no such message; the
-    datatype is "shared" where the message points at a datatype stored elsewhere, and the layout
-    is "virtual" for a virtual dataset, whose mapping lies outside the header. Raises HeaderError
-    where the file is not HDF5 or a header cannot be parsed."""
+    Read from the bytes of each object header (version 1 and 2 headers of the HDF5 file format
+    specification), because the layout version has no API. Returns {dataset name as h5py gives
+    it: (datatype version, layout version)}. A version is None where the header has no such
+    message; the datatype is "shared" where it is stored elsewhere, and the layout is "virtual"
+    for a virtual dataset, whose mapping lies outside the header. Raises HeaderError where the
+    file is not HDF5 or a header cannot be parsed."""
     import h5py  # noqa: PLC0415  (the module stays importable where h5py is absent)
     out: dict = {}
     with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as raw:
@@ -114,7 +116,7 @@ def dataset_message_versions(path) -> dict:
 
             def visit(name, obj):
                 if isinstance(obj, h5py.Dataset):
-                    addresses[_text(name)] = h5py.h5o.get_info(obj.id).addr
+                    addresses[name] = h5py.h5o.get_info(obj.id).addr
 
             f.visititems(visit)
         for name, addr in addresses.items():
@@ -136,24 +138,24 @@ def _stored_version(type_id) -> int:
     return encoded[2] >> 4
 
 
-def attribute_datatype_versions(path) -> dict:
+def attribute_datatype_versions(path) -> list:
     """The stored datatype version of each attribute and committed datatype in a file.
 
     H5Tencode writes a datatype back with the version it was stored under, so no attribute
-    storage is parsed. Returns {"/object@attribute": version} for each attribute of the root, a
-    group, a dataset or a committed datatype, and {"/name": version} for each committed datatype.
-    Raises HeaderError where a datatype does not encode in the form this module reads."""
+    storage is parsed. Returns one (object name, attribute name, version) for each attribute of
+    the root, a group, a dataset or a committed datatype, and one (name, None, version) for each
+    committed datatype, with names as h5py gives them. Raises HeaderError where a datatype does
+    not encode in the form this module reads."""
     import h5py  # noqa: PLC0415  (the module stays importable where h5py is absent)
-    out: dict = {}
+    out: list = []
     with h5py.File(path, "r") as f:
 
         def visit(name, obj):
-            where = "/" + _text(name)
             if isinstance(obj, h5py.Datatype):
-                out[where] = _stored_version(obj.id)
+                out.append((name, None, _stored_version(obj.id)))
             for index in range(h5py.h5a.get_num_attrs(obj.id)):
                 attribute = h5py.h5a.open(obj.id, index=index)
-                out[f"{where}@{_text(attribute.name)}"] = _stored_version(attribute.get_type())
+                out.append((name, attribute.name, _stored_version(attribute.get_type())))
 
         visit("", f)
         f.visititems(visit)
@@ -181,16 +183,19 @@ def beyond_hdf5_110(path) -> list[str]:
     except _UNREADABLE as e:
         return [f"cannot be judged: {type(e).__name__}: {e}"]
     problems = []
-    for name, (datatype, layout) in sorted(datasets.items()):
+    for name, (datatype, layout) in datasets.items():
         if not isinstance(datatype, int) or not isinstance(layout, int):
-            problems.append(f"/{name}: datatype message {datatype}, layout message {layout}: "
-                            f"cannot be judged")
+            problems.append(f"/{_text(name)}: datatype message {datatype}, layout message "
+                            f"{layout}: cannot be judged")
         elif datatype > DATATYPE_MAX or layout > LAYOUT_MAX:
-            problems.append(f"/{name}: datatype message version {datatype}, layout message "
-                            f"version {layout}; HDF5 1.10 reads up to {DATATYPE_MAX} and "
-                            f"{LAYOUT_MAX}")
-    for where, datatype in sorted(others.items()):
+            problems.append(f"/{_text(name)}: datatype message version {datatype}, layout "
+                            f"message version {layout}; HDF5 1.10 reads up to {DATATYPE_MAX} "
+                            f"and {LAYOUT_MAX}")
+    problems.sort()
+    found = []
+    for name, attribute, datatype in others:
         if datatype > DATATYPE_MAX:
-            problems.append(f"{where}: datatype version {datatype}; HDF5 1.10 reads up to "
-                            f"{DATATYPE_MAX}")
-    return problems
+            where = "/" + _text(name) + ("" if attribute is None else "@" + _text(attribute))
+            found.append(f"{where}: datatype version {datatype}; HDF5 1.10 reads up to "
+                         f"{DATATYPE_MAX}")
+    return problems + sorted(found)
