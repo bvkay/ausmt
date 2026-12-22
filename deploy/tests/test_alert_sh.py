@@ -23,6 +23,7 @@ import datetime
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -986,6 +987,55 @@ def test_a_kernel_reading_that_is_not_a_number_is_not_ok(tmp_path):
     meminfo.write_text("MemTotal: 1 kB\nSUnreclaim: unknown kB\n", encoding="utf-8")
     r = _run(tree, env_extra={"AUSMT_ALERT_MEMINFO": str(meminfo)})
     _assert_alert_at_fault(tree, r, "alert: the kernel-memory check could not run")
+
+
+@pytest.mark.parametrize("ending", ["exit 1", "kill -9 $$"])
+def test_a_compose_listing_that_failed_is_not_ok(tmp_path, ending):
+    """A listing that ends in an error may be incomplete, however healthy its rows.
+
+    FAILS IF the healthy rows alone make the services check count as OK."""
+    tree = _make_tree(tmp_path)
+    with (tmp_path / "compose_shim.sh").open("a", encoding="utf-8") as shim:
+        shim.write(ending + "\n")
+    r = _run(tree, path_prepend=_roomy_disk(tmp_path))
+    _assert_alert_at_fault(tree, r, "alert: the services check could not run")
+
+
+def test_a_systemctl_that_cannot_answer_is_not_ok(tmp_path):
+    """No answer about the backup unit is not an answer of healthy.
+
+    FAILS IF an empty reply from systemctl leaves the backup check counted as OK."""
+    tree = _make_tree(tmp_path)
+    bin_dir = _roomy_disk(tmp_path)
+    systemctl = Path(bin_dir) / "systemctl"
+    systemctl.write_text("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n", encoding="utf-8")
+    systemctl.chmod(0o755)
+    r = _run(tree, path_prepend=bin_dir)
+    _assert_alert_at_fault(tree, r, "alert: the backup check could not run")
+
+
+def test_an_alert_at_fault_shows_without_a_ping_url(tmp_path):
+    """With no ping URL the journal and the exit status are the only channels.
+
+    FAILS IF the run exits 0, leaves out the summary or the failure line, or sends a ping."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, env_extra={"AUSMT_ALERT_URL": "", "AUSMT_ALERT_DISK_PCT": "x"})
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "checks FAILED (the alert itself could not judge: disk)" in r.stdout, r.stdout
+    assert "alert: AUSMT_ALERT_DISK_PCT is not a plain whole number" in r.stderr, r.stderr
+    assert "not configured" in r.stderr.lower(), r.stderr
+    assert _curl_calls(tree) == []
+
+
+def test_every_example_value_is_one_shell_word():
+    """The README loads .env with the shell, which runs the rest of an unquoted value.
+
+    FAILS IF a value in the example file splits into more than one shell word."""
+    text = (_REPO / "deploy" / ".env.example").read_text(encoding="utf-8")
+    examples = re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.M)
+    assert len(examples) > 40, "the scan no longer sees the example lines"
+    bad = [f"{name}={value}" for name, value in examples if len(shlex.split(value)) > 1]
+    assert bad == [], "\n".join(bad)
 
 
 def test_every_commented_setting_in_the_example_file_is_a_valid_value():
