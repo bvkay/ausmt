@@ -115,10 +115,10 @@ m.close_mth5()
 Read `m.tf_summary.array` directly rather than calling `summarize()`, which needs write access and
 fails on a file opened `mode="r"` with `KeyError: "Couldn't delete link (no write intent on file)"`.
 Every MTH5 file is written in the HDF5 1.10 file format, so any HDF5 library from 1.10 on reads it,
-whatever library the build host runs. A file that fails with
-`KeyError: 'Unable to open object (bad version number for datatype message)'` on the
-`transfer_function` array or a summary table was written in a newer format than the reading library
-knows: fetch the file again, and report it if a fresh copy still fails.
+whatever library the build host runs. A file that fails with an error ending
+`bad version number for datatype message`, on the `transfer_function` array, a summary table or a
+group's attributes, was written in a newer format than the reading library knows: fetch the file
+again, and report it if a fresh copy still fails.
 
 The survey group carries rights and credit as attributes. `Experiment/Surveys/<slug>` holds
 `release_license` (`CC-BY-4.0` on all 25 bundles in the live corpus), `acquired_by.organization`,

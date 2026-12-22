@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
-"""Which HDF5 releases can read a file, judged from the file's own dataset headers.
+"""Which HDF5 releases can read a file, judged from the versions the file itself stores.
 
-An HDF5 library writes each dataset's datatype and layout as versioned header messages, and a
-reader refuses a message version newer than it knows. A build host on a newer HDF5 than its readers
-can therefore write a file that opens and lists its groups, yet whose arrays and tables cannot be
-read. This module reads the two message versions of every dataset straight from the file's bytes,
-so a build can prove what it wrote without an old library to read it back with.
+An HDF5 library writes each datatype and each dataset layout with a version number, and a reader
+refuses a version newer than it knows. A build host on a newer HDF5 than its readers can therefore
+write a file that opens and lists its groups, yet whose arrays, tables or attributes cannot be
+read. This module reads those versions, so a build can prove what it wrote without an old library
+to read it back with.
 
 The limits are the versions a file written under the HDF5 1.10 format bound carries: datatype
-message 3 and layout message 4. HDF5 1.14 reads both and refuses version 5 of either, which HDF5 2
-writes for compound datatypes and for tables when asked for its newest format.
+version 3 and layout message version 4. HDF5 1.14 reads both and refuses version 5 of either, which
+HDF5 2 writes for compound and enumerated datatypes and for tables when asked for its newest
+format.
 
-Needs h5py to walk the file and to give each dataset's header address; the header is then parsed
-from the bytes, following the HDF5 file format specification for version 1 and version 2 object
-headers.
+Three things are read. A dataset's datatype and layout messages come from the bytes of its object
+header, following the HDF5 file format specification for version 1 and version 2 headers; h5py
+gives the header address. The datatype of an attribute or of a committed datatype comes through
+H5Tencode, which writes a datatype back with the version it was stored under. A virtual dataset
+keeps its mapping outside the header, in a form this module does not read, so it is reported as
+not judged.
 """
 from __future__ import annotations
 
@@ -27,10 +31,13 @@ LAYOUT_MAX = 4
 _SIGNATURE = b"\x89HDF\r\n\x1a\n"
 _DATATYPE, _LAYOUT, _CONTINUATION = 0x03, 0x08, 0x10
 _SHARED = 0x02
+_VIRTUAL = 3
+_ENCODED_DATATYPE = b"\x03\x00"
+_UNREADABLE = (OSError, ValueError, RuntimeError, KeyError, IndexError, struct.error)
 
 
 class HeaderError(ValueError):
-    """The bytes at a dataset's header address are not an object header this module can read."""
+    """The file holds an object header or a datatype this module cannot read."""
 
 
 def _continuation(data: bytes, size_of_offsets: int, size_of_lengths: int) -> tuple[int, int]:
@@ -81,7 +88,7 @@ def _messages_v1(raw, addr: int, size_of_offsets: int, size_of_lengths: int):
 
 
 def _messages(raw, addr: int, size_of_offsets: int, size_of_lengths: int):
-    """Yield (type, flags, data) for each header message of the object header at `addr`."""
+    """Yield (type, flags, data) for each message of the object header at `addr`."""
     if raw[addr:addr + 4] == b"OHDR":
         if raw[addr + 4] != 2:
             raise HeaderError(f"object header version {raw[addr + 4]} at {addr}")
@@ -99,8 +106,9 @@ def dataset_message_versions(path) -> dict:
 
     Returns:
         {dataset path: (datatype version, layout version)}. A version is None where the header
-        carries no such message, and the datatype version is "shared" where the message points at
-        a datatype stored elsewhere in the file, which this module does not follow.
+        carries no such message. The datatype version is "shared" where the message points at a
+        datatype stored elsewhere in the file, and the layout version is "virtual" for a virtual
+        dataset; this module follows neither.
 
     Raises:
         HeaderError: The file is not HDF5, or a dataset's header cannot be parsed.
@@ -125,35 +133,80 @@ def dataset_message_versions(path) -> dict:
                 if mtype == _DATATYPE:
                     datatype = "shared" if mflags & _SHARED else data[0] >> 4
                 elif mtype == _LAYOUT:
-                    layout = data[0]
+                    layout = "virtual" if data[0] >= 3 and data[1] == _VIRTUAL else data[0]
             out[name] = (datatype, layout)
     return out
 
 
-def beyond_hdf5_110(path) -> list[str]:
-    """Why HDF5 1.10 could not read every dataset of a file, one line per dataset; [] when it can.
+def _stored_version(type_id) -> int:
+    """The version a datatype was stored under, read from its H5Tencode form."""
+    encoded = type_id.encode()
+    if encoded[:2] != _ENCODED_DATATYPE:
+        raise HeaderError(f"encoded datatype starts {encoded[:2].hex()}")
+    return encoded[2] >> 4
 
-    A dataset whose versions cannot be established is reported, never passed: this is a gate.
+
+def attribute_datatype_versions(path) -> dict:
+    """The stored datatype version of every attribute and committed datatype in an HDF5 file.
+
+    Args:
+        path: The HDF5 file.
+
+    Returns:
+        {"/object@attribute": version} for each attribute of the root, a group, a dataset or a
+        committed datatype, and {"/name": version} for each committed datatype.
+
+    Raises:
+        HeaderError: A datatype does not encode in the form this module reads.
+    """
+    import h5py  # noqa: PLC0415  (the module stays importable where h5py is absent)
+    out: dict = {}
+    with h5py.File(path, "r") as f:
+
+        def visit(name, obj):
+            where = "/" + name
+            if isinstance(obj, h5py.Datatype):
+                out[where] = _stored_version(obj.id)
+            for index in range(h5py.h5a.get_num_attrs(obj.id)):
+                attribute = h5py.h5a.open(obj.id, index=index)
+                label = attribute.name.decode("utf-8", "replace")
+                out[f"{where}@{label}"] = _stored_version(attribute.get_type())
+
+        visit("", f)
+        f.visititems(visit)
+    return out
+
+
+def beyond_hdf5_110(path) -> list[str]:
+    """Why HDF5 1.10 could not read a file in full, one line per finding; [] when it can.
+
+    Anything whose version cannot be established is reported, never passed: this is a gate.
 
     Args:
         path: The HDF5 file.
 
     Returns:
         One line per dataset that carries a datatype message above version 3, a layout message
-        above version 4, a shared datatype, or no datatype or layout message at all. A file that
-        cannot be parsed gives one line saying so.
+        above version 4, a shared datatype, a virtual layout, or no datatype or layout message;
+        and one per attribute or committed datatype stored above datatype version 3. A file that
+        cannot be read gives one line saying so.
     """
     try:
-        versions = dataset_message_versions(path)
-    except (HeaderError, OSError, struct.error, IndexError) as e:
+        datasets = dataset_message_versions(path)
+        others = attribute_datatype_versions(path)
+    except _UNREADABLE as e:
         return [f"cannot be judged: {type(e).__name__}: {e}"]
     problems = []
-    for name, (datatype, layout) in sorted(versions.items()):
-        if not isinstance(datatype, int) or layout is None:
+    for name, (datatype, layout) in sorted(datasets.items()):
+        if not isinstance(datatype, int) or not isinstance(layout, int):
             problems.append(f"/{name}: datatype message {datatype}, layout message {layout}: "
                             f"cannot be judged")
         elif datatype > DATATYPE_MAX or layout > LAYOUT_MAX:
             problems.append(f"/{name}: datatype message version {datatype}, layout message "
                             f"version {layout}; HDF5 1.10 reads up to {DATATYPE_MAX} and "
                             f"{LAYOUT_MAX}")
+    for where, datatype in sorted(others.items()):
+        if datatype > DATATYPE_MAX:
+            problems.append(f"{where}: datatype version {datatype}; HDF5 1.10 reads up to "
+                            f"{DATATYPE_MAX}")
     return problems
