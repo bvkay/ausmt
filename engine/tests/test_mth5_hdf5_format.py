@@ -1,22 +1,9 @@
-"""Every MTH5 the build writes is in the HDF5 1.10 file format, and verify.py holds a build to it.
+"""Every MTH5 the build writes is in the HDF5 1.10 format, and verify.py checks it.
 
-A build host's HDF5 library can be newer than its readers'. Asked for its newest format, HDF5 2
-writes the transfer function array and every summary table with header messages HDF5 1.14 refuses,
-so the file opens and lists its groups while its arrays cannot be read. The engine writes under an
-explicit 1.10 bound, which every HDF5 from 1.10 on reads.
-
-Pins:
-  * the header scanner (extract/_h5compat) reports a table written in the newest format of an
-    HDF5 2 library and passes the same table written under the 1.10 bound, and reports a file it
-    cannot parse instead of passing it;
-  * it reports an attribute or a committed datatype stored in the newer format in a file otherwise
-    within the bound, reports a virtual dataset as one it cannot judge, and gives one line, not an
-    exception, for an empty file and for a damaged object header;
-  * the station MTH5 files and the survey MTH5 a build writes, and the file
-    _mth5.build_mth5_from_edis writes, hold no dataset beyond HDF5 1.10;
-  * verify.py passes that build, and fails it with its own line, naming the file, once one served
-    MTH5 is replaced by a file beyond HDF5 1.10, or by an empty one, that the manifest describes
-    correctly.
+A build host's HDF5 can be newer than its readers'. Asked for its newest format, HDF5 2 writes
+the transfer function array, the summary tables and boolean attributes with versions HDF5 1.14
+refuses, so the file opens and lists its groups while its contents cannot be read. The tests
+cover the scanner (extract/_h5compat), the files a build writes, and the verify.py gate.
 """
 import hashlib
 import json
@@ -133,6 +120,14 @@ def test_the_scanner_passes_attributes_and_committed_datatypes_within_the_bound(
         f["group/table"].attrs.create("gain", 1 + 2j)
         f["kind"] = TABLE.dtype
     assert _judged(tmp_path / "bound.h5") == []
+
+
+def test_the_scanner_judges_an_object_whose_name_is_not_utf8(tmp_path):
+    with h5py.File(_table_file(tmp_path / "named.h5", _mth5.HDF5_LIBVER), "a",
+                   libver=_mth5.HDF5_LIBVER) as f:
+        f.create_group(b"bad\xff").attrs.create("flag", True)
+        f.create_dataset(b"also\xff", data=TABLE)
+    assert _judged(tmp_path / "named.h5") == []
 
 
 def test_the_scanner_does_not_judge_a_virtual_dataset(tmp_path):

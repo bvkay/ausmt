@@ -83,8 +83,10 @@ What the derivation had to change is visible in the file:
 - **The XML and the MTH5 can lack a tipper and a vertical channel the EDI carries.** Where a
   survey declares that no vertical coil was recorded at a station, AusMT's renditions carry the
   impedance without the tipper and name no vertical magnetic channel, whether or not the EDI holds
-  a tipper, and `canonical_conditioning` holds a note beginning `no vertical magnetic channel`. The
-  EDI is the custodian's file and is served unchanged.
+  a tipper, and `canonical_conditioning` holds a note beginning `no vertical magnetic channel`. In
+  the MTH5 the transfer function array keeps the library's three output rows, so its
+  `output_channels` attribute still lists `hz`; that row is all zero and `has_tipper` is false.
+  The EDI is the custodian's file and is served unchanged.
 
 ### MTH5 comes two ways, transfer functions only
 

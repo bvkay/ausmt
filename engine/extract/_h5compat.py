@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
-"""Which HDF5 releases can read a file, judged from the versions the file itself stores.
+"""Whether HDF5 1.10 can read a file, judged from the versions the file stores.
 
-An HDF5 library writes each datatype and each dataset layout with a version number, and a reader
-refuses a version newer than it knows. A build host on a newer HDF5 than its readers can therefore
-write a file that opens and lists its groups, yet whose arrays, tables or attributes cannot be
-read. This module reads those versions, so a build can prove what it wrote without an old library
-to read it back with.
-
-The limits are the versions a file written under the HDF5 1.10 format bound carries: datatype
-version 3 and layout message version 4. HDF5 1.14 reads both and refuses version 5 of either, which
-HDF5 2 writes for compound and enumerated datatypes and for tables when asked for its newest
-format.
-
-Three things are read. A dataset's datatype and layout messages come from the bytes of its object
-header, following the HDF5 file format specification for version 1 and version 2 headers; h5py
-gives the header address. The datatype of an attribute or of a committed datatype comes through
-H5Tencode, which writes a datatype back with the version it was stored under. A virtual dataset
-keeps its mapping outside the header, in a form this module does not read, so it is reported as
-not judged.
+A reader refuses a datatype or layout version newer than it knows, so a build host on a newer
+HDF5 than its readers can write a file whose arrays, tables or attributes they cannot read. This
+module reads the stored versions, so a build can prove what it wrote without an old library to
+read it back with. It judges format versions only: it does not read array contents, and damage
+that crashes the HDF5 library itself ends the process.
 """
 from __future__ import annotations
 
@@ -25,6 +13,9 @@ import mmap
 import struct
 from pathlib import Path
 
+# The versions a file written under the HDF5 1.10 format bound carries. HDF5 1.14 reads both and
+# refuses version 5 of either, which HDF5 2 writes for compound, enumerated and array datatypes and
+# for tables when asked for its newest format.
 DATATYPE_MAX = 3
 LAYOUT_MAX = 4
 
@@ -33,11 +24,16 @@ _DATATYPE, _LAYOUT, _CONTINUATION = 0x03, 0x08, 0x10
 _SHARED = 0x02
 _VIRTUAL = 3
 _ENCODED_DATATYPE = b"\x03\x00"
-_UNREADABLE = (OSError, ValueError, RuntimeError, KeyError, IndexError, struct.error)
+_UNREADABLE = (OSError, ValueError, RuntimeError, KeyError, IndexError, TypeError, struct.error)
 
 
 class HeaderError(ValueError):
     """The file holds an object header or a datatype this module cannot read."""
+
+
+def _text(name) -> str:
+    """A name as text; h5py gives a name that is not UTF-8 as bytes."""
+    return name.decode("utf-8", "replace") if isinstance(name, bytes) else name
 
 
 def _continuation(data: bytes, size_of_offsets: int, size_of_lengths: int) -> tuple[int, int]:
@@ -101,18 +97,12 @@ def _messages(raw, addr: int, size_of_offsets: int, size_of_lengths: int):
 def dataset_message_versions(path) -> dict:
     """The datatype and layout message versions of every dataset in an HDF5 file.
 
-    Args:
-        path: The HDF5 file.
-
-    Returns:
-        {dataset path: (datatype version, layout version)}. A version is None where the header
-        carries no such message. The datatype version is "shared" where the message points at a
-        datatype stored elsewhere in the file, and the layout version is "virtual" for a virtual
-        dataset; this module follows neither.
-
-    Raises:
-        HeaderError: The file is not HDF5, or a dataset's header cannot be parsed.
-    """
+    Read from the bytes of each object header (version 1 and version 2 headers of the HDF5 file
+    format specification), because the layout version has no API. Returns {dataset path: (datatype
+    version, layout version)}. A version is None where the header carries no such message; the
+    datatype is "shared" where the message points at a datatype stored elsewhere, and the layout
+    is "virtual" for a virtual dataset, whose mapping lies outside the header. Raises HeaderError
+    where the file is not HDF5 or a header cannot be parsed."""
     import h5py  # noqa: PLC0415  (the module stays importable where h5py is absent)
     out: dict = {}
     with open(path, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as raw:
@@ -124,7 +114,7 @@ def dataset_message_versions(path) -> dict:
 
             def visit(name, obj):
                 if isinstance(obj, h5py.Dataset):
-                    addresses[name] = h5py.h5o.get_info(obj.id).addr
+                    addresses[_text(name)] = h5py.h5o.get_info(obj.id).addr
 
             f.visititems(visit)
         for name, addr in addresses.items():
@@ -149,28 +139,21 @@ def _stored_version(type_id) -> int:
 def attribute_datatype_versions(path) -> dict:
     """The stored datatype version of each attribute and committed datatype in a file.
 
-    Args:
-        path: The HDF5 file.
-
-    Returns:
-        {"/object@attribute": version} for each attribute of the root, a group, a dataset or a
-        committed datatype, and {"/name": version} for each committed datatype.
-
-    Raises:
-        HeaderError: A datatype does not encode in the form this module reads.
-    """
+    H5Tencode writes a datatype back with the version it was stored under, so no attribute
+    storage is parsed. Returns {"/object@attribute": version} for each attribute of the root, a
+    group, a dataset or a committed datatype, and {"/name": version} for each committed datatype.
+    Raises HeaderError where a datatype does not encode in the form this module reads."""
     import h5py  # noqa: PLC0415  (the module stays importable where h5py is absent)
     out: dict = {}
     with h5py.File(path, "r") as f:
 
         def visit(name, obj):
-            where = "/" + name
+            where = "/" + _text(name)
             if isinstance(obj, h5py.Datatype):
                 out[where] = _stored_version(obj.id)
             for index in range(h5py.h5a.get_num_attrs(obj.id)):
                 attribute = h5py.h5a.open(obj.id, index=index)
-                label = attribute.name.decode("utf-8", "replace")
-                out[f"{where}@{label}"] = _stored_version(attribute.get_type())
+                out[f"{where}@{_text(attribute.name)}"] = _stored_version(attribute.get_type())
 
         visit("", f)
         f.visititems(visit)
@@ -178,9 +161,10 @@ def attribute_datatype_versions(path) -> dict:
 
 
 def beyond_hdf5_110(path) -> list[str]:
-    """Why HDF5 1.10 cannot read a file in full, one line per finding; [] when it can.
+    """Why HDF5 1.10 cannot read a file's stored formats, one line each; else [].
 
-    Anything whose version cannot be established is reported, never passed: this is a gate.
+    Anything whose version cannot be established is reported, never passed: this is a gate. It
+    judges format versions, not whether the contents of an array are intact.
 
     Args:
         path: The HDF5 file.

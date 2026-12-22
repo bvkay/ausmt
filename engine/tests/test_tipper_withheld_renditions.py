@@ -1,24 +1,9 @@
-"""A tipper the build withholds is withheld from every rendition AusMT derives.
+"""A declaration without a vertical coil reaches every rendition AusMT derives.
 
-A survey or a station declared without a vertical coil has its tipper masked in the catalogue and
-the curves. The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source file, so
-they carry no tipper only if the emitters withhold it too. The custodian's EDI is served byte for
-byte, tipper block and all: it is their file.
-
-Pins, each over a real build with every derived rendition switched on:
-  * with no declaration, the XML and both MTH5 tiers carry the file's tipper (the control);
-  * a survey declared without a vertical coil serves an XML and MTH5 files with the impedance the
-    file holds and no tipper, name no vertical magnetometer in them, and says so in the station
-    record and the build report, while the served EDI is the source file's bytes;
-  * a station_channels declaration strips the named station and leaves its neighbour's tipper;
-  * a station declared without a vertical coil whose file names a vertical channel and holds no
-    tipper names no vertical magnetometer in its XML or MTH5 either, under both declarations, and
-    no build warning says a tipper was masked for it;
-  * a tipper-only station declared without a vertical coil has nothing left to derive and gets no
-    XML and no MTH5;
-  * a warm build over a cache strips exactly as the cold build did;
-  * _mtm.withhold_tipper leaves the impedance and its error untouched, and removes the vertical
-    channel only when asked to.
+The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source file, so they carry
+no tipper and name no vertical channel only if the emitters withhold both. The custodian's EDI is
+served byte for byte, tipper block and all. Each test runs a real build with every derived
+rendition switched on.
 """
 import json
 import re
@@ -184,6 +169,14 @@ def test_a_declared_station_whose_file_carries_covariances_keeps_no_tipper_block
     _survey(tmp_path, "nocoil-cov", [FLAT], declaration=f"channels_recorded: {NO_COIL}\n")
     out = _build(tmp_path)
     _assert_stripped(out, "nocoil-cov", "A01", FLAT)
+
+
+def test_normalize_refuses_a_station_left_with_nothing_once_its_tipper_is_withheld(tmp_path):
+    from ausmt_science.ingest.normalize import normalize  # noqa: PLC0415
+    with pytest.raises(RuntimeError, match="nothing"):
+        normalize(T_ONLY, tmp_path / "bare", survey_id="bare", station_id="TIPONLY1",
+                  tipper_withheld=mtm.TIPPER_NOT_RECORDED)
+    assert not list((tmp_path / "bare").glob("*")), "a refused station left a file behind"
 
 
 def _undeclared_xml(tmp_path) -> str:
