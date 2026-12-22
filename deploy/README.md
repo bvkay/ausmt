@@ -789,7 +789,7 @@ lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service
    AUSMT_ALERT_URL=https://hc-ping.com/your-check-uuid
    ```
    If you install the units **before** doing this, `alert.sh` just prints a loud "alerting NOT
-   configured" note and exits 0 — the timer will not flap. It exits 1, with the failure lines in the
+   configured" note and exits 0, so the timer will not flap. It exits 1, with the failure lines in the
    journal, only when the alert itself could not judge a check.
 
 #### Install the timer
