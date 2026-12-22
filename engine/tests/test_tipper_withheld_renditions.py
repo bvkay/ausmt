@@ -252,7 +252,8 @@ def test_a_placeholder_tipper_is_withheld_from_xml_and_mth5_and_its_channel_kept
     assert served.read_bytes() == FLAT.read_bytes()
 
 
-@pytest.mark.parametrize("reason, keeps_channel", [(mtm.TIPPER_NOT_RECORDED, False)])
+@pytest.mark.parametrize("reason, keeps_channel", [(mtm.TIPPER_NOT_RECORDED, False),
+                                                   (mtm.TIPPER_PLACEHOLDER, True)])
 def test_withholding_leaves_the_impedance_and_removes_the_channel_only_when_not_recorded(
         reason, keeps_channel):
     tf = mtm.read(ZT)

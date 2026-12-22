@@ -445,9 +445,16 @@ def derived_tipper_withheld(r) -> str | None:
     from the source file, so a tipper the build masks in the record is republished there unless
     each emitter removes it from the object it writes (_mtm.withhold_tipper). The reason is one of
     the _mtm TIPPER_ constants and becomes the station's conditioning note. The custodian's EDI
-    keeps its bytes, tipper block included."""
+    keeps its bytes, tipper block included.
+
+    Two masks withhold a tipper: a channels_recorded or station_channels declaration without a
+    vertical coil (`tipper_not_recorded`, stamped after the cache), and the placeholder detector
+    in the parse (`tipper_masked`, which rides the cached parse product). The declaration is the
+    stronger statement and names the reason where both hold."""
     if r.get("tipper_not_recorded"):
         return mtm.TIPPER_NOT_RECORDED
+    if r.get("tipper_masked"):
+        return mtm.TIPPER_PLACEHOLDER
     return None
 
 
