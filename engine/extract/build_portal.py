@@ -4464,7 +4464,7 @@ def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -
 
 def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
                            served_records, published_ids, station_jobs, manifest_rows, sets_by_slug,
-                           warnings):
+                           warnings, *, licence_text, page_url):
     """Build one survey's sets of other processing (extract/_other_processing) and return its
     build_report rows, [] for a package that declares none.
 
@@ -4473,10 +4473,14 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
     among the served records is left out; a row naming an id outside `published_ids` refuses its
     set. The served records' occupation windows come from the runs the deferred station jobs
     carry, the same runs station.json publishes. Each built set appends one manifest row to
-    `manifest_rows` and one page record to `sets_by_slug[slug]`. Each set that is refused, has rows
-    left out, or is not offered (no row left, so no bundle and no manifest row) becomes ONE counted
-    survey warning, however many rows it leaves out (its build_report row lists them; a refused
-    set's warning gives the refusal), so a set that failed never hides behind a green build."""
+    `manifest_rows` (a bundle row's keys under format `edi-zip`, plus the set's `id` and `label`)
+    and one page record to `sets_by_slug[slug]`. `licence_text` is the LICENSE.txt the survey's own
+    zips carry and `page_url` the survey page's address, the citation's locator where the record
+    carries no identifier of its own ("" for a build with no site base). Each set that is refused,
+    has rows left out, or is not offered (no row left, so no bundle and no manifest row) becomes ONE
+    counted survey warning, however many rows it leaves out (its build_report row lists them; a
+    refused set's warning gives the refusal), so a set that failed never hides behind a green
+    build."""
     entries, refusals = otherproc.load(pkgdir)
     if not entries and not refusals:
         return []
@@ -4493,7 +4497,8 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
         res = otherproc.build_set(entry, pkgdir, slug, out, served, published=published_ids,
                                   survey=label, licence=cid,
                                   licence_deed=otherproc.licence_url(cid), licensor=custodian,
-                                  citation=otherproc.citation_of(meta, org, label))
+                                  citation=pages.citation_text(meta, org, label, page_url),
+                                  licence_text=licence_text)
         rows.append(otherproc.report_row(entry.id, res))
         if res.not_offered:
             print(f"  {slug}: other processing {entry.id} not offered: none of its stations is "
@@ -4512,7 +4517,9 @@ def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, 
                             f"not served in this build "
                             f"[{', '.join(x['station'] for x in res.left_out[:8])}"
                             f"{', ...' if len(res.left_out) > 8 else ''}]")
-        row = otherproc.manifest_row(slug, entry, res, url_for(res.rel, "repo", base_url))
+        row = {**_bundle_row(label, slug, "edi-zip", res.path, res.rel, lic, len(res.stations),
+                             base_url=base_url, custodian=custodian),
+               "id": entry.id, "label": entry.label}
         manifest_rows.append(row)
         sets_by_slug.setdefault(slug, []).append(otherproc.page_record(entry, res, row))
     return rows
@@ -6616,7 +6623,8 @@ def _main_build(argv=None):
                     pkgdir, slug, label, out, meta, org, lic, _custodian, base_url,
                     [r for (_p, r) in stations if r["ausmt_id"] in available_ids], _op_published,
                     _station_product_jobs, manifest["other_processing"], other_processing_sets,
-                    _survey_warnings)
+                    _survey_warnings, licence_text=_lic_txt,
+                    page_url=pages.survey_url(a.sitemap_base, slug) if a.sitemap_base else "")
 
         # ---- survey-level conditioning NOTICE (Deliverable 1) + build_report entry (Deliverable 2) ----
         # ONE line per DISTINCT conditioning note (not one near-identical line per station — the

@@ -3769,7 +3769,7 @@ matching the engine's <slug>-tf.h5 filename.
 ```text
 One line to the survey page's Other processing section, only for a survey the manifest lists a set
 for. surveyOtherProcessingLine reads the manifest's other_processing rows (otherProcessingForSlug in
-data.js, keyed on the row's `survey`, which is the slug), the same manifest the survey drawer already
+data.js, keyed on the row's `slug`, as a bundle row is), the same manifest the survey drawer already
 loads for its bundle grid, so the line costs no request of its own and none on the map's first load.
 It sits under the Downloads grid and links to /surveys/<slug>#other-processing; the drawer offers no
 set itself, because the survey page is where each set's provenance, note and station list are stated

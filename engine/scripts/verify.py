@@ -468,8 +468,8 @@ def _check_stations_dropped(rep, allow_path: Path):
 def _other_processing_problems(base_dir: Path, man) -> tuple[list, set]:
     """Integrity and layout problems of the manifest's other_processing rows, and the set of
     (survey slug, set id) they publish. A row's bytes are recomputed from the file; its url is its
-    own (never a bundles or files url, never another set's); and its zip holds exactly `stations`
-    EDI members plus README.txt and FILES.csv, all under the one top-level folder
+    own (never a bundles or files url, never another set's); and its zip holds exactly `n_stations`
+    EDI members plus LICENSE.txt, README.txt and FILES.csv, all under the one top-level folder
     `<slug>-processing-<id>/`."""
     import zipfile  # noqa: PLC0415
     problems, published = [], set()
@@ -477,7 +477,7 @@ def _other_processing_problems(base_dir: Path, man) -> tuple[list, set]:
     taken = {r.get("url") for r in man.get("files", []) + man.get("bundles", []) if r.get("url")}
     seen = set()
     for row in rows:
-        url, slug, sid = row.get("url"), row.get("survey"), row.get("id")
+        url, slug, sid = row.get("url"), row.get("slug"), row.get("id")
         published.add((slug, sid))
         if not url or url in seen:
             problems.append(f"{slug}/{sid}: url {url!r} is missing or names another set's bundle")
@@ -503,11 +503,11 @@ def _other_processing_problems(base_dir: Path, man) -> tuple[list, set]:
             continue
         edis = [n for n in names if n.startswith(folder) and "/" not in n[len(folder):]
                 and n.lower().endswith(".edi")]
-        expected = {folder + "README.txt", folder + "FILES.csv", *edis}
+        expected = {folder + "LICENSE.txt", folder + "README.txt", folder + "FILES.csv", *edis}
         if (set(names) != expected or len(names) != len(expected)
-                or len(edis) != row.get("stations")):
-            problems.append(f"{slug}/{sid}: {url} does not hold exactly {row.get('stations')} EDI "
-                            f"member(s) plus README.txt and FILES.csv under {folder}")
+                or len(edis) != row.get("n_stations")):
+            problems.append(f"{slug}/{sid}: {url} does not hold exactly {row.get('n_stations')} EDI "
+                            f"member(s) plus LICENSE.txt, README.txt and FILES.csv under {folder}")
     return problems, published
 
 

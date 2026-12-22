@@ -65,9 +65,10 @@ def test_a_row_mapped_to_an_unreadable_files_dataid_is_left_out(tmp_path):
     assert row["left_out"] == [{"file": f"{SET_KEY}/Vulcan_A1.edi", "station": "A2",
                                 "reason": "the published station is not served in this build"}]
     with zipfile.ZipFile(out / ZIP) as z:
-        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A1.edi"]
+        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["LICENSE.txt", "README.txt",
+                                                               "FILES.csv", "A1.edi"]
     (man_row,) = _json(out / "manifest.json")["other_processing"]
-    assert man_row["stations"] == 1
+    assert man_row["n_stations"] == 1
     r = _verify(out, _allow(tmp_path))
     assert "other_processing: PASS" in r.stdout, r.stdout
 

@@ -53,17 +53,23 @@
     },
     "other_processing": {
       "type": "object",
-      "required": ["survey", "id", "label", "format", "url", "size", "sha256", "stations"],
+      "description": "A bundle row's keys with the same meanings, plus the set's id and label.",
+      "required": ["survey", "slug", "id", "label", "format", "url", "size", "sha256", "tier", "n_stations", "license"],
       "additionalProperties": false,
       "properties": {
-        "survey": {"type": "string", "description": "the survey slug"},
+        "survey": {"type": "string", "description": "the survey's display name, as in its bundle rows"},
+        "slug": {"type": "string", "description": "the survey slug"},
         "id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "the set id from the package's other-processing.yaml"},
         "label": {"type": "string", "description": "the set's display name"},
-        "format": {"enum": ["edi"]},
+        "format": {"enum": ["edi-zip"], "description": "a zip of EDI files, as in a bundle row"},
         "url": {"type": "string", "description": "bundles/<slug>-processing-<id>-edi.zip, joined onto base_url"},
         "size": {"type": "integer", "minimum": 0},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "stations": {"type": "integer", "minimum": 1, "description": "EDI members in the bundle, one per published station"}
+        "tier": {"enum": ["repo"], "description": "a set is always served from the build's own bundles/"},
+        "license": {"type": "string"},
+        "canon_license": {"type": "string", "description": "canonical (de-aliased, normalised) licence id of the raw license string"},
+        "custodian": {"type": ["string", "null"], "description": "custodian of record (attribution.custodian, else the organisation)"},
+        "n_stations": {"type": "integer", "minimum": 1, "description": "EDI members in the bundle, one per published station"}
       }
     },
     "curve": {

@@ -9,7 +9,8 @@ Pins, each over real files on disk:
     unseen;
   * the raw-text facts FILES.csv states (DATAID as written, the declared ZROT, the removed points
     per mode) are what the file carries;
-  * the bundle: every member under `<slug>-processing-<id>/`, README.txt and FILES.csv first, then
+  * the bundle: every member under `<slug>-processing-<id>/`, LICENSE.txt, README.txt and
+    FILES.csv first, then
     one `<published id>.edi` per station holding the set file's bytes unchanged, the members written
     with the survey EDI zip's convention, and an unchanged input giving an unchanged sha256;
   * a file the engine reader cannot read fails that set only, keyed by its full path inside the
@@ -43,7 +44,8 @@ SERVED = {"A1": {"latitude": -30.1, "longitude": 136.9, "elevation_m": 100.0,
                  "start": None, "end": None}}
 TEXT = dict(survey="Other Processing Fixture", licence="CC-BY-4.0",
             licence_deed="https://creativecommons.org/licenses/by/4.0/", licensor="AusMT CI",
-            citation="AusMT CI (n.d.). Other Processing Fixture.")
+            citation="AusMT CI (n.d.). Other Processing Fixture.",
+            licence_text="Licence: CC-BY-4.0\nLicensor: AusMT CI\n")
 
 
 def _pkg(tmp_path, **kw):
@@ -245,8 +247,9 @@ def test_the_bundle_layout_is_the_contract(tmp_path):
     folder = "op-fixture-processing-contractor-2018/"
     with zipfile.ZipFile(res.path) as z:
         names = z.namelist()
-        assert names == [folder + "README.txt", folder + "FILES.csv",
+        assert names == [folder + "LICENSE.txt", folder + "README.txt", folder + "FILES.csv",
                          folder + "A1.edi", folder + "A2.edi"]
+        assert z.read(folder + "LICENSE.txt").decode("utf-8") == TEXT["licence_text"]
         sdir = op.set_root(pkg) / entry.id / "edi"
         assert z.read(folder + "A1.edi") == (sdir / "Vulcan_A2.edi").read_bytes()
         assert z.read(folder + "A2.edi") == (sdir / "Vulcan_A1.edi").read_bytes()
@@ -312,7 +315,8 @@ def test_a_station_not_served_is_left_out_and_reported(tmp_path):
         "file": "op-fixture/transfer_functions/other_processing/contractor-2018/edi/Vulcan_A2.edi",
         "station": "A1", "reason": "the published station is not served in this build"}]
     with zipfile.ZipFile(res.path) as z:
-        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A2.edi"]
+        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["LICENSE.txt", "README.txt",
+                                                               "FILES.csv", "A2.edi"]
     _e, none = _build(tmp_path, pkg, served={})
     assert none.path is None and none.refused is None and none.not_offered
     assert [x["station"] for x in none.left_out] == ["A1", "A2"]
@@ -358,11 +362,11 @@ def test_a_set_file_that_cannot_be_read_for_its_bytes_fails_the_set(tmp_path):
     assert fail["file"].endswith("/contractor-2018/edi/Vulcan_A1.edi") and fail["error"]
 
 
-def test_the_manifest_row_states_the_bytes_written(tmp_path):
+def test_a_readme_without_a_citation_prints_no_citation_section(tmp_path):
     pkg = _pkg(tmp_path)
-    entry, res = _build(tmp_path, pkg)
-    row = op.manifest_row(SLUG, entry, res, res.rel)
-    data = res.path.read_bytes()
-    assert row == {"survey": SLUG, "id": "contractor-2018", "label": entry.label, "format": "edi",
-                   "url": res.rel, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-                   "stations": 2}
+    (entry,) = op.load(pkg)[0]
+    kw = dict(TEXT, citation="")
+    kw.pop("licence_text")
+    readme = op.readme_text(entry, slug=SLUG, n_stations=2, **kw)
+    assert "Citation" not in readme and "Cite the survey" not in readme
+    assert readme.rstrip("\n").endswith("Licensor:    AusMT CI")

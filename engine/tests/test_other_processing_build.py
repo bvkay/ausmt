@@ -172,7 +172,8 @@ def test_the_page_records_hold_what_a_page_needs(pair):
                {"id": "A2", "ausmt_id": f"au.{SLUG}.A2", "lat": -30.2, "lon": 137.0, "elev_m": None}]
     rows = bp._emit_other_processing(pkg, SLUG, "Other Processing Fixture", out, {}, "AusMT CI",
                                      "CC-BY-4.0", "AusMT CI", "", records, {"A1", "A2"}, [],
-                                     manifest_rows, sets, warnings)
+                                     manifest_rows, sets, warnings, licence_text="the licence\n",
+                                     page_url=f"https://example.org/surveys/{SLUG}")
     assert rows[0]["bundle"] == ZIP and warnings == []
     (rec,) = sets[SLUG]
     assert rec["stations"] == ["A1", "A2"] and rec["row"] == manifest_rows[0]
@@ -201,9 +202,10 @@ def test_a_station_the_coordinate_gate_withholds_is_left_out(tmp_path):
     fx.make_package(root, access="{ level: open, coordinate_overrides: { A1: withheld } }")
     _build(root, out)
     (row,) = _json(out / "manifest.json")["other_processing"]
-    assert row["stations"] == 1
+    assert row["n_stations"] == 1
     with zipfile.ZipFile(out / ZIP) as z:
-        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A2.edi"]
+        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["LICENSE.txt", "README.txt",
+                                                               "FILES.csv", "A2.edi"]
     rep = _json(out / "build_report.json")["surveys"][SLUG]
     (op_row,) = rep["other_processing"]
     assert op_row["left_out"] == [{"file": f"{SET_KEY}/Vulcan_A2.edi", "station": "A1",

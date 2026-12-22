@@ -97,7 +97,7 @@ def test_a_set_whose_every_station_is_withheld_is_not_offered(withheld):
 def test_a_second_set_with_one_station_served_is_still_published(withheld):
     out = withheld / "out"
     (row,) = _json(out / "manifest.json")["other_processing"]
-    assert row["id"] == "contractor-2018" and row["stations"] == 1
+    assert row["id"] == "contractor-2018" and row["n_stations"] == 1
     assert _row(out, "contractor-2018")["refused"] is None
 
 

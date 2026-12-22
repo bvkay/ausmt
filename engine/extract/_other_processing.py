@@ -21,10 +21,10 @@ ran. A refusal is reported (build_report and a counted survey warning), never ha
 is built whole from every file it declares or not at all.
 
 What a built set publishes is `bundles/<slug>-processing-<id>-edi.zip`, every member under one
-top-level folder `<slug>-processing-<id>/`: README.txt, FILES.csv, then `<published id>.edi` per
-station, the custodian's bytes unchanged. The zip follows the survey EDI zip's convention (fixed
-member order, timestamps, mode, compression and host byte) so an unchanged input gives an unchanged
-sha256.
+top-level folder `<slug>-processing-<id>/`: LICENSE.txt (the text the survey's own zips carry),
+README.txt, FILES.csv, then `<published id>.edi` per station, the custodian's bytes unchanged. The
+zip follows the survey EDI zip's convention (fixed member order, timestamps, mode, compression and
+host byte) so an unchanged input gives an unchanged sha256.
 
 Leaf module: PyYAML and the engine reader are imported where they are used, so `is_set_path` is
 importable from the stdlib-only pre-flight.
@@ -499,22 +499,11 @@ def licence_url(canonical_id: str) -> str:
                  if k.upper() == str(canonical_id).upper()), "")
 
 
-def citation_of(meta: dict, org: str, label: str) -> str:
-    """The survey's citation line from its served metadata: authors (year). title. publisher. DOI."""
-    cite = (meta or {}).get("cite") or {}
-    au = cite.get("au") or org or "the survey custodian"
-    yr = cite.get("yr") or "n.d."
-    ti = cite.get("ti") or label
-    pb = cite.get("pb")
-    line = f"{au} ({yr}). {ti}." + (f" {pb}." if pb and pb != au else "")
-    doi = (meta or {}).get("doi")
-    return line + (f" https://doi.org/{doi}" if doi else "")
-
-
 def readme_text(entry: SetEntry, *, slug: str, survey: str, n_stations: int, licence: str,
                 licence_deed: str, licensor: str, citation: str) -> str:
     """README.txt: the entry's own text, then the statements that hold for every set, then the
-    survey's licence and citation. Deterministic, so the zip stays reproducible."""
+    survey's licence and, where its page prints one, its citation. Deterministic, so the zip stays
+    reproducible."""
     src = entry.source
     lines = [entry.label, "=" * len(entry.label), "",
              f"Survey:        {survey} ({slug})",
@@ -556,12 +545,9 @@ def readme_text(entry: SetEntry, *, slug: str, survey: str, n_stations: int, lic
               f"Licence:     {licence}"]
     if licence_deed:
         lines.append(f"Licence URL: {licence_deed}")
-    lines += [f"Licensor:    {licensor}",
-              "",
-              "Citation",
-              "--------",
-              f"Cite the survey as: {citation}",
-              ""]
+    lines += [f"Licensor:    {licensor}", ""]
+    if citation:
+        lines += ["Citation", "--------", f"Cite the survey as: {citation}", ""]
     return "\n".join(lines)
 
 
@@ -591,17 +577,19 @@ def _reader(path: Path):
 
 
 def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, published, survey: str,
-              licence: str, licence_deed: str, licensor: str, citation: str,
+              licence: str, licence_deed: str, licensor: str, citation: str, licence_text: str,
               read=_reader) -> SetResult:
     """Read every file of one set with the engine reader and write its bundle under out/bundles/.
 
     `served` is published_station_facts() for the stations this build serves; `published` is every
     station id the survey publishes, served in this build or not. A map value outside both is a
     wrong join, not a withheld station, and refuses the whole set before any file is read. A file
-    the reader cannot read fails the whole set (no bundle), reported under its full path inside the
-    package, which cannot collide with a published file's `<slug>/<file>` key. A row whose published
-    station is not served is left out of the bundle and reported; a set left with no row is not
-    offered: no bundle, `refused` None and every row in `left_out`."""
+    whose bytes cannot be read, or that the reader cannot read, fails the whole set (no bundle),
+    reported under its full path inside the package, which cannot collide with a published file's
+    `<slug>/<file>` key. A row whose published station is not served is left out of the bundle and
+    reported; a set left with no row is not offered: no bundle, `refused` None and every row in
+    `left_out`. `licence_text` is the LICENSE.txt the survey's own zips carry, and `citation` the
+    line the survey's page prints, "" where it prints none."""
     pkg_dir, out = Path(pkg_dir), Path(out)
     edi_dir = set_root(pkg_dir) / entry.id / "edi"
     zpath = out / "bundles" / bundle_name(slug, entry.id)
@@ -618,9 +606,10 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
         key = f"{slug}/{'/'.join(SET_DIR)}/{entry.id}/edi/{name}"
         path = edi_dir / name
         try:
+            raw = path.read_bytes()
             tf = read(path)
             periods = int(tf.period.size) if getattr(tf, "period", None) is not None else 0
-        except Exception as e:  # noqa: BLE001  (any reader failure fails this set, never the build)
+        except Exception as e:  # noqa: BLE001  (any read failure fails this set, never the build)
             failures.append({"file": key, "error": type(e).__name__,
                              "message": " ".join(str(e).split())[:200]})
             continue
@@ -628,7 +617,6 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
             left_out.append({"file": key, "station": sid,
                              "reason": "the published station is not served in this build"})
             continue
-        raw = path.read_bytes()
         rows.append({"station_id": sid, "file": f"{sid}.edi",
                      "source_path": f"{entry.source['folder']}/{name}",
                      "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
@@ -643,20 +631,13 @@ def build_set(entry: SetEntry, pkg_dir, slug: str, out, served: dict, *, publish
                          licence_deed=licence_deed, licensor=licensor, citation=citation)
     zpath.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zpath, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        z.writestr(_zipinfo(f"{folder}/LICENSE.txt"), licence_text.encode("utf-8"))
         z.writestr(_zipinfo(f"{folder}/README.txt"), readme.encode("utf-8"))
         z.writestr(_zipinfo(f"{folder}/FILES.csv"), files_csv(rows).encode("utf-8"))
         for row in rows:
             z.writestr(_zipinfo(f"{folder}/{row['file']}"), row["_raw"])
     return SetResult(entry.id, zpath, f"bundles/{zpath.name}", [r["station_id"] for r in rows],
                      left_out, failures, None)
-
-
-def manifest_row(slug: str, entry: SetEntry, result: SetResult, url: str) -> dict:
-    """The manifest's other_processing row for one built set."""
-    data = result.path.read_bytes()
-    return {"survey": slug, "id": entry.id, "label": entry.label, "format": "edi", "url": url,
-            "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "stations": len(result.stations)}
 
 
 def report_row(set_id, result: SetResult | None = None, refused: str | None = None) -> dict:

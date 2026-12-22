@@ -137,12 +137,12 @@ def test_the_section_states_every_fact_of_the_set(built):
                  "A synthetic set: the impedance is the published one, with points marked removed.",
                  "EXAMPLE record 1", "example download item", "Example-Final_EDI_Files"):
         assert text in sec, text
-    assert f"{row['stations']} stations" in sec
+    assert f"{row['n_stations']} stations" in sec
     hrefs = dict(_links(sec))
     assert f"/data/{ZIP}" in hrefs, hrefs
     assert pages._fmt_bytes(row["size"]) in sec
     order = [sec.index(t) for t in ("Contractor processing, fixture", "Example Contractor",
-                                    "2018-03", "not stated", f"{row['stations']} stations",
+                                    "2018-03", "not stated", f"{row['n_stations']} stations",
                                     f"/data/{ZIP}", 'href="/stations/', "A synthetic set",
                                     "EXAMPLE record 1")]
     assert order == sorted(order), order
@@ -195,3 +195,37 @@ def test_the_page_renders_no_section_for_an_empty_record_list():
     kw = dict(slug="s", label="S", sm_doc=None, smeta={}, station_docs=[], bundle_rows=[],
               ts_access=None, base="https://example.org")
     assert pages.survey_page(**kw, other_processing=[]) == pages.survey_page(**kw)
+
+
+CITED = {"cite": {"au": "Example, Ada Bea; Sample Survey Office", "yr": "2018",
+                  "ti": "Example Regional MT", "ve": "1.0.1", "pb": "Sample Survey Office"}}
+PAGE_URL = "https://example.org/surveys/example"
+
+
+@pytest.mark.parametrize("smeta, expected", [
+    (CITED, "Example, A. B.; Sample Survey Office (2018): Example Regional MT. Version 1.0.1. "
+            f"Sample Survey Office. {PAGE_URL}"),
+    (dict(CITED, doi="10.1234/example"),
+     "Example, A. B.; Sample Survey Office (2018): Example Regional MT. Version 1.0.1. "
+     "Sample Survey Office. https://doi.org/10.1234/example"),
+    (dict(CITED, pid="https://pid.example.org/record/1"),
+     "Example, A. B.; Sample Survey Office (2018): Example Regional MT. Version 1.0.1. "
+     "Sample Survey Office. https://pid.example.org/record/1"),
+    ({"cite": {"ti": "Example Regional MT"}}, f"The Organisation Example Regional MT. {PAGE_URL}"),
+    ({"cite": {"au": "Sample Survey Office"}}, f"Sample Survey Office The Display Name. {PAGE_URL}"),
+    ({"cite": {}}, ""),
+    ({}, ""),
+    (None, ""),
+])
+def test_the_plain_citation_prints_each_slot_the_record_carries(smeta, expected):
+    assert pages.citation_text(smeta, "The Organisation", "The Display Name", PAGE_URL) == expected
+
+
+def test_the_plain_citation_drops_an_empty_locator():
+    assert pages.citation_text({"cite": {"ti": "Example Regional MT"}}, "The Organisation",
+                               "The Display Name", "") == "The Organisation Example Regional MT."
+
+
+def test_the_page_address_helper_is_the_address_the_page_declares(built):
+    page = _page(built["with"])
+    assert f'<link rel="canonical" href="{pages.survey_url("https://example.org/", SLUG)}"' in page

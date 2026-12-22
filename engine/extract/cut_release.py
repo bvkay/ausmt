@@ -183,8 +183,8 @@ def manifest_rows(manifest) -> tuple[list, list]:
 
 def bundle_claims(manifest) -> dict:
     """Map `bundles/<name>` -> claimed sha256 for every REPO-tier bundle row in the manifest, and
-    for every other_processing row (a set of other processing is always written into the build's
-    own bundles/, so it carries no tier and is always claimed).
+    for every REPO-tier other_processing row (a set of other processing is always written into the
+    build's own bundles/, so its tier is always repo).
 
     Keyed on the path from `bundles/` onward so a non-empty manifest base_url (an absolutely-resolved
     url) still matches the on-disk layout. tier=nci rows are deliberately EXCLUDED: their bytes live
@@ -192,7 +192,7 @@ def bundle_claims(manifest) -> dict:
     _files, bundles = manifest_rows(manifest)
     sets = [r for r in (manifest.get("other_processing") or []) if isinstance(r, dict)]
     claims: dict = {}
-    for row in bundles + [dict(r, tier="repo") for r in sets]:
+    for row in bundles + sets:
         if row.get("tier") != "repo":
             continue
         url = str(row.get("url") or "")

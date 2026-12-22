@@ -2,8 +2,8 @@
 
 Pins, each over a real build written to disk and read back:
   * verify.py recomputes every other_processing row's size and sha256, checks that its zip holds
-    exactly `stations` EDI members plus README.txt and FILES.csv under the one top-level folder,
-    and that its url is no files or bundles url;
+    exactly `n_stations` EDI members plus LICENSE.txt, README.txt and FILES.csv under the one
+    top-level folder, and that its url is no files or bundles url;
   * a set a served survey declares with no manifest row FAILs verify, naming the set and the reason,
     whether the declaration is read from build_report.json or, with --surveys, from the package's
     own side file;

@@ -123,7 +123,8 @@ def _assert_left_out(out: Path, station: str) -> None:
     assert row["left_out"] == [{"file": f"{SET_KEY}/Vulcan_A1.edi", "station": station,
                                 "reason": NOT_SERVED}]
     with zipfile.ZipFile(out / ZIP) as z:
-        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["README.txt", "FILES.csv", "A1.edi"]
+        assert [n.rsplit("/", 1)[1] for n in z.namelist()] == ["LICENSE.txt", "README.txt",
+                                                               "FILES.csv", "A1.edi"]
 
 
 def _assert_refused(out: Path, station: str) -> None:
@@ -153,7 +154,7 @@ def test_an_unreadable_file_with_space_around_the_equals_counts_under_its_dataid
     assert [d["file"] for d in rep["stations_dropped"]] == ["Vulcan_A2.edi"]
     _assert_left_out(out, "A2")
     (man_row,) = _json(out / "manifest.json")["other_processing"]
-    assert man_row["stations"] == 1
+    assert man_row["n_stations"] == 1
     r = _verify(out, _allow(tmp_path))
     assert "other_processing: PASS" in r.stdout, r.stdout
 

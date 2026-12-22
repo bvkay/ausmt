@@ -1157,6 +1157,49 @@ def _citation_locator(smeta, access_url):
     return access_url
 
 
+# The two citation slots a page marks up; every other slot prints as plain text.
+_CITATION_MARKUP = {"title": "<i>{}</i>", "locator": "<code>{}</code>"}
+
+
+def _citation_slots(smeta, org, title, url) -> list:
+    """The formatted citation as (slot, text) pairs in print order, the locator last.
+
+    Empty where the record names neither an author nor a title: no citation is then asserted."""
+    c = (smeta or {}).get("cite") or {}
+    if not (c.get("au") or c.get("ti")):
+        return []
+    slots = [("author", _initials(c["au"]) if c.get("au") else org)]
+    if c.get("yr"):
+        slots.append(("year", f"({c['yr']}):"))
+    slots.append(("title", f"{c.get('ti') or title}."))
+    if c.get("ve"):
+        slots.append(("version", f"Version {c['ve']}."))
+    if c.get("pb"):
+        slots.append(("publisher", f"{c['pb']}."))
+    slots.append(("locator", _citation_locator(smeta, url)))
+    return slots
+
+
+def citation_text(smeta, org, title, url) -> str:
+    """The survey's citation as one plain line, word for word what its page prints.
+
+    Args:
+        smeta: The survey's served metadata, as the page reads it.
+        org: The organisation printed where the record names no author.
+        title: The survey's display name, printed where the record names no title.
+        url: The survey page's address, the locator where the record carries no identifier.
+
+    Returns:
+        The line, or "" where the page prints no citation.
+    """
+    return " ".join(str(text) for _slot, text in _citation_slots(smeta, org, title, url) if text)
+
+
+def survey_url(base, slug) -> str:
+    """The address of a survey's page under the site base."""
+    return f"{str(base or '').rstrip('/')}/surveys/{slug}"
+
+
 # The corpus's own spelling for each recorded channel, in the order a page prints them: electric
 # first, then the horizontal magnetic pair, then the vertical coil. The keys are the normalised
 # form (lowercase, B-for-H folded) that build_portal's channels_recorded masks read, so a survey
@@ -1245,7 +1288,7 @@ def survey_dataset_stub(*, slug, base, title, kind, blurb, smeta):
     A bare {"@type": "Dataset", "url": ...} is still an item to a search engine, and an item with no
     name and no description is an invalid one; the stub carries an @id so the node and the member
     page's own Dataset are one thing rather than two."""
-    url = f"{base}/surveys/{slug}"
+    url = survey_url(base, slug)
     return dict({"@type": "Dataset", "@id": url, "url": url},
                 **survey_dataset_fields(title=title, kind=kind, blurb=blurb, smeta=smeta))
 
@@ -1254,9 +1297,9 @@ def _other_processing_section(records, docs) -> str:
     """The survey page's "Other processing" section: one block per built set, from the page records
     extract/_other_processing.page_record() wrote, or "" for a survey with none.
 
-    The text fields of a record come from the side file; the station count, the size and the link
-    are the manifest row's and the station ids are the stations the build bundled, so the page
-    states what the manifest offers. Everything is escaped. A station id links to its station page
+    The text fields of a record come from the side file; the station count (`n_stations`), the size
+    and the link are the manifest row's and the station ids are the stations the build bundled, so
+    the page states what the manifest offers. Everything is escaped. A station id links to its station page
     through the served documents' own ausmt_id, never a re-derived one."""
     if not records:
         return ""
@@ -1266,7 +1309,7 @@ def _other_processing_section(records, docs) -> str:
         row = rec.get("row") or {}
         src = rec.get("source") or {}
         size = _fmt_bytes(row.get("size"))
-        n = row.get("stations")
+        n = row.get("n_stations")
         stations = ", ".join(
             f'<a href="/stations/{_e(aid_of[sid])}">{_e(sid)}</a>' if sid in aid_of else _e(sid)
             for sid in rec.get("stations") or [])
@@ -1312,7 +1355,7 @@ def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_acc
     region = smeta.get("region") or "Australia"
     version = smeta.get("version") or ""
     years = _survey_years(sm_doc, smeta)
-    url = f"{base}/surveys/{slug}"
+    url = survey_url(base, slug)
     docs = sorted(station_docs, key=lambda d: str(d.get("station") or d.get("ausmt_id")))
     n_stations = len(docs)
 
@@ -1519,21 +1562,13 @@ def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_acc
         coll_line = (f'<p class="crumb">Part of the <a href="/collections/{_e(_coll["id"])}">'
                      f'{_e(_coll.get("title") or _coll["id"])}</a> collection</p>')
     cite = ""
-    c = smeta.get("cite") or {}
-    if c.get("au") or c.get("ti"):
-        parts = [f"{_e(_initials(c.get('au')))}" if c.get("au") else _e(org)]
-        if c.get("yr"):
-            parts.append(f"({_e(c['yr'])}):")
-        parts.append(f"<i>{_e(c.get('ti') or title)}.</i>")
-        if c.get("ve"):
-            parts.append(f"Version {_e(c['ve'])}.")
-        if c.get("pb"):
-            parts.append(f"{_e(c['pb'])}.")
+    slots = _citation_slots(smeta, org, title, url)
+    if slots:
         cite = ('<details class="cite"><summary>Cite this survey</summary>'
                 '<p class="citeline"><span style="color:var(--muted)">Cite as:</span> '
-                + " ".join(parts)
-                + f' <code>{_e(_citation_locator(smeta, url))}</code></p>'
-                + f'<p class="citeack">{_ACKNOWLEDGEMENT}</p></details>')
+                + " ".join(_CITATION_MARKUP.get(slot, "{}").format(_e(text))
+                           for slot, text in slots)
+                + f'</p><p class="citeack">{_ACKNOWLEDGEMENT}</p></details>')
     embargo = ""
     if (smeta.get("access") or "").lower() == "embargoed":
         until = smeta.get("embargo_until")

@@ -426,18 +426,24 @@ such set is one zip, EDI only:
 The map, the curves, the station pages and every other download show the published processing. A set
 is never a survey or a station: it has no catalogue row, no station record, no EMTF XML and no MTH5,
 and it is listed in the manifest's top-level `other_processing` list rather than in `files` or
-`bundles`. One row per set:
+`bundles`. One row per set. A row carries the keys of a `bundles` row with the same meanings, plus
+the set's own `id` and `label`, so code that reads a bundle row reads a set row:
 
 | Key | Type | Meaning |
 |---|---|---|
-| `survey` | string | the survey slug (not the display name `bundles[]` carries under `survey`) |
+| `survey` | string | the survey's display name, as in its `bundles` rows |
+| `slug` | string | the survey slug |
 | `id` | string | the set id, from the survey package's `other-processing.yaml` |
 | `label` | string | the set's display name |
-| `format` | string | `edi` |
+| `format` | string | `edi-zip`: a zip of EDI files, as in a `bundles` row |
 | `url` | string | `bundles/<slug>-processing-<id>-edi.zip`, joined onto `base_url` |
 | `size` | integer | bytes of the zip |
 | `sha256` | string, 64 hex | SHA-256 of the zip |
-| `stations` | integer | EDI files in the zip, one per published station |
+| `tier` | string | always `repo`: a set is served from the build's own `bundles/` |
+| `license` | string | the survey's licence, as its `survey.yaml` states it |
+| `canon_license` | string | the canonical id of that licence |
+| `custodian` | string or null | the custodian of record |
+| `n_stations` | integer | EDI files in the zip, one per published station |
 
 A survey's sets are described for a reader in the Other processing section of its survey page,
 `/surveys/<slug>#other-processing` ([what the section states](../developer/discoverability.md#the-pages-tier)),
@@ -452,7 +458,8 @@ byte-reproducible on the same terms as the survey EDI zip. Every member sits und
 
 | Member | What it is |
 |---|---|
-| `README.txt` | what the set is, who processed it and on what evidence, when the files were written, the software, the source record, item and folder, the curator's note, what the files do and do not state, and the survey's licence and citation |
+| `LICENSE.txt` | the survey's licence and attribution, the same text the survey's own zips carry |
+| `README.txt` | what the set is, who processed it and on what evidence, when the files were written, the software, the source record, item and folder, the curator's note, what the files do and do not state, and the survey's licence and its citation as the survey page prints it |
 | `FILES.csv` | one row per EDI, columns below |
 | `<station id>.edi` | the custodian's file, byte for byte, named by the published station id it belongs to |
 
