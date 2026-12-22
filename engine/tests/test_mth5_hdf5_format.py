@@ -130,6 +130,21 @@ def test_the_scanner_judges_an_object_whose_name_is_not_utf8(tmp_path):
     assert _judged(tmp_path / "named.h5") == []
 
 
+@needs_hdf5_2
+def test_objects_whose_names_print_alike_are_each_judged(tmp_path):
+    path = _table_file(tmp_path / "alike.h5", _mth5.HDF5_LIBVER)
+    with h5py.File(path, "a", libver=_mth5.HDF5_LIBVER) as f:
+        f.create_dataset(b"d\xff", data=np.arange(3.0))
+        f.create_group(b"g\xff").attrs.create("flag", 1)
+        f.create_group("a@b").attrs.create("c", 1)
+    with h5py.File(path, "a", libver="latest") as f:
+        f.create_dataset(b"d\xfe", data=TABLE)
+        f.create_group(b"g\xfe").attrs.create("flag", True)
+        f.create_group("a").attrs.create("b@c", True)
+    problems = _judged(path)
+    assert len(problems) == 3, problems
+
+
 def test_the_scanner_does_not_judge_a_virtual_dataset(tmp_path):
     with h5py.File(_table_file(tmp_path / "virtual.h5", _mth5.HDF5_LIBVER), "a",
                    libver=_mth5.HDF5_LIBVER) as f:
