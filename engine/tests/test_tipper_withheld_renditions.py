@@ -112,8 +112,13 @@ def _mth5(path: Path, station: str):
     return row, tf, groups, recorded
 
 
+def _carries_tipper_blocks(text: str) -> bool:
+    """A tipper, tipper variance or tipper covariance block, or any value with Hz as its output."""
+    return bool(re.search(r'<T[.\s>]|output="Hz"', text))
+
+
 def _names_vertical_channel(text: str) -> bool:
-    return bool(re.search(r'output="Hz"|<Name>hz</Name>|name="Hz"', text, re.I))
+    return _carries_tipper_blocks(text) or bool(re.search(r"<Name>hz</Name>", text, re.I))
 
 
 def _station_doc(out: Path, slug: str, station: str) -> dict:
@@ -170,6 +175,21 @@ def test_a_survey_declared_without_a_vertical_coil_serves_no_tipper_in_xml_or_mt
     assert any("tipper masked survey-wide" in w and "EMTF XML and MTH5" in w for w in warnings), warnings
 
 
+def test_a_declared_station_whose_file_carries_covariances_keeps_no_tipper_block(tmp_path):
+    """The writer emits tipper covariance blocks from the covariance estimates alone."""
+    assert "T.RESIDCOV" in _undeclared_xml(tmp_path), "the fixture no longer carries covariances"
+    _survey(tmp_path, "nocoil-cov", [FLAT], declaration=f"channels_recorded: {NO_COIL}\n")
+    out = _build(tmp_path)
+    _assert_stripped(out, "nocoil-cov", "A01", FLAT)
+
+
+def _undeclared_xml(tmp_path) -> str:
+    """The XML mt_metadata writes for the covariance fixture with nothing withheld."""
+    from ausmt_science.ingest.normalize import normalize  # noqa: PLC0415
+    res = normalize(FLAT, tmp_path / "plain", survey_id="plain", station_id="A01")
+    return res.canonical_xml.read_text(encoding="utf-8")
+
+
 def test_a_station_declaration_strips_that_station_and_not_its_neighbour(tmp_path):
     _survey(tmp_path, "mixed", [ZT, ZT_OTHER],
             declaration=f'station_channels:\n  "603": {NO_COIL}\n')
@@ -217,7 +237,7 @@ def test_a_placeholder_tipper_is_withheld_from_xml_and_mth5_and_its_channel_kept
     out = _build(tmp_path)
     (station,) = [p.stem for p in (out / "xml" / "flat").glob("*.xml")]
     text, tf = _xml(out, "flat", station)
-    assert not tf.has_tipper() and 'output="Hz"' not in text, "the XML carries the placeholder"
+    assert not tf.has_tipper() and not _carries_tipper_blocks(text), "the XML carries the placeholder"
     assert "<Name>hz</Name>" in text, "the vertical channel left a file that never declared it absent"
     want = _source_impedance(FLAT)
     assert np.allclose(np.asarray(tf.impedance.data), want, rtol=1e-3)
