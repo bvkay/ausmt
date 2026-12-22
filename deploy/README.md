@@ -728,7 +728,7 @@ timeout covers "the box is gone".
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
 | Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
-| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed. |
+| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is missing, stale, failed or holds no readable verdict. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
 
@@ -758,6 +758,18 @@ reboot, it is not a reason to refuse a release.
 | --- | --- |
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
+
+**When the alert itself cannot judge.** A check counts as OK only when it runs to the end and reports
+OK. One that stops part way, prints nothing or cannot read its input sends
+`alert: the <check> check could not run: ...`. A threshold must be a plain whole number: 1 to 9 digits,
+no sign, no leading zero, nothing after it. Any other value sends
+`alert: <SETTING> is not a plain whole number, ...`, and the check runs against its default for that
+pass so a real fault still shows. In both cases the run fails, and its journal line names the checks:
+`checks FAILED (the alert itself could not judge: disk) -- sending fail ping:`. A kernel reading the
+host does not have is not a fault: the journal says there is no verdict to give and the run carries on.
+
+Keep comments in `deploy/.env` on their own lines. systemd treats everything after the `=` as the
+value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
 
 All OK => one success beat to the ping URL. Any failure => a ping to `<url>/fail` with the failure
 lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service` shows it too.
@@ -824,6 +836,8 @@ Do step 2.
 | `alert.sh`: "ALERTING NOT CONFIGURED … no ping sent" (exit 0) | `AUSMT_ALERT_URL` is unset/empty in the unit's `EnvironmentFile`. Create the external check and paste its ping URL into `deploy/.env` (above). Deliberate: the timer runs harmlessly until you do. |
 | Dashboard shows the check **red / late** but the box is fine | The box could not reach the monitor (tailnet/DNS/outbound HTTPS blocked), or the timer is not running. Check `systemctl list-timers ausmt-alert.timer`, run `sudo systemctl start ausmt-alert.service` and read `journalctl -u ausmt-alert.service` — a "success ping … FAILED (curl error)" line means outbound HTTPS to the monitor is blocked. |
 | Fail ping fires but names `services: … python … cannot parse` | `AUSMT_CODE_DIR` is unset/wrong (so `deploy/compose.yaml` is not found) or no `python3`/`python` is on the operator's PATH. Set `AUSMT_CODE_DIR` in `.env`; install python3. |
+| Fail ping says `alert: <SETTING> is not a plain whole number` | The value in `deploy/.env` carries a comment, a unit or a sign. Leave digits only and move any comment to its own line. The next pass picks it up. |
+| Fail ping says `alert: the <check> check could not run` | The check stopped or could not read its input. Run `journalctl -u ausmt-alert.service` for the error above the fail line, then look at the file it names. |
 | Constant fail pings for `gw-runner` | The runner really is crash-looping (`docker compose --profile gateway ps` shows it `restarting`) — this is the alert working. Fix the runner (§4 "stuck at `SCANNED`" row: usually `PYTHONPATH`/`AUSMT_CODE_DIR`). |
 | Fail pings for a **stale backup/reconcile** right after install | Expected until the first backup + reconcile pass has run. The backup line is `WARN`-class while `backups/` does not exist yet; it becomes a hard fail once the timer should have produced a snapshot. |
 

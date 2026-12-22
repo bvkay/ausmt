@@ -5,6 +5,8 @@
 #   ALL checks OK  -> ping   $AUSMT_ALERT_URL            (a success/"alive" beat)
 #   ANY check FAIL -> ping   $AUSMT_ALERT_URL/fail       with the failure summary as the body,
 #                     then EXIT NONZERO so the failure is also journal-visible on the box.
+# A check counts as OK only when it reports OK itself. One that stops part way, prints nothing or has
+# no usable threshold is a failure of the alert, reported by check or setting name.
 #
 # WHY A DEAD-MAN PING AND NOT A BOX-SENT EMAIL:
 #   * The SERVICE routes the email (to the curator). The box holds NO SMTP
@@ -55,6 +57,9 @@
 #   AUSMT_ALERT_INTERRUPTS      (default /proc/interrupts) the file the ACPI counter comes from
 #   AUSMT_ALERT_COMPOSE         (optional) override the `docker compose` command (a test shim hooks here)
 #   AUSMT_ALERT_CURL            (optional) override the `curl` command (a test shim hooks here)
+# Every numeric setting takes a plain whole number of 1 to 9 digits with no leading zero. Any other
+# value is reported by setting name and the default is used for that pass. systemd keeps a comment that
+# follows a value on the same line, so such a line is not a plain number.
 #
 # Dependency-light on purpose: POSIX sh, coreutils, `docker compose`, and `curl`. python3/python is
 # used ONLY to parse the two JSON inputs (compose ps + reconcile-status.json) — the same interpreter
@@ -64,30 +69,112 @@
 set -u
 
 # --------------------------------------------------------------------------------------------------
+# Verdicts
+# --------------------------------------------------------------------------------------------------
+# Accumulate human-readable failure lines here (newline-separated). Empty at the end == all OK, which
+# holds only because run_check adds a line for every check that did not report OK.
+FAILURES=""
+# The checks and settings that leave the alert itself unable to judge, comma-separated.
+AT_FAULT=""
+# The check in progress, empty between checks.
+CHECK=""
+CHECK_OK=0
+CHECK_RETURNED=0
+FAILURES_BEFORE=""
+
+add_failure() {
+  # Append one failure line. Leading newline is stripped at send time.
+  FAILURES="$FAILURES
+$1"
+}
+
+log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
+
+# Name a check the alert could not judge, once.
+add_at_fault() {
+  case ", $AT_FAULT, " in
+    *", $1, "*) ;;
+    *) AT_FAULT="${AT_FAULT:+$AT_FAULT, }$1" ;;
+  esac
+}
+
+# The verdicts a check reports. A problem it found goes through add_failure instead.
+check_ok() { CHECK_OK=1; }
+check_no_reading() { log "$CHECK: no verdict to give, $1"; CHECK_OK=1; }
+check_broken() {
+  add_at_fault "$CHECK"
+  add_failure "alert: the $CHECK check could not run: $1"
+}
+
+# Close the check in progress; a check that gave no verdict becomes a failure.
+finish_check() {
+  [ -n "$CHECK" ] || return 0
+  if [ "$CHECK_RETURNED" != 1 ]; then
+    check_broken "it stopped part way (see journalctl -u ausmt-alert.service)"
+  elif [ "$CHECK_OK" != 1 ] && [ "$FAILURES" = "$FAILURES_BEFORE" ]; then
+    check_broken "it ended without a verdict"
+  fi
+  CHECK=""
+}
+
+# Run one check: run_check <name> <function>. On an expansion error some shells abandon the whole
+# command and carry on, so the check left open is closed by the next call or by the end of the run.
+run_check() {
+  finish_check
+  CHECK="$1"; CHECK_OK=0; CHECK_RETURNED=0; FAILURES_BEFORE="$FAILURES"
+  "$2"
+  CHECK_RETURNED=1
+  finish_check
+}
+
+# Validate one numeric setting: number_setting <name> <value> <default> <checks that need it>. Sets
+# NUMBER. The value is never echoed: the failure line leaves the box.
+number_setting() {
+  case "$2" in
+    '') NUMBER="$3" ;;
+    *[!0-9]*|0?*|??????????*)
+      NUMBER="$3"
+      add_at_fault "$4"
+      add_failure "alert: $1 is not a plain whole number, so the alert cannot judge: $4 (default $3 used for this pass). Set digits only in deploy/.env, with any comment on its own line." ;;
+    *) NUMBER="$2" ;;
+  esac
+}
+
+# --------------------------------------------------------------------------------------------------
 # Config
 # --------------------------------------------------------------------------------------------------
 ALERT_URL="${AUSMT_ALERT_URL:-}"
-DISK_PCT_MAX="${AUSMT_ALERT_DISK_PCT:-85}"
-RECONCILE_MAX_MIN="${AUSMT_ALERT_RECONCILE_MAX_MIN:-45}"
-BACKUP_MAX_H="${AUSMT_ALERT_BACKUP_MAX_H:-26}"
+number_setting AUSMT_ALERT_DISK_PCT "${AUSMT_ALERT_DISK_PCT:-}" 85 disk
+DISK_PCT_MAX="$NUMBER"
+number_setting AUSMT_ALERT_RECONCILE_MAX_MIN "${AUSMT_ALERT_RECONCILE_MAX_MIN:-}" 45 reconcile
+RECONCILE_MAX_MIN="$NUMBER"
+number_setting AUSMT_ALERT_BACKUP_MAX_H "${AUSMT_ALERT_BACKUP_MAX_H:-}" 26 backup
+BACKUP_MAX_H="$NUMBER"
 # 8 days: the drill runs weekly, so this is one missed run plus slack. Wider than the backup
 # threshold on purpose - the drill proves the backup's SHAPE, which changes with a gateway
 # migration rather than nightly.
-DRILL_MAX_H="${AUSMT_ALERT_DRILL_MAX_H:-192}"
+number_setting AUSMT_ALERT_DRILL_MAX_H "${AUSMT_ALERT_DRILL_MAX_H:-}" 192 backup
+DRILL_MAX_H="$NUMBER"
 COMPOSE_CMD="${AUSMT_ALERT_COMPOSE:-docker compose}"
 CURL_CMD="${AUSMT_ALERT_CURL:-curl}"
 # A curator pause of auto-rebuild that is active or slow-re-armed past this
 # CUMULATIVE threshold flips the ops-floor Freshness/Serve card amber AND fails a check here — so an
 # authenticated attacker (stolen session / curator-page XSS) cannot silently keep serving frozen
 # forever by re-arming the pause once per expiry window (which would slip a single-flag age check).
-PAUSE_MAX_H="${AUSMT_ALERT_PAUSE_MAX_H:-24}"
+# The pin check takes this threshold too when it has none of its own.
+pause_max_users="pause"
+[ -n "${AUSMT_ALERT_PIN_MAX_H:-}" ] || pause_max_users="pause, pin"
+number_setting AUSMT_ALERT_PAUSE_MAX_H "${AUSMT_ALERT_PAUSE_MAX_H:-}" 24 "$pause_max_users"
+PAUSE_MAX_H="$NUMBER"
 # The alarm must key on the SAME freshness reconcile honours: an EXPIRED pause.flag reconcile
 # IGNORES is NOT freezing serving, so it must not alarm (and does not extend the cumulative span). Kept
 # in step with reconcile's AUSMT_RECONCILE_PAUSE_EXPIRY_MIN (default 6 h).
-PAUSE_EXPIRY_MIN="${AUSMT_RECONCILE_PAUSE_EXPIRY_MIN:-360}"
+number_setting AUSMT_RECONCILE_PAUSE_EXPIRY_MIN "${AUSMT_RECONCILE_PAUSE_EXPIRY_MIN:-}" 360 pause
+PAUSE_EXPIRY_MIN="$NUMBER"
 # A standing rollback.pin freezes auto-rebuild with NO expiry, so it takes the same persistent-
 # freeze visibility as a pause: a pin held continuously past this many hours raises an ops fact + fails.
-PIN_MAX_H="${AUSMT_ALERT_PIN_MAX_H:-$PAUSE_MAX_H}"
+number_setting AUSMT_ALERT_PIN_MAX_H "${AUSMT_ALERT_PIN_MAX_H:-}" "$PAUSE_MAX_H" pin
+PIN_MAX_H="$NUMBER"
 
 # KERNEL-side resource exhaustion. Both readings come from procfs and both are file-overridable, so
 # the checks can be driven from a fixture off-box and stay silent on a host with no procfs at all.
@@ -95,21 +182,20 @@ PIN_MAX_H="${AUSMT_ALERT_PIN_MAX_H:-$PAUSE_MAX_H}"
 # reading is a leak that ends in a wedged box, visible days before it lands and invisible to every
 # user-space measure. The threshold must stay well under RAM so the alarm arrives with time to act.
 MEMINFO_FILE="${AUSMT_ALERT_MEMINFO:-/proc/meminfo}"
-SUNRECLAIM_MAX_MB="${AUSMT_ALERT_SUNRECLAIM_MB:-2048}"
+number_setting AUSMT_ALERT_SUNRECLAIM_MB "${AUSMT_ALERT_SUNRECLAIM_MB:-}" 2048 kernel-memory
+SUNRECLAIM_MAX_MB="$NUMBER"
 # A General Purpose Event that will not clear re-fires the System Control Interrupt continuously and
 # burns a core. 600/min is ten a second sustained across the timer period, far above the handful a
 # quiet box logs and far below a storm.
 INTERRUPTS_FILE="${AUSMT_ALERT_INTERRUPTS:-/proc/interrupts}"
-SCI_PER_MIN_MAX="${AUSMT_ALERT_SCI_PER_MIN:-600}"
-# Both thresholds feed `test -gt`, which errors on a non-integer: an operator typo must not break the
-# pass, so a non-numeric override falls back to the default.
-case "$SUNRECLAIM_MAX_MB" in ''|*[!0-9]*) SUNRECLAIM_MAX_MB=2048 ;; esac
-case "$SCI_PER_MIN_MAX" in ''|*[!0-9]*) SCI_PER_MIN_MAX=600 ;; esac
+number_setting AUSMT_ALERT_SCI_PER_MIN "${AUSMT_ALERT_SCI_PER_MIN:-}" 600 acpi
+SCI_PER_MIN_MAX="$NUMBER"
 
 # This timer is ALSO the ops-status.json writer. Its cadence (the systemd
 # ausmt-alert.timer period, ~15 min) is the staleness clock the curator ops floor reads: a file older
 # than ~2 periods flips every dependent card STALE. Override only if you retimed the unit.
-TIMER_PERIOD_MIN="${AUSMT_ALERT_PERIOD_MIN:-15}"
+number_setting AUSMT_ALERT_PERIOD_MIN "${AUSMT_ALERT_PERIOD_MIN:-}" 15 ops-status
+TIMER_PERIOD_MIN="$NUMBER"
 # The gateway state dir (10002-owned, group-writable to the operator — the same shared-group prep the
 # reconcile agent uses) is where reconcile-status.json AND ops-status.json live. Empty when
 # AUSMT_DATA_DIR is unset (we then skip the ops-status write, loudly, rather than write into `/`).
@@ -155,17 +241,6 @@ MONITORED_SERVICES="portal gateway clamd gw-runner"
 # comment there), so an EMPTY Health for gw-runner is expected, not a fault — we never fail it on Health,
 # only on State. Any OTHER of these three reporting a non-empty, non-"healthy" Health is a fault.
 HEALTHCHECKED_SERVICES="portal gateway clamd"
-
-# Accumulate human-readable failure lines here (newline-separated). Empty at the end == all OK.
-FAILURES=""
-
-add_failure() {
-  # Append one failure line. Leading newline is stripped at send time.
-  FAILURES="$FAILURES
-$1"
-}
-
-log() { printf '%s %s\n' "$(date -u +%H:%M:%SZ)" "$*"; }
 
 # Full ISO-8601 UTC (the EXACT format reconcile.sh writes into last_run) — the ops-status.json
 # generated_at the gateway's staleness clock parses. Kept identical so both files parse the same way.
@@ -223,10 +298,11 @@ check_services() {
     return
   fi
 
-  # The python reader emits ONE line per PROBLEM service: "<service>: <reason>". No output => all OK.
+  # The python reader emits ONE line per PROBLEM service: "<service>: <reason>", or the single line OK.
+  # No output, or a nonzero exit, is a reader that did not finish.
   # ps_json is passed via env (NOT a pipe): the python script itself is fed on stdin via the heredoc, so
   # stdin is already taken -- a `printf | python -` would collide the pipe with the heredoc.
-  problems="$(AUSMT_PS_JSON="$ps_json" AUSMT_MON="$MONITORED_SERVICES" AUSMT_HC="$HEALTHCHECKED_SERVICES" "$PY" - <<'PYEOF' 2>/dev/null || true
+  problems="$(AUSMT_PS_JSON="$ps_json" AUSMT_MON="$MONITORED_SERVICES" AUSMT_HC="$HEALTHCHECKED_SERVICES" "$PY" - <<'PYEOF'
 import json, os
 
 raw = os.environ.get("AUSMT_PS_JSON", "")
@@ -259,10 +335,11 @@ for rec in records:
     if name:
         by_service[name] = rec
 
+problems = []
 for svc in monitored:
     rec = by_service.get(svc)
     if rec is None:
-        print(f"{svc}: not present in 'docker compose ps' (container not created / never started)")
+        problems.append(f"{svc}: not present in 'docker compose ps' (container not created / never started)")
         continue
     state = (rec.get("State") or "").lower()
     health = (rec.get("Health") or "").lower()
@@ -270,26 +347,32 @@ for svc in monitored:
         # exited / restarting / dead / paused / created — all faults for a long-running service.
         exit_code = rec.get("ExitCode")
         extra = f" exit={exit_code}" if exit_code not in (None, "", 0) else ""
-        print(f"{svc}: state={state or 'unknown'}{extra} (expected running)")
+        problems.append(f"{svc}: state={state or 'unknown'}{extra} (expected running)")
         continue
     # Running: for a healthchecked service, a present-and-not-healthy Health is a fault. "starting" is
     # the transient warm-up window (the compose start_period) — not yet a fault. gw-runner has no
     # healthcheck, so its Health is legitimately empty and never fails here.
     if svc in healthchecked and health and health not in ("healthy", "starting"):
-        print(f"{svc}: health={health} (running but healthcheck failing)")
+        problems.append(f"{svc}: health={health} (running but healthcheck failing)")
         continue
     # Belt: an explicit RestartCount, when compose exposes it, catches a container that is momentarily
     # "running" between crash-loop restarts.
     rc = rec.get("RestartCount")
     try:
         if rc is not None and int(rc) > 0 and state == "restarting":
-            print(f"{svc}: restart-looping (RestartCount={rc})")
+            problems.append(f"{svc}: restart-looping (RestartCount={rc})")
     except (TypeError, ValueError):
         pass
+print("\n".join(problems) or "OK")
 PYEOF
 )"
+  reader_rc=$?
 
-  if [ -n "$problems" ]; then
+  if [ "$reader_rc" -ne 0 ] || [ -z "$problems" ]; then
+    check_broken "the reader of 'docker compose ps' gave no verdict (exit status $reader_rc)"
+  elif [ "$problems" = "OK" ]; then
+    check_ok
+  else
     # One fail line per problem service, prefixed so the alert body reads clearly. A here-string via a
     # heredoc keeps the read loop in THIS shell (a `printf | while` would run the loop in a subshell and
     # lose the FAILURES appends).
@@ -331,7 +414,9 @@ check_disk() {
       add_failure "disk: unexpected df Use% value '$used_pct' for $data_dir"
       return ;;
   esac
-  if [ "$used_pct" -gt "$DISK_PCT_MAX" ]; then
+  if [ "$used_pct" -le "$DISK_PCT_MAX" ]; then
+    check_ok
+  elif [ "$used_pct" -gt "$DISK_PCT_MAX" ]; then
     add_failure "disk: $data_dir filesystem ${used_pct}% used (threshold ${DISK_PCT_MAX}%)"
   fi
 }
@@ -343,16 +428,21 @@ check_disk() {
 #   silently while user-space RSS stays flat and ends with a box that will not schedule. The reading
 #   is recorded on EVERY pass so the operator has a series, and fails past AUSMT_ALERT_SUNRECLAIM_MB.
 #   No file, or no SUnreclaim line, is UNKNOWN, never a failure: this is one of two halves and the
-#   monitor's absent-ping timeout still covers a box that has actually gone.
+#   monitor's absent-ping timeout still covers a box that has actually gone. A file or a line that is
+#   there and cannot be read is a check that could not run.
 # --------------------------------------------------------------------------------------------------
 check_kernel_memory() {
-  [ -f "$MEMINFO_FILE" ] || return 0
-  km_kb=$(awk '$1 == "SUnreclaim:" { print $2; exit }' "$MEMINFO_FILE" 2>/dev/null)
-  case "${km_kb:-}" in
-    ''|*[!0-9]*) return 0 ;;
+  [ -f "$MEMINFO_FILE" ] || { check_no_reading "$MEMINFO_FILE does not exist on this host"; return; }
+  km_kb=$(awk '$1 == "SUnreclaim:" { print ($2 == "" ? "none" : $2); exit }' "$MEMINFO_FILE") || {
+    check_broken "$MEMINFO_FILE could not be read"; return; }
+  case "$km_kb" in
+    '') check_no_reading "$MEMINFO_FILE has no SUnreclaim line"; return ;;
+    *[!0-9]*) check_broken "the SUnreclaim line in $MEMINFO_FILE holds no number"; return ;;
   esac
   OPS_SUNRECLAIM_MB=$((km_kb / 1024))
-  if [ "$OPS_SUNRECLAIM_MB" -gt "$SUNRECLAIM_MAX_MB" ]; then
+  if [ "$OPS_SUNRECLAIM_MB" -le "$SUNRECLAIM_MAX_MB" ]; then
+    check_ok
+  elif [ "$OPS_SUNRECLAIM_MB" -gt "$SUNRECLAIM_MAX_MB" ]; then
     add_failure "kernel-memory: SUnreclaim (unreclaimable kernel slab, held by NO process) is ${OPS_SUNRECLAIM_MB} MB (threshold ${SUNRECLAIM_MAX_MB} MB) -- the kernel is leaking and the box will stop scheduling. Capture /proc/meminfo and /proc/slabinfo for the culprit cache, then schedule a reboot before it wedges."
   fi
 }
@@ -366,24 +456,26 @@ check_kernel_memory() {
 #   records only; a counter that went BACKWARDS is a reboot, likewise recorded without a verdict.
 # --------------------------------------------------------------------------------------------------
 check_acpi_storm() {
-  [ -f "$INTERRUPTS_FILE" ] || return 0
+  [ -f "$INTERRUPTS_FILE" ] || { check_no_reading "$INTERRUPTS_FILE does not exist on this host"; return; }
   # The per-CPU counts are the fields between the IRQ number and the first non-numeric field (the
-  # controller name), so the sum stops at that boundary rather than assuming a column count.
+  # controller name), so the sum stops at that boundary rather than assuming a column count. %.0f
+  # because some awks print a large sum in exponent form.
   acpi_now=$(awk '$1 ~ /^[0-9]+:$/ && $0 ~ /(^|[ ,])acpi([ ,]|$)/ {
                     total = 0
                     for (i = 2; i <= NF; i++) { if ($i ~ /^[0-9]+$/) { total += $i } else { break } }
-                    print total
+                    printf "%.0f\n", total
                     exit
-                  }' "$INTERRUPTS_FILE" 2>/dev/null)
-  case "${acpi_now:-}" in
-    ''|*[!0-9]*) return 0 ;;
+                  }' "$INTERRUPTS_FILE") || { check_broken "$INTERRUPTS_FILE could not be read"; return; }
+  case "$acpi_now" in
+    '') check_no_reading "$INTERRUPTS_FILE has no acpi line"; return ;;
+    *[!0-9]*) check_broken "the acpi line in $INTERRUPTS_FILE holds no number"; return ;;
   esac
   OPS_ACPI_COUNT="$acpi_now"
   acpi_epoch=$(date -u +%s 2>/dev/null || true)
   case "${acpi_epoch:-}" in
-    ''|*[!0-9]*) return 0 ;;
+    ''|*[!0-9]*) check_broken "the clock could not be read"; return ;;
   esac
-  [ -n "$ACPI_SAMPLE_FILE" ] && [ -d "$STATE_DIR" ] || return 0
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to keep the sample in"; return; }
 
   if [ -f "$ACPI_SAMPLE_FILE" ]; then
     acpi_prev=$(sed -n 's/.*"count"[^0-9]*\([0-9][0-9]*\).*/\1/p' "$ACPI_SAMPLE_FILE" 2>/dev/null | head -n 1)
@@ -393,20 +485,28 @@ check_acpi_storm() {
       acpi_dcount=$((acpi_now - acpi_prev))
       if [ "$acpi_dsec" -gt 0 ] && [ "$acpi_dcount" -ge 0 ]; then
         OPS_ACPI_PER_MIN=$((acpi_dcount * 60 / acpi_dsec))
-        if [ "$OPS_ACPI_PER_MIN" -gt "$SCI_PER_MIN_MAX" ]; then
-          add_failure "acpi: the firmware SCI is storming at ${OPS_ACPI_PER_MIN} interrupts/min (threshold ${SCI_PER_MIN_MAX}/min) -- a General Purpose Event is not clearing and is burning a core. Read /sys/firmware/acpi/interrupts/gpe* for the one with the runaway count and mask it (echo disable > that gpe file), then plan a firmware update."
-        fi
       fi
     fi
   fi
+  if [ -z "$OPS_ACPI_PER_MIN" ]; then
+    check_no_reading "there is no earlier sample to take a rate against"
+  elif [ "$OPS_ACPI_PER_MIN" -le "$SCI_PER_MIN_MAX" ]; then
+    check_ok
+  elif [ "$OPS_ACPI_PER_MIN" -gt "$SCI_PER_MIN_MAX" ]; then
+    add_failure "acpi: the firmware SCI is storming at ${OPS_ACPI_PER_MIN} interrupts/min (threshold ${SCI_PER_MIN_MAX}/min) -- a General Purpose Event is not clearing and is burning a core. Read /sys/firmware/acpi/interrupts/gpe* for the one with the runaway count and mask it (echo disable > that gpe file), then plan a firmware update."
+  fi
 
   # Re-sample on EVERY pass, failing or not: the next rate must be measured against the most recent
-  # reading, and a sample left stale would spread one storm's delta over hours and hide it.
-  acpi_tmp=$(mktemp "$ACPI_SAMPLE_FILE.tmp.XXXXXX" 2>/dev/null) || return 0
+  # reading, and a sample left stale would spread one storm's delta over hours and hide it. With no
+  # stored sample there is never a rate, so a failed write is a check that could not run.
+  acpi_tmp=$(mktemp "$ACPI_SAMPLE_FILE.tmp.XXXXXX") || { check_broken "the sample could not be stored"; return; }
   chmod 0644 "$acpi_tmp" 2>/dev/null || true
-  printf '{\n "count": %s,\n "at": "%s",\n "epoch": %s\n}\n' \
-    "$acpi_now" "$(now_utc)" "$acpi_epoch" > "$acpi_tmp" 2>/dev/null
-  mv -f "$acpi_tmp" "$ACPI_SAMPLE_FILE" 2>/dev/null || rm -f "$acpi_tmp" 2>/dev/null || true
+  if printf '{\n "count": %s,\n "at": "%s",\n "epoch": %s\n}\n' \
+       "$acpi_now" "$(now_utc)" "$acpi_epoch" > "$acpi_tmp" && mv -f "$acpi_tmp" "$ACPI_SAMPLE_FILE"; then
+    return
+  fi
+  rm -f "$acpi_tmp"
+  check_broken "the sample could not be stored"
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -434,8 +534,9 @@ check_reconcile() {
     add_failure "reconcile: no working python3/python on PATH -- cannot parse reconcile-status.json"
     return
   fi
-  # The reader prints a single reason line if the status is stale or failed, else nothing.
-  reason="$(AUSMT_RS_MAX_MIN="$RECONCILE_MAX_MIN" "$PY" - "$status_file" <<'PYEOF' 2>/dev/null || true
+  # The reader prints a single reason line if the status is stale or failed, else the line OK. No
+  # output, or a nonzero exit, is a reader that did not finish.
+  reason="$(AUSMT_RS_MAX_MIN="$RECONCILE_MAX_MIN" "$PY" - "$status_file" <<'PYEOF'
 import datetime, json, os, sys
 
 path = sys.argv[1]
@@ -493,9 +594,16 @@ now = datetime.datetime.now(datetime.timezone.utc)
 age_min = (now - ts).total_seconds() / 60.0
 if age_min > max_min:
     print(f"stale: last_run {last_run} is {int(age_min)} min old (threshold {max_min} min) -- reconcile timer stalled?")
+else:
+    print("OK")
 PYEOF
 )"
-  if [ -n "$reason" ]; then
+  reader_rc=$?
+  if [ "$reader_rc" -ne 0 ] || [ -z "$reason" ]; then
+    check_broken "the reader of reconcile-status.json gave no verdict (exit status $reader_rc)"
+  elif [ "$reason" = "OK" ]; then
+    check_ok
+  else
     add_failure "reconcile: $reason"
   fi
 }
@@ -550,12 +658,16 @@ check_backup() {
     add_failure "backup: WARN no restore drill has ever recorded a verdict ($drill missing) -- 'backup fresh' is not 'backup restorable'; install ausmt-drill.timer (deploy/systemd) or run deploy/scripts/restore-drill.sh once"
   elif grep -q '"verdict"[[:space:]]*:[[:space:]]*"fail"' "$drill" 2>/dev/null; then
     add_failure "backup: the last restore drill FAILED ($drill) -- the newest snapshot did not restore; investigate before relying on it"
+  elif ! grep -q '"verdict"[[:space:]]*:[[:space:]]*"pass"' "$drill" 2>/dev/null; then
+    check_broken "the restore drill record $drill holds no readable verdict"
   else
     drill_max_min=$((DRILL_MAX_H * 60))
     if [ -z "$(find "$drill" -maxdepth 0 -mmin "-$drill_max_min" 2>/dev/null)" ]; then
       add_failure "backup: the last restore drill is older than ${DRILL_MAX_H}h -- restorability is no longer proven; check 'systemctl status ausmt-drill.timer'"
     fi
   fi
+  # Reached only with every reading taken; a problem added above outranks it.
+  check_ok
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -569,23 +681,23 @@ check_backup() {
 #   A pause active/re-armed beyond PAUSE_MAX_H cumulative is a failure line AND an ops-floor amber fact.
 # --------------------------------------------------------------------------------------------------
 check_pause() {
-  data_dir="${AUSMT_DATA_DIR:-}"
-  [ -n "$data_dir" ] || return 0            # AUSMT_DATA_DIR gaps are already reported by other checks
-  pause_flag="$data_dir/gateway/state/pause.flag"
-  [ -f "$pause_flag" ] || return 0          # no pause => nothing to track (globals stay at defaults)
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to look for pause.flag in"; return; }
+  pause_flag="$STATE_DIR/pause.flag"
+  [ -f "$pause_flag" ] || { check_ok; return; }   # no pause => nothing to track (globals stay at defaults)
   # Key on the SAME freshness reconcile honours. An EXPIRED flag (mtime older than the expiry)
   # is IGNORED by reconcile: it is NOT freezing serving, so it must not alarm and must NOT extend the
   # cumulative span (leave the globals at their defaults => active=0 => the carried span resets).
   if [ -n "$(find "$pause_flag" -maxdepth 0 -mmin "+$PAUSE_EXPIRY_MIN" 2>/dev/null)" ]; then
-    return 0
+    check_ok
+    return
   fi
   OPS_PAUSE_ACTIVE=1
-  [ -n "$PY" ] || return 0                  # cannot compute cumulative without python; the ops fact
-                                            # still shows active, just not the persistence verdict
+  # The ops fact still shows active without python, just not the persistence verdict.
+  [ -n "$PY" ] || { check_broken "no working python3/python on PATH"; return; }
   # Compute: first_seen (carried from prev ops-status if it was already active, else now), the flag's
   # own paused_at, the cumulative hours, and the persistent verdict. Prints: first_seen|paused_at|hours|persistent
   line=$(AUSMT_PF="$pause_flag" AUSMT_PREV="${OPS_STATUS_FILE:-}" AUSMT_NOW="$(now_utc)" \
-         AUSMT_MAX_H="$PAUSE_MAX_H" "$PY" - <<'PYEOF' 2>/dev/null || true
+         AUSMT_MAX_H="$PAUSE_MAX_H" "$PY" - <<'PYEOF'
 import datetime, json, os
 
 def load(p):
@@ -619,16 +731,13 @@ else:
     first_seen = paused_at or now_s        # a fresh span starts now (or at the flag's own stamp)
 
 fs = parse(first_seen)
+# An unreadable start time leaves persistent empty: no length, so no verdict.
 hours = ""
-persistent = 0
+persistent = ""
 if fs is not None and now is not None:
     h = (now - fs).total_seconds() / 3600.0
     hours = f"{h:.1f}"
-    try:
-        if h > float(os.environ.get("AUSMT_MAX_H") or 24):
-            persistent = 1
-    except Exception:
-        pass
+    persistent = 1 if h > float(os.environ["AUSMT_MAX_H"]) else 0
 print(f"{first_seen}|{paused_at or ''}|{hours}|{persistent}")
 PYEOF
 )
@@ -638,7 +747,13 @@ PYEOF
     OPS_PAUSE_CUMULATIVE_H=$(printf '%s' "$line" | cut -d'|' -f3)
     OPS_PAUSE_PERSISTENT=$(printf '%s' "$line" | cut -d'|' -f4)
   fi
-  if [ "${OPS_PAUSE_PERSISTENT:-0}" = "1" ]; then
+  if [ -z "$line" ]; then
+    check_broken "the reader of the pause record gave no verdict"
+  elif [ "$OPS_PAUSE_PERSISTENT" = "0" ]; then
+    check_ok
+  elif [ "$OPS_PAUSE_PERSISTENT" != "1" ]; then
+    check_broken "the pause record holds no readable start time"
+  else
     add_failure "pause: auto-rebuild has been PAUSED for ${OPS_PAUSE_CUMULATIVE_H}h cumulative (threshold ${PAUSE_MAX_H}h) -- serving may be frozen. Resume auto-rebuild from the serve screen, or investigate a re-armed pause (stolen session / XSS). first_seen=${OPS_PAUSE_FIRST_SEEN}"
   fi
 }
@@ -651,14 +766,13 @@ PYEOF
 #   the pin stands; a pin held past PIN_MAX_H cumulative is a failure line + an ops-floor fact.
 # --------------------------------------------------------------------------------------------------
 check_pin() {
-  data_dir="${AUSMT_DATA_DIR:-}"
-  [ -n "$data_dir" ] || return 0
-  pin_file="$data_dir/gateway/state/rollback.pin"
-  [ -f "$pin_file" ] || return 0            # no pin => nothing to track
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to look for rollback.pin in"; return; }
+  pin_file="$STATE_DIR/rollback.pin"
+  [ -f "$pin_file" ] || { check_ok; return; }     # no pin => nothing to track
   OPS_PIN_ACTIVE=1
-  [ -n "$PY" ] || return 0
+  [ -n "$PY" ] || { check_broken "no working python3/python on PATH"; return; }
   line=$(AUSMT_PIN="$pin_file" AUSMT_PREV="${OPS_STATUS_FILE:-}" AUSMT_NOW="$(now_utc)" \
-         AUSMT_MAX_H="$PIN_MAX_H" "$PY" - <<'PYEOF' 2>/dev/null || true
+         AUSMT_MAX_H="$PIN_MAX_H" "$PY" - <<'PYEOF'
 import datetime, json, os
 
 def load(p):
@@ -692,16 +806,13 @@ else:
     first_seen = pinned_at or now_s
 
 fs = parse(first_seen)
+# An unreadable start time leaves persistent empty: no length, so no verdict.
 hours = ""
-persistent = 0
+persistent = ""
 if fs is not None and now is not None:
     h = (now - fs).total_seconds() / 3600.0
     hours = f"{h:.1f}"
-    try:
-        if h > float(os.environ.get("AUSMT_MAX_H") or 24):
-            persistent = 1
-    except Exception:
-        pass
+    persistent = 1 if h > float(os.environ["AUSMT_MAX_H"]) else 0
 print(f"{first_seen}|{build or ''}|{hours}|{persistent}")
 PYEOF
 )
@@ -711,7 +822,13 @@ PYEOF
     OPS_PIN_CUMULATIVE_H=$(printf '%s' "$line" | cut -d'|' -f3)
     OPS_PIN_PERSISTENT=$(printf '%s' "$line" | cut -d'|' -f4)
   fi
-  if [ "${OPS_PIN_PERSISTENT:-0}" = "1" ]; then
+  if [ -z "$line" ]; then
+    check_broken "the reader of the pin record gave no verdict"
+  elif [ "$OPS_PIN_PERSISTENT" = "0" ]; then
+    check_ok
+  elif [ "$OPS_PIN_PERSISTENT" != "1" ]; then
+    check_broken "the pin record holds no readable start time"
+  else
     add_failure "pin: a rollback pin (serving builds/${OPS_PIN_BUILD:-?}) has stood for ${OPS_PIN_CUMULATIVE_H}h (threshold ${PIN_MAX_H}h) -- auto-rebuild is frozen on an old build. Force/Request a rebuild to move forward, or remove the pin. first_seen=${OPS_PIN_FIRST_SEEN}"
   fi
 }
@@ -743,7 +860,7 @@ PYEOF
 #     threshold, so the floor shows a series rather than only the moment a threshold is crossed.
 # --------------------------------------------------------------------------------------------------
 write_ops_status() {
-  # _checks_ok=1 when the run found no failures (the summary is empty); _installed=1 when a ping URL
+  # _checks_ok=1 when every check reported OK (no failure lines); _installed=1 when a ping URL
   # is configured. Both are computed by the caller and passed in.
   _checks_ok="$1"; _installed="$2"
 
@@ -1083,30 +1200,51 @@ PYEOF
   fi
 }
 
+# Send the fail ping with every failure line as the body, and write the same lines to the journal.
+report_failures() {
+  # Strip the leading blank line add_failure introduces.
+  SUMMARY="$(printf '%s' "$FAILURES" | sed '/^$/d')"
+  [ -n "$SUMMARY" ] || SUMMARY="$FAILURES"
+  log "checks FAILED${AT_FAULT:+ (the alert itself could not judge: $AT_FAULT)} -- sending fail ping:"
+  printf '%s\n' "$SUMMARY" >&2
+  # shellcheck disable=SC2086 -- CURL_CMD may be a multi-word override (e.g. a test shim).
+  $CURL_CMD -fsS -m 10 --retry 3 --data-raw "$SUMMARY" "$ALERT_URL/fail" >/dev/null || \
+    printf 'alert: fail ping to %s/fail could not be delivered (curl error) -- the monitor'"'"'s absent-ping timeout is the backstop.\n' "$ALERT_URL" >&2
+}
+
+# A check can end the whole script (an unset variable, a shell arithmetic error). Name it on the way out.
+on_exit() {
+  exit_rc=$?
+  trap - EXIT
+  [ -n "$CHECK" ] || exit "$exit_rc"
+  finish_check
+  if [ -n "$ALERT_URL" ]; then report_failures; else printf '%s\n' "$FAILURES" >&2; fi
+  exit 1
+}
+trap on_exit EXIT
+
 # --------------------------------------------------------------------------------------------------
 # Run every check (each appends to FAILURES; none of them exit — we want ALL failures in one alert).
 # These run REGARDLESS of whether alerting is configured: their facts feed BOTH the ping (below) and
 # the ops-status.json write (the curator ops floor is independent of the external dead-man monitor).
 # --------------------------------------------------------------------------------------------------
-check_services
-check_disk
-check_kernel_memory
-check_acpi_storm
-check_reconcile
-check_backup
-check_pause
-check_pin
-
-# Strip the leading blank line add_failure introduces.
-SUMMARY="$(printf '%s' "$FAILURES" | sed '/^$/d')"
+run_check services check_services
+run_check disk check_disk
+run_check kernel-memory check_kernel_memory
+run_check acpi check_acpi_storm
+run_check reconcile check_reconcile
+run_check backup check_backup
+run_check pause check_pause
+run_check pin check_pin
+finish_check
 
 # --------------------------------------------------------------------------------------------------
 # Write the ops-status.json for the curator ops floor on EVERY pass, BEFORE the ping and
 # BEFORE the not-configured short-circuit, so the floor reflects box state even on a box whose
 # external monitor is not yet wired. Best-effort: it never changes the pass's exit code.
-#   arg1 = checks_ok (1 when the summary is empty), arg2 = alert_installed (1 when a URL is set).
+#   arg1 = checks_ok (1 when every check reported OK), arg2 = alert_installed (1 when a URL is set).
 # --------------------------------------------------------------------------------------------------
-if [ -z "$SUMMARY" ]; then _checks_ok=1; else _checks_ok=0; fi
+if [ -z "$FAILURES" ]; then _checks_ok=1; else _checks_ok=0; fi
 if [ -n "$ALERT_URL" ]; then _alert_installed=1; else _alert_installed=0; fi
 write_ops_status "$_checks_ok" "$_alert_installed"
 
@@ -1122,7 +1260,7 @@ if [ -z "$ALERT_URL" ]; then
   exit 0
 fi
 
-if [ -z "$SUMMARY" ]; then
+if [ -z "$FAILURES" ]; then
   # ALL OK — send the success beat. -f fails on HTTP >= 400, -sS is quiet but shows errors, -m 10 caps
   # the whole request, --retry 3 rides out a transient blip. A failed success-ping is itself a fault
   # (the box could not reach the monitor) — exit nonzero so the journal shows it, but the monitor's
@@ -1139,9 +1277,5 @@ fi
 
 # ONE OR MORE FAILURES — send the fail ping with the summary as the body, and exit nonzero so the
 # failure is visible in `journalctl -u ausmt-alert.service` too.
-log "checks FAILED — sending fail ping:"
-printf '%s\n' "$SUMMARY" >&2
-# shellcheck disable=SC2086 -- CURL_CMD may be a multi-word override (e.g. a test shim).
-$CURL_CMD -fsS -m 10 --retry 3 --data-raw "$SUMMARY" "$ALERT_URL/fail" >/dev/null || \
-  printf 'alert: fail ping to %s/fail could not be delivered (curl error) -- the monitor'"'"'s absent-ping timeout is the backstop.\n' "$ALERT_URL" >&2
+report_failures
 exit 1
