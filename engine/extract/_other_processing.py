@@ -52,10 +52,13 @@ ID_MAX_LEN = 40
 LABEL_MAX_LEN = 80
 NOT_STATED = "not stated"
 RESERVED_WORD = "processing"
-# Unicode categories a text field may not carry: control characters and the line and paragraph
-# separators. A one-line field is printed on one line of README.txt and of the page; attribution
-# and note may break with a line feed and nothing else.
-_UNPRINTED = ("Cc", "Zl", "Zp")
+# Unicode categories a text field may not carry: control characters, the line and paragraph
+# separators, and lone surrogates. A one-line field is printed on one line of README.txt and of
+# the page; attribution and note may break with a line feed and nothing else. A lone surrogate,
+# which a YAML escape can state, cannot be encoded into a text file at all.
+_UNPRINTED = ("Cc", "Zl", "Zp", "Cs")
+# A refusal reason is printed and written to build_report.json, and can quote the side file.
+REASON_MAX_LEN = 400
 # ASCII digits only: \d also matches full-width and other Unicode digits, which int() reads as a
 # date while the page and README.txt print the value as written.
 _DATE_RE = re.compile(r"\A([0-9]{4})(?:-([0-9]{2})(?:-([0-9]{2}))?)?\Z")
@@ -92,6 +95,34 @@ class _Refused(Exception):
     """One entry, or the whole side file, breaks the package contract."""
 
 
+def _named(value, limit: int = 60) -> str:
+    """A value as a refusal quotes it: short text as written, else its type.
+
+    Printing a number of thousands of digits raises, and a list built from YAML aliases can print
+    as text of any size, so neither is printed."""
+    if isinstance(value, str):
+        return repr(value if len(value) <= limit else value[:limit] + "...")
+    return f"a {type(value).__name__}"
+
+
+def _key(value) -> str:
+    """A mapping key as a refusal lists it: short text bare, else as _named."""
+    return value if isinstance(value, str) and len(value) <= 60 else _named(value)
+
+
+def _refusal(set_id, reason: str) -> dict:
+    """One refusal row, with text that can always be written and is never long.
+
+    A lone surrogate is shown as an escape, in the id as in the reason, and the reason is cut at
+    REASON_MAX_LEN."""
+    def clean(text: str) -> str:
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+    reason = clean(reason)
+    if len(reason) > REASON_MAX_LEN:
+        reason = reason[:REASON_MAX_LEN - 4] + " ..."
+    return {"id": clean(set_id) if isinstance(set_id, str) else set_id, "reason": reason}
+
+
 def has_reserved_word(name: str) -> bool:
     """True when RESERVED_WORD is one of the name's hyphen-separated words.
 
@@ -121,8 +152,8 @@ def _text(entry: dict, key: str, where: str, max_len: int | None = None,
                 and not (multiline and c == "\n")), None)
     if bad is not None:
         why = "only a line feed may break it" if multiline else "it is printed on one line"
-        raise _Refused(f"{where}: `{key}` carries a control character or a line or paragraph "
-                       f"separator (U+{ord(bad):04X}); {why}")
+        raise _Refused(f"{where}: `{key}` carries a control character, a lone surrogate or a "
+                       f"line or paragraph separator (U+{ord(bad):04X}); {why}")
     value = value.strip()
     if max_len is not None and len(value) > max_len:
         raise _Refused(f"{where}: `{key}` is {len(value)} characters; at most {max_len}")
@@ -147,7 +178,7 @@ def _files_written(value: str, where: str) -> str:
 def _source(raw, where: str) -> dict:
     if not isinstance(raw, dict):
         raise _Refused(f"{where}: `source` must be a mapping with `record` and `folder`")
-    unknown = sorted(str(k) for k in raw if k not in _SOURCE_KEYS)
+    unknown = sorted(_key(k) for k in raw if k not in _SOURCE_KEYS)
     if unknown:
         raise _Refused(f"{where}: `source` carries unknown key(s) {', '.join(unknown)}")
     out = {}
@@ -165,7 +196,7 @@ def _source(raw, where: str) -> dict:
 def _formats(raw, where: str) -> tuple:
     if not isinstance(raw, list) or not raw:
         raise _Refused(f"{where}: `formats` must be the list [edi]; {ONLY_EDI}")
-    bad = [str(f) for f in raw if f not in FORMATS]
+    bad = [_named(f) for f in raw if not isinstance(f, str) or f not in FORMATS]
     if bad or len(raw) != len(set(raw)):
         raise _Refused(f"{where}: `formats` lists {', '.join(bad) or 'edi twice'}; {ONLY_EDI}")
     return tuple(raw)
@@ -179,10 +210,11 @@ def _stations(raw, where: str) -> dict:
     for name, sid in raw.items():
         if (not isinstance(name, str) or name != PurePath(name).name or "\\" in name
                 or name.startswith(".") or not name.lower().endswith(".edi")):
-            raise _Refused(f"{where}: `stations` key {name!r} is not a bare .edi file name")
+            raise _Refused(f"{where}: `stations` key {_named(name)} is not a bare .edi file name")
         if any(unicodedata.category(c) in _UNPRINTED for c in name):
-            raise _Refused(f"{where}: `stations` key {name!r} carries a control character or a "
-                           f"line or paragraph separator; FILES.csv prints a file name on one line")
+            raise _Refused(f"{where}: `stations` key {name!r} carries a control character, a lone "
+                           f"surrogate or a line or paragraph separator; FILES.csv prints a file "
+                           f"name on one line")
         if not isinstance(sid, str) or not station_id_is_safe(sid):
             raise _Refused(f"{where}: `stations` value for {name!r} is not a published station id")
         if sid in owner:
@@ -199,7 +231,7 @@ def _entry(raw, index: int) -> SetEntry:
         raise _Refused(f"{where} is not a mapping")
     if isinstance(raw.get("id"), str):
         where = f"set {raw['id']!r}"
-    unknown = sorted(str(k) for k in raw if k not in _REQUIRED)
+    unknown = sorted(_key(k) for k in raw if k not in _REQUIRED)
     if unknown:
         raise _Refused(f"{where} carries unknown key(s) {', '.join(unknown)}")
     missing = [k for k in _REQUIRED if k not in raw]
@@ -295,40 +327,44 @@ def load(pkg_dir) -> tuple[list, list]:
     refusals: list = []
     folders: list = []
     if root.is_symlink() or (root.exists() and not root.is_dir()):
-        refusals.append({"id": None, "reason": "transfer_functions/other_processing is not a "
-                                               "folder of the package"})
+        refusals.append(_refusal(None, "transfer_functions/other_processing is not a folder of "
+                                       "the package"))
     elif root.is_dir():
         folders = sorted(p.name for p in root.iterdir())
+    if side.is_symlink():
+        refusals.append(_refusal(None, f"{SIDE_FILE} is a link; a link is bytes from outside the "
+                                       f"package"))
+        return [], refusals
     if not side.exists():
-        refusals += [{"id": name, "reason": f"set folder with no entry in {SIDE_FILE} (the package "
-                                            f"carries no {SIDE_FILE})"} for name in folders]
+        refusals += [_refusal(name, f"set folder with no entry in {SIDE_FILE} (the package "
+                                    f"carries no {SIDE_FILE})") for name in folders]
         return [], refusals
     try:
         import yaml  # noqa: PLC0415
     except ModuleNotFoundError:
-        refusals.append({"id": None, "reason": f"{SIDE_FILE} needs PyYAML to be read"})
+        refusals.append(_refusal(None, f"{SIDE_FILE} needs PyYAML to be read"))
         return [], refusals
     try:
         doc = yaml.load(side.read_text(encoding="utf-8"), Loader=_strict_loader(yaml))  # noqa: S506
     except _Refused as e:
-        refusals.append({"id": None, "reason": str(e)})
+        refusals.append(_refusal(None, str(e)))
         return [], refusals
     except Exception as e:  # noqa: BLE001
         # PyYAML's constructors raise whatever a value breaks them with: ValueError for an unquoted
         # date no calendar holds, AttributeError, KeyError or IndexError for a value under an
         # explicit tag it does not fit, RecursionError for deep nesting. Any of them refuses the
         # file; none may stop the build.
-        refusals.append({"id": None, "reason": f"{SIDE_FILE} could not be read as YAML "
-                                               f"({type(e).__name__})"})
+        refusals.append(_refusal(None, f"{SIDE_FILE} could not be read as YAML "
+                                       f"({type(e).__name__})"))
         return [], refusals
     if not isinstance(doc, dict) or set(doc) != {"other_processing"}:
-        refusals.append({"id": None, "reason": f"{SIDE_FILE} must be one mapping with the single key "
-                                               f"`other_processing`"})
+        refusals.append(_refusal(None, f"{SIDE_FILE} must be one mapping with the single key "
+                                       f"`other_processing`"))
         return [], refusals
     rows = doc["other_processing"]
     if not isinstance(rows, list) or not rows:
-        refusals.append({"id": None, "reason": f"`other_processing` in {SIDE_FILE} must be a "
-                                               f"non-empty list of sets"})
+        refusals.append(_refusal(None, f"`other_processing` in {SIDE_FILE} must be a non-empty "
+                                       f"list of sets"))
         return [], refusals
     ids = [r.get("id") if isinstance(r, dict) else None for r in rows]
     entries = []
@@ -341,11 +377,16 @@ def load(pkg_dir) -> tuple[list, list]:
             entry = _entry(raw, index)
             _check_folder(pkg_dir, entry)
         except _Refused as e:
-            refusals.append({"id": set_id, "reason": str(e)})
+            refusals.append(_refusal(set_id, str(e)))
+            continue
+        except Exception as e:  # noqa: BLE001
+            # A value the checks cannot handle refuses the set; it never stops the build.
+            refusals.append(_refusal(set_id, f"entry {index + 1} could not be checked "
+                                             f"({type(e).__name__})"))
             continue
         entries.append(entry)
     declared = {i for i in ids if isinstance(i, str)}
-    refusals += [{"id": name, "reason": f"set folder with no entry in {SIDE_FILE}"}
+    refusals += [_refusal(name, f"set folder with no entry in {SIDE_FILE}")
                  for name in folders if name not in declared]
     return entries, refusals
 

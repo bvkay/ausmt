@@ -125,7 +125,9 @@ SURROGATE = [
 
 
 def _refused(tmp_path, old, new):
-    """The refusals for the fixture side file with `old` replaced by `new`; fails if load raises."""
+    """The refusals for the fixture side file with `old` replaced by `new`.
+
+    Fails the test where load() raises or accepts a set."""
     side = fx.SIDE_YAML.format(set_id=SET_ID)
     assert old in side, old
     pkg = fx.make_package(tmp_path / "surveys", side=side.replace(old, new, 1))

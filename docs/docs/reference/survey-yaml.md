@@ -885,7 +885,9 @@ required except `source.item`, and an unknown key at any level fails. Every text
 as YAML reads it and says something: a field of spaces is a missing field. `label`, `processed_by`,
 `software`, `files_written` and the `source` fields are one line each, with no control character and
 no line or paragraph separator (Unicode categories Cc, Zl and Zp); `attribution` and `note` may run
-over several lines and carry nothing else of those.
+over several lines and carry nothing else of those. No text field and no file name may hold a lone
+surrogate (category Cs, written in YAML as an escape such as `\uD800`), which no text file can
+hold. A link in place of `other-processing.yaml` is refused, as a link under a set folder is.
 
 | Key | Rule |
 |---|---|
