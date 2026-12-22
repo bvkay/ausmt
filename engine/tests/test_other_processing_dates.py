@@ -1,11 +1,15 @@
-"""`files_written` as the engine reads it (engine/extract/_other_processing.py).
+"""`files_written`, and a value YAML cannot construct, as the engine reads them.
+
+The reader is engine/extract/_other_processing.py.
 
 Pins, each over a real package on disk read by load():
   * a year and month written in full-width digits refuse the set, because the field takes ASCII
     digits only and is printed as written on the page and in README.txt;
   * an ordinary year and month written in ASCII digits stays accepted;
   * an unquoted date no calendar holds refuses the whole side file, because YAML cannot make a value
-    of it, and the build goes on: the survey that carries the file and every other survey publish.
+    of it, and the build goes on: the survey that carries the file and every other survey publish;
+  * a value under an explicit tag it does not fit, or nested too deep to read, refuses the whole
+    side file the same way, whatever exception PyYAML raises for it.
 """
 import sys
 from pathlib import Path
@@ -62,6 +66,30 @@ def test_an_unquoted_date_no_calendar_holds_refuses_the_side_file(tmp_path, old,
         entries, refusals = op.load(pkg)
     except ValueError as e:
         pytest.fail(f"load() let the date stop the build: {e}")
+    assert entries == []
+    (refusal,) = refusals
+    assert refusal["id"] is None
+    assert refusal["reason"].startswith(f"{op.SIDE_FILE} could not be read as YAML"), refusal
+
+
+UNCONSTRUCTABLE = [
+    ("timestamp", WRITTEN, 'files_written: !!timestamp "x"'),
+    ("bool", WRITTEN, 'files_written: !!bool "x"'),
+    ("int", WRITTEN, 'files_written: !!int ""'),
+    ("nesting", "record: EXAMPLE record 1", "record: " + "[" * 3000),
+]
+
+
+@pytest.mark.parametrize("old, new", [c[1:] for c in UNCONSTRUCTABLE],
+                         ids=[c[0] for c in UNCONSTRUCTABLE])
+def test_a_value_yaml_cannot_construct_refuses_the_side_file(tmp_path, old, new):
+    side = fx.SIDE_YAML.format(set_id=SET_ID)
+    assert old in side
+    pkg = fx.make_package(tmp_path / "surveys", side=side.replace(old, new))
+    try:
+        entries, refusals = op.load(pkg)
+    except Exception as e:  # noqa: BLE001
+        pytest.fail(f"load() let the value stop the build: {type(e).__name__}: {e}")
     assert entries == []
     (refusal,) = refusals
     assert refusal["id"] is None
