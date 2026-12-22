@@ -393,7 +393,12 @@ Unlike every other field on this page, this one is not a description. It is an a
 acts on, and it is the only value in `survey.yaml` that withholds served science.
 
 A declaration carrying no vertical coil masks any file-borne tipper across every station in the
-survey. A declaration carrying neither horizontal electric channel masks the impedance and
+survey: in the catalogue, in the curves, and in the EMTF XML and MTH5 renditions the build writes,
+which carry the impedance without the tipper and name no vertical magnetic channel. The station
+record says so in `canonical_conditioning`. In an MTH5 file the transfer function array keeps the
+library's three fixed output rows; the vertical one is all zero, which the library reads as no
+tipper (`has_tipper` is false). A station left with no impedance either gets no EMTF XML and no
+MTH5. A declaration carrying neither horizontal electric channel masks the impedance and
 everything derived from it: the apparent resistivity, the phase, the phase tensor, the propagated
 errors, the quality score, the sign-convention verdict, and the EMTF XML and MTH5 renditions the
 build writes. This is the intended behaviour for a GDS survey whose impedance was fabricated by a
@@ -402,7 +407,8 @@ electric field, it is a silent loss: nothing looks broken, and the derived produ
 appear.
 
 The source files are never modified. A masked survey still serves its EDIs byte for byte, so
-whatever the files carry remains available to anyone who downloads them.
+whatever the files carry remains available to anyone who downloads them, a masked tipper block
+included: the EDI is the custodian's file, and the EMTF XML and MTH5 are AusMT's renditions of it.
 
 Both masks are applied to EDIs only. A survey submitted as MTH5, or as EMTF XML, does not inherit
 its own declaration today, so the declaration protects nothing there.
@@ -448,8 +454,9 @@ The per-station form of the same assertion, for a survey that measured the verti
 electric field at most sites but not all: a Phoenix set whose recorder wrote an HZ channel from no
 coil at some sites carries a numerical-noise tipper in exactly those files, and a survey-wide
 declaration cannot say which. A station's declared set is read exactly as the survey-wide one is: no
-vertical coil withholds its tipper, neither horizontal electric channel withholds its impedance and
-everything derived from it. Only the named stations are touched; the survey-wide declaration, when
+vertical coil withholds its tipper, from the EMTF XML and MTH5 renditions as well as the catalogue
+and the curves, and neither horizontal electric channel withholds its impedance and everything
+derived from it. Only the named stations are touched; the survey-wide declaration, when
 both are present, still applies to every station. The build report names each masked station and
 any key that matches nothing the survey publishes, which masks nothing and is reported rather than
 ignored.

@@ -490,15 +490,13 @@ def _minimap_svg(points, *, width=230, compact=False, colours=None, labelled=Fal
 
 
 def _footprint_svg(points, *, width=230) -> str:
-    """The station-grid zoom for a compact survey, aspect-fit to the survey's own bbox, dots in
-    the type palette, with a SCALE BAR so 9 km and 900 km never look alike (a bare dot field
-    carries no sense of size; the bar is computed from the bbox at the survey's own latitude).
+    """Draw the station-grid zoom of a compact survey, with a scale bar.
 
-    The bar's label is sized in USER UNITS, so it renders at its value times the panel's own scale
-    rather than at a fixed number of pixels: measured on the served build the panel is 364px wide at
-    a 1280px viewport and 282px at 320px, against this 230-unit viewBox. At the 9 units it carried
-    the label fell to 11.0px on the narrow screen, under the page's stated 12px floor; 10 clears the
-    floor there (12.3px) and costs 1.5px where the map is normally read."""
+    The bar measures east to west distance at the survey's mid latitude, at the horizontal scale of
+    the dots. It states no north to south distance: the panel is fitted to the bounding box in
+    degrees and its height is clamped. A panel where the smallest step and its label do not fit
+    carries no bar. The label is sized in user units: 10 renders at 12px or more on a 320px screen,
+    and 9 does not."""
     lons = [pt[0] for pt in points]
     lats = [pt[1] for pt in points]
     lo0, lo1, la0, la1 = min(lons), max(lons), min(lats), max(lats)
@@ -539,17 +537,24 @@ def _footprint_svg(points, *, width=230) -> str:
             + "".join(f'<circle cx="{p(pt[0], pt[1])[0]}" cy="{p(pt[0], pt[1])[1]}" r="2.1" '
                       f'fill="{_TYPE_COL.get(pt[2], _TYPE_FALLBACK)}"/>' for pt in points)
             + "</g>")
-    # scale bar: a round number close to a third of the panel width, in km at the mid latitude
-    km_per_deg = 111.32 * math.cos(math.radians((la0 + la1) / 2))
-    panel_km = dlo * (1 - 2 * pad) * km_per_deg
-    target = panel_km / 3
+    # The dots span (1 - 2 * pad) of the width, and the bar shares that scale. Its step is a round
+    # number of km close to a quarter of the span.
+    span_km = dlo * 111.32 * math.cos(math.radians((la0 + la1) / 2))
+    target = span_km * (1 - 2 * pad) / 3
     nice = min((1, 2, 5, 10, 20, 50, 100, 200, 500, 1000), key=lambda n: abs(n - target))
-    bar_px = nice / (dlo * km_per_deg) * width if dlo * km_per_deg else 0
+    bar_px = nice / span_km * (1 - 2 * pad) * width
+    bar_end = pad * width + bar_px
+    label = f"{nice} km"
+    # 6.2 units a character covers the advance of the monospace faces at font size 10. The label
+    # sits 5 units after the bar, or closer where the panel edge leaves less room.
+    label_x = min(bar_end + 5, width - 6.2 * len(label))
     y = height - 10
-    scale = (f'<line class="mm-note" x1="{pad * width:.1f}" y1="{y}" '
-             f'x2="{pad * width + bar_px:.1f}" y2="{y}" stroke-width="1.2"/>'
-             f'<text class="mm-label" x="{pad * width + bar_px + 5:.1f}" y="{y + 3.5}" '
-             f'font-size="10" font-family="ui-monospace,Menlo,monospace">{nice} km</text>')
+    scale = ""
+    if bar_end <= label_x:
+        scale = (f'<line class="mm-note" x1="{pad * width:.1f}" y1="{y}" '
+                 f'x2="{bar_end:.1f}" y2="{y}" stroke-width="1.2"/>'
+                 f'<text class="mm-label" x="{label_x:.1f}" y="{y + 3.5}" '
+                 f'font-size="10" font-family="ui-monospace,Menlo,monospace">{label}</text>')
     return (f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Station grid detail">'
             f'{_map_panel(width, height)}{coast}{dots}{scale}</svg>')
 

@@ -39,7 +39,9 @@
 #   rollback  atomic `current` symlink repoint to the named RETAINED build; write rollback.pin so the
 #             reconcile tick does NOT auto-revert while the manual pin stands. NEVER rebuilds.
 #   restore   stop gateway -> DRILL the snapshot FIRST (integrity + schema; a failing drill ABORTS with
-#             the live DB byte-untouched) -> swap DB -> restart gateway. The whole sequence is audited.
+#             the live DB byte-untouched) -> set the live DB aside in replaced-db/ -> swap DB with the
+#             gateway's own group and mode -> restart gateway -> wait for healthy. ok is audited only
+#             after the gateway reports healthy.
 #
 # PAUSE is NOT handled here: pause.flag is a FLAG the reconcile agent (reconcile.sh) respects (skip
 # auto-rebuild while fresh, auto-expire after 6 h), and whose persistence the alert agent (alert.sh)
@@ -47,7 +49,8 @@
 #
 # ENV (documented in deploy/.env.example; the systemd unit's EnvironmentFile provides them):
 #   AUSMT_DATA_DIR         (required) host root: site-data/ + backups/ + gateway/state/ live under it
-#   AUSMT_CODE_DIR         (required for update) this repo's checkout — `git pull` + `compose` run here
+#   AUSMT_CODE_DIR         (required for update and restore) this repo's checkout: `git pull` and
+#                          `compose` run here, and restore reads the gateway's group and umask from it
 #   AUSMT_ACTIONS_LOCK     (optional) lock-file path; default $AUSMT_DATA_DIR/actions.lock
 #   AUSMT_ACTIONS_COMPOSE  (optional) override `docker compose` (test shim hook)
 #   AUSMT_ACTIONS_GIT      (optional) override `git` (test shim hook)
@@ -287,34 +290,116 @@ PYEOF
   return 0
 }
 
-# recipe_restore <snapshot_id> <by>: the guarded, drill-first DB restore. In
-# ORDER: stop the gateway container -> DRILL the snapshot FIRST (a failing drill ABORTS with the live
-# DB byte-untouched, then the gateway is restarted) -> swap the DB -> restart. Returns 0 on a completed
-# swap, 1 on any failure; sets $RESTORE_OUTCOME to a human phrase for the audit line.
+# recipe_restore <snapshot_id>: the guarded, drill-first DB restore. Returns 0 only when the gateway
+# reports healthy on the restored DB, 1 otherwise; sets RESTORE_OUTCOME to the phrase for the audit
+# line. A snapshot that fails the drill leaves the live DB byte-untouched.
 RESTORE_OUTCOME=""
 
+# Upper bound, in seconds, on the health wait after a restore. The compose healthcheck gives its
+# verdict within start_period + retries * interval, so this must stay above that sum.
+HEALTH_WAIT_S=180
+
 # _gateway_start / _gateway_stop: bring the gateway container down/up via compose (`-f`). Best-
-# effort — a shim records the call in tests; a real failure to restart is bounded by compose's own
-# `restart: unless-stopped`.
+# effort: a real failure to restart is bounded by compose's own `restart: unless-stopped`.
 _gateway_stop()  { compose --profile gateway stop gateway 2>/dev/null || true; }
 _gateway_start() { compose --profile gateway up -d gateway 2>/dev/null || true; }
 
+# _gateway_start_healthy: start a NEW gateway container and wait for its healthcheck to pass. The
+# recreate matters: a container that survived the stop still holds the replaced DB open, and would
+# report healthy without ever opening the restored one.
+_gateway_start_healthy() {
+  compose --profile gateway up -d --force-recreate --wait --wait-timeout "$HEALTH_WAIT_S" gateway
+}
+
+# _service_file_identity: set GW_GID and GW_MODE to the group and mode the gateway gives a new file.
+# The image files are the only definition: the account in gateway.Dockerfile and the umask in the
+# entrypoint. Returns 1 when either cannot be read.
+_service_file_identity() {
+  GW_GID=$(sed -n 's/^RUN groupadd --gid \([0-9][0-9]*\) gwuser.*/\1/p' \
+    "$CODE_DIR/deploy/docker/gateway.Dockerfile" 2>/dev/null)
+  _um=$(sed -n 's/^umask \([0-7][0-7]*\)[[:space:]]*$/\1/p' \
+    "$CODE_DIR/deploy/docker/gateway-entrypoint.sh" 2>/dev/null)
+  case "$GW_GID" in ''|*[!0-9]*) return 1 ;; esac
+  case "$_um" in ''|*[!0-7]*) return 1 ;; esac
+  GW_MODE=$(printf '%o' "$((0666 & ~0$_um))")
+}
+
+# _put_back <dir>: move the kept DB files in <dir> back beside the live path, then drop <dir>.
+_put_back() {
+  for _k in "$1"/*; do
+    [ -e "$_k" ] || continue
+    mv -f "$_k" "$(dirname "$DB")/" 2>/dev/null \
+      || printf 'actions: restore: could not put back %s\n' "$_k" >&2
+  done
+  rmdir "$1" 2>/dev/null || true
+}
+
+# _swap_db <snapshot-db>: put a copy of <snapshot-db> at the live path and keep the replaced files.
+# The agent's account is not the gateway's, so the copy is reachable only through the gateway's group
+# and a group-writable mode; it is staged complete before the live DB moves. The -wal/-shm sidecars
+# move with the DB they belong to: the WAL can hold committed rows, and SQLite would replay a stale
+# one over the restored file. Returns 1, with the live files back in place, on any failure.
+RESTORE_KEPT=""
+_swap_db() {
+  if ! _dbtmp=$(mktemp "$DB.restore.XXXXXX" 2>/dev/null); then
+    RESTORE_OUTCOME="failed: cannot stage restore tmp"
+    return 1
+  fi
+  if ! cp "$1" "$_dbtmp" 2>/dev/null; then
+    rm -f "$_dbtmp"
+    RESTORE_OUTCOME="failed: could not copy snapshot DB"
+    return 1
+  fi
+  if ! { chgrp "$GW_GID" "$_dbtmp" && chmod "$GW_MODE" "$_dbtmp"; }; then
+    rm -f "$_dbtmp"
+    RESTORE_OUTCOME="failed: could not give the restored DB the gateway's group and mode"
+    return 1
+  fi
+  # A subdirectory, because backup.sh copies the flat files of the state dir into every snapshot.
+  _kept="replaced-db/$(date -u +%Y%m%dT%H%M%SZ)"
+  _keepdir="$(dirname "$DB")/$_kept"
+  if ! (umask 077 && mkdir -p "$(dirname "$_keepdir")" && mkdir "$_keepdir"); then
+    rm -f "$_dbtmp"
+    RESTORE_OUTCOME="failed: could not create the folder that keeps the replaced DB"
+    return 1
+  fi
+  for _f in "$DB" "$DB-wal" "$DB-shm"; do
+    [ -e "$_f" ] || continue
+    if ! mv "$_f" "$_keepdir/" 2>/dev/null; then
+      rm -f "$_dbtmp"
+      _put_back "$_keepdir"
+      RESTORE_OUTCOME="failed: could not set the live DB aside"
+      return 1
+    fi
+  done
+  if ! mv -f "$_dbtmp" "$DB" 2>/dev/null; then
+    rm -f "$_dbtmp"
+    _put_back "$_keepdir"
+    RESTORE_OUTCOME="failed: could not swap DB"
+    return 1
+  fi
+  # The folder is empty, and is removed, when there was no live DB to keep.
+  rmdir "$_keepdir" 2>/dev/null || RESTORE_KEPT="; replaced DB kept in $_kept"
+}
+
 recipe_restore() {
-  _sid="$1"; _by="$2"
+  _sid="$1"
   _snap="$BACKUPS_DIR/$_sid"
   _snapdb="$_snap/gateway.sqlite"
+  # The gateway still runs here, so these two checks may return without a restart.
   if [ ! -f "$_snapdb" ]; then
-    # NOT yet stopped — safe to bail without a restart.
     RESTORE_OUTCOME="refused: snapshot has no gateway.sqlite"
     printf 'actions: restore: snapshot %s has no gateway.sqlite\n' "$_snap" >&2
     return 1
   fi
-  # 1. Stop the gateway so nothing writes the live DB during the sequence. From HERE ON the gateway is
-  #    DOWN, so EVERY exit path below MUST restart it: the sole ops surface must never be left down,
-  #    including on a disk/inode-exhaustion mktemp failure.
+  if ! _service_file_identity; then
+    RESTORE_OUTCOME="failed: cannot read the gateway's group and umask from deploy/docker; live DB untouched"
+    printf 'actions: restore: no gateway group or umask found under %s/deploy/docker\n' "$CODE_DIR" >&2
+    return 1
+  fi
+  # From here on the gateway is DOWN, so EVERY exit path must start it again: it is the only
+  # operations page, and it must not stay down because a restore failed.
   _gateway_stop
-  # 2. DRILL FIRST. A failing drill ABORTS — the live DB is never touched (the "drill-fail aborts
-  #    untouched" pin: live DB byte-identical after). Restart on the way out.
   # shellcheck disable=SC2086 -- DRILL_CMD may be a multi-word override.
   if ! $DRILL_CMD "$_snap" >/dev/null 2>&1; then
     RESTORE_OUTCOME="refused: drill FAILED — live DB untouched"
@@ -322,33 +407,18 @@ recipe_restore() {
     _gateway_start
     return 1
   fi
-  # 3. Swap the DB atomically: copy the snapshot DB into the DB dir under a temp name, then mv -f over
-  #    the live DB. Remove the -wal/-shm sidecars so the restored file is authoritative (a stale sidecar
-  #    alongside a swapped DB would confuse SQLite on the next open — backup.sh's own note). ONE restart
-  #    (step 4) runs on every post-stop path, so an early failure here can never leave the box stopped.
-  _swap_rc=0
-  _dbtmp=$(mktemp "$DB.restore.XXXXXX" 2>/dev/null)
-  if [ -z "$_dbtmp" ]; then
-    RESTORE_OUTCOME="failed: cannot stage restore tmp"; _swap_rc=1
-  elif ! cp "$_snapdb" "$_dbtmp" 2>/dev/null; then
-    rm -f "$_dbtmp" 2>/dev/null || true
-    RESTORE_OUTCOME="failed: could not copy snapshot DB"; _swap_rc=1
-  else
-    chmod 0600 "$_dbtmp" 2>/dev/null || true
-    rm -f "$DB-wal" "$DB-shm" 2>/dev/null || true
-    if ! mv -f "$_dbtmp" "$DB" 2>/dev/null; then
-      rm -f "$_dbtmp" 2>/dev/null || true
-      RESTORE_OUTCOME="failed: could not swap DB"; _swap_rc=1
-    fi
-  fi
-  # 4. Restart the gateway on EVERY post-stop exit (success OR any staging/copy/swap failure). This is
-  #    the single restart the "restart in every exit path" invariant requires.
-  _gateway_start
-  if [ "$_swap_rc" -ne 0 ]; then
+  if ! _swap_db "$_snapdb"; then
+    _gateway_start
     return 1
   fi
-  RESTORE_OUTCOME="ok: restored from $_sid"
-  return 0
+  if ! _gateway_start_healthy; then
+    RESTORE_OUTCOME="failed: gateway did not report healthy on $_sid (wait limit ${HEALTH_WAIT_S} s)$RESTORE_KEPT"
+    printf 'actions: restore: the gateway did not report healthy on the restored DB%s\n' "$RESTORE_KEPT" >&2
+    # Covers a compose that refused the wait itself and so never started the container.
+    _gateway_start
+    return 1
+  fi
+  RESTORE_OUTCOME="ok: restored from $_sid, gateway healthy$RESTORE_KEPT"
 }
 
 # ---- process ONE intent, under the lock ---------------------------------------------------------
@@ -378,7 +448,7 @@ process_one() {
     if ! valid_id "$_sid"; then audit restore "$_by" "${_sid:-<empty>}" "refused: invalid snapshot id"; return 0; fi
     if ! in_inventory "$BACKUPS_DIR" "$_sid"; then audit restore "$_by" "$_sid" "refused: snapshot not in inventory"; return 0; fi
     record_ran restore
-    if recipe_restore "$_sid" "$_by"; then audit restore "$_by" "$_sid" "${RESTORE_OUTCOME:-ok}"; return 0
+    if recipe_restore "$_sid"; then audit restore "$_by" "$_sid" "${RESTORE_OUTCOME:-ok}"; return 0
     else audit restore "$_by" "$_sid" "${RESTORE_OUTCOME:-failed}"; return 1; fi
   fi
 

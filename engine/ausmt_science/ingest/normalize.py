@@ -90,6 +90,12 @@ _ESTIMATE_BLOCKS = (
     ("inverse_signal_power", ("Z.INVSIGCOV", "T.INVSIGCOV")),
     ("residual_covariance", ("Z.RESIDCOV", "T.RESIDCOV")),
 )
+# The tipper blocks of an EMTF-XML Period: the tipper, its variance and its two covariance blocks,
+# each on its own lines as the writer lays them out. The longer names come first so the bare T
+# never matches the opening of another.
+_TIPPER_BLOCKS = re.compile(
+    r"^[ \t]*<(T\.RESIDCOV|T\.INVSIGCOV|T\.VAR|T)(?=[\s>])[^>]*>.*?</\1>[ \t]*\n",
+    re.MULTILINE | re.DOTALL)
 # mt_metadata/EMTF-XML missing-data sentinel (~1e32, settled design — see extract/_mtm.py _FILL_MAX).
 # Same threshold reused here for the round-trip QC gate's tipper/error comparisons (not invented).
 _FILL_MAX = 1e8
@@ -549,6 +555,19 @@ def _fix_enum_repr(xml_path: Path) -> bool:
     return False
 
 
+def _drop_tipper_blocks(xml_path: Path) -> int:
+    """Remove every tipper block from a written EMTF XML, in place. Returns how many went.
+
+    The writer emits T.INVSIGCOV and T.RESIDCOV for any transfer function that carries covariance
+    estimates, whether or not it has a tipper, so a station whose tipper was withheld would still
+    name the vertical field in every period, as fill values."""
+    text = xml_path.read_text(encoding="utf-8")
+    fixed, n = _TIPPER_BLOCKS.subn("", text)
+    if n:
+        xml_path.write_text(fixed, encoding="utf-8")
+    return n
+
+
 def _estimate_keys_present(text: str) -> list[str]:
     """The estimates_dict keys describing the estimate blocks `text` actually carries, in writer order."""
     return [key for key, blocks in _ESTIMATE_BLOCKS
@@ -708,6 +727,7 @@ class NormalizeResult:
 def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
               station_id: Optional[str] = None, survey_meta: Optional[dict] = None,
               source_provenance: Optional[dict] = None,
+              tipper_withheld: Optional[str] = None,
               rtol: float = 1e-3, atol: float = 1e-6) -> NormalizeResult:
     """Read a TF (EDI/EMTF-XML) -> conditioned canonical EMTF XML + derived EDI, round-trip verified.
 
@@ -715,6 +735,9 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     / survey title / DOI): see condition_tf. `source_provenance` is the per-station third-party ingest
     record the custodian declared (original filename, their opaque record id, the acquisition stage);
     only its original_filename reaches the artifact, as a Site <Name> marker, and only when declared.
+    `tipper_withheld` is the reason the build withholds this station's tipper (an extract/_mtm
+    TIPPER_ constant), or None: when given, the tipper is removed from the object before anything is
+    written, both files are written without it, and the reason joins the conditioning notes.
     The returned NormalizeResult.conditioned notes list what
     was conditioned (rotation-unknown, source-id preservation, citation provenance); callers persist it.
 
@@ -756,12 +779,16 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     # `extract._mtm` in sys.modules. That is already true of _license_text and is harmless here --
     # the module has no mutable state, and `TF` resolves to the one class object either way.
     try:
-        from extract._mtm import read_with_fallback  # noqa: PLC0415
+        from extract._mtm import read_with_fallback, withhold_tipper  # noqa: PLC0415
     except ImportError:  # pragma: no cover - exercised only when extract/ (not engine/) is the path root
-        from _mtm import read_with_fallback  # noqa: PLC0415
+        from _mtm import read_with_fallback, withhold_tipper  # noqa: PLC0415
     tf, _parse_fallback = read_with_fallback(src)
+    if tipper_withheld:
+        withhold_tipper(tf, tipper_withheld)
     notes = condition_tf(tf, survey_id=survey_id, station_id=station_id, survey_meta=survey_meta,
                          source_format=src.suffix.lower(), source_provenance=source_provenance)
+    if tipper_withheld:
+        notes.append(tipper_withheld)
 
     canonical_xml = out_dir / f"{stem}.xml"
     # The canonical XML is mt_metadata's FAITHFUL standard EMTF-XML output. For missing components
@@ -772,6 +799,8 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     # reference tool produces (the whole point is to serve the standard form). The portal's
     # tf.json is a display derivative that nulls the fill; the canonical XML keeps it.
     tf.write(str(canonical_xml), file_type="emtfxml")
+    if tipper_withheld:
+        _drop_tipper_blocks(canonical_xml)
     _fix_enum_repr(canonical_xml)
     _estimates_note = _fix_statistical_estimates(canonical_xml)
     if _estimates_note:

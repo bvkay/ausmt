@@ -159,7 +159,10 @@ Some EDIs carry an unphysical placeholder tipper: `|T|` identically 1.0 at every
 near 1e-17. At extraction, a tipper with 4 or more present periods whose `|T|` is FLAT
 (`max|T| − min|T| < 1e-6`) AND AT UNITY (`||T| − 1| < 1e-3` at every period) is masked wholesale (all
 four `tzx/tzy` series and `tip_mag` become `null`) and a build NOTICE names the station. This composes
-with the fill and exact-zero masking.
+with the fill and exact-zero masking. The station's EMTF XML and MTH5 renditions are written without
+the tipper too, with a note beginning `tipper withheld` in `canonical_conditioning`. They keep the
+vertical channel, because a placeholder says nothing about whether a coil was deployed. The EDI is
+served unchanged.
 
 ### Induction-arrow panel and error bars (portal)
 

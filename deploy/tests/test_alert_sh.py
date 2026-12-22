@@ -22,6 +22,8 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -818,5 +820,252 @@ def test_a_skipped_or_ok_publish_does_not_ping_fail(tmp_path):
         (tree["state"] / "reconcile-status.json").write_text(
             '{"last_run":"%s","action":"noop","publish":"%s"}' % (_now_iso(), state),
             encoding="utf-8")
-        r = _run(tree)
+        _run(tree)
         assert "publish=" not in " ".join(_curl_calls(tree)), (state, _curl_calls(tree))
+
+
+# --------------------------------------------------------------------------------------------------
+# (h) THE ALERT ITSELF. A check that stopped part way, printed nothing or had no usable threshold has
+# not passed. Each case below must fail-ping, name the check or the setting, and never print the
+# all-OK line.
+# --------------------------------------------------------------------------------------------------
+
+def _assert_alert_at_fault(tree: dict, r: subprocess.CompletedProcess, *needles: str) -> None:
+    """Require a fail ping, a nonzero exit, a named fault and no all-OK line."""
+    body = _body(tree)
+    assert "all checks OK" not in r.stdout, f"stdout={r.stdout} stderr={r.stderr}"
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert body.count(_URL) == 1 and f"{_URL}/fail" in body, f"expected one fail ping, got {body!r}"
+    for needle in needles:
+        assert needle in body, f"the fail body must carry {needle!r}; got {body!r}"
+    assert "checks FAILED (the alert itself could not judge: " in r.stdout, r.stdout
+
+
+def _silent_python(tmp_path: Path) -> str:
+    """Return a PATH entry whose python exits 0 without printing anything."""
+    fakebin = tmp_path / "silentbin"
+    fakebin.mkdir()
+    for name in ("python3", "python"):
+        (fakebin / name).write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        (fakebin / name).chmod(0o755)
+    return str(fakebin)
+
+
+def _roomy_disk(tmp_path: Path) -> str:
+    """Return a PATH entry whose df reports 10% used, whatever this host holds."""
+    fakebin = tmp_path / "roomybin"
+    fakebin.mkdir()
+    (fakebin / "df").write_text(
+        "#!/bin/sh\n"
+        'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"\n'
+        'echo "/dev/fake 100 10 90 10% /"\n',
+        encoding="utf-8")
+    (fakebin / "df").chmod(0o755)
+    return str(fakebin)
+
+
+def test_every_check_passing_prints_the_all_ok_line(tmp_path):
+    """NON-VACUITY: a healthy box still reads as healthy.
+
+    FAILS IF the all-OK line or the one success ping is missing."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, path_prepend=_roomy_disk(tmp_path))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all checks OK" in r.stdout, r.stdout
+    assert _curl_calls(tree) == [f"-fsS -m 10 --retry 3 {_URL}"], _curl_calls(tree)
+    assert _ops_doc(tree)["alerts"]["checks_ok"] is True
+
+
+def test_a_reconcile_check_that_crashes_is_not_ok(tmp_path):
+    """A status file holding a JSON list stops the reader with an exception.
+
+    FAILS IF the empty output of the stopped reader reads as healthy."""
+    tree = _make_tree(tmp_path)
+    (tree["state"] / "reconcile-status.json").write_text("[]", encoding="utf-8")
+    r = _run(tree)
+    _assert_alert_at_fault(tree, r, "alert: the reconcile check could not run")
+
+
+def test_a_services_check_that_crashes_is_not_ok(tmp_path):
+    """A ps record whose State is a number stops the reader.
+
+    FAILS IF the services count as healthy."""
+    jsonl = _ALL_OK_JSONL.replace('"State":"running"', '"State":1', 1)
+    tree = _make_tree(tmp_path, compose_jsonl=jsonl)
+    r = _run(tree)
+    _assert_alert_at_fault(tree, r, "alert: the services check could not run")
+
+
+def test_a_check_that_prints_nothing_is_not_ok(tmp_path):
+    """A reader that exits 0 with no output has given no verdict.
+
+    FAILS IF silence reads as healthy."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, path_prepend=_silent_python(tmp_path))
+    _assert_alert_at_fault(tree, r, "alert: the services check could not run",
+                           "alert: the reconcile check could not run")
+
+
+def test_a_check_that_stops_the_shell_is_named(tmp_path):
+    """A leading zero in the stored sample is a shell arithmetic error.
+
+    It ends the script in some shells and only the check in others. FAILS IF either outcome is an
+    all-OK run, or a run that ends without a fail ping naming the check."""
+    tree = _make_tree(tmp_path)
+    (tree["state"] / "acpi-sample.json").write_text('{"count": 08, "epoch": 08}', encoding="utf-8")
+    r = _run(tree, env_extra={"AUSMT_ALERT_INTERRUPTS": str(_FIXTURES / "proc-interrupts.acpi")})
+    _assert_alert_at_fault(tree, r, "alert: the acpi check could not run")
+
+
+_NUMERIC_SETTINGS = {
+    "AUSMT_ALERT_DISK_PCT": "disk",
+    "AUSMT_ALERT_RECONCILE_MAX_MIN": "reconcile",
+    "AUSMT_ALERT_BACKUP_MAX_H": "backup",
+    "AUSMT_ALERT_DRILL_MAX_H": "backup",
+    "AUSMT_ALERT_PAUSE_MAX_H": "pause",
+    "AUSMT_ALERT_PIN_MAX_H": "pin",
+    "AUSMT_RECONCILE_PAUSE_EXPIRY_MIN": "pause",
+    "AUSMT_ALERT_SUNRECLAIM_MB": "kernel-memory",
+    "AUSMT_ALERT_SCI_PER_MIN": "acpi",
+    "AUSMT_ALERT_PERIOD_MIN": "ops-status",
+}
+
+
+@pytest.mark.parametrize("setting", sorted(_NUMERIC_SETTINGS))
+def test_a_threshold_that_is_not_a_number_is_named(tmp_path, setting):
+    """A mistyped setting is named, and so is the check that needs it.
+
+    FAILS IF the setting is dropped in silence or the check counts as OK."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, env_extra={setting: "45m"})
+    _assert_alert_at_fault(tree, r, f"alert: {setting} is not a plain whole number")
+    assert _NUMERIC_SETTINGS[setting] in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("setting", sorted(_NUMERIC_SETTINGS))
+def test_a_threshold_with_a_trailing_comment_is_named(tmp_path, setting):
+    """systemd keeps a comment on the same line as part of the value.
+
+    FAILS IF such a value reads as healthy or stops the run before the fail ping."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, env_extra={setting: "85            # percent used (default 85)"})
+    _assert_alert_at_fault(tree, r, f"alert: {setting} is not a plain whole number")
+    assert _NUMERIC_SETTINGS[setting] in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("value", ["-5", "1.5", "08", "99999999999999999999", " 85"])
+def test_a_number_the_shell_would_misread_is_named(tmp_path, value):
+    """Only digits the shell reads as the same whole number are accepted.
+
+    A leading zero is octal in shell arithmetic, and a long number overflows. FAILS IF any of these
+    values is used or dropped in silence."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, env_extra={"AUSMT_ALERT_DISK_PCT": value})
+    _assert_alert_at_fault(tree, r, "alert: AUSMT_ALERT_DISK_PCT is not a plain whole number")
+
+
+def test_a_bad_threshold_still_checks_against_the_default(tmp_path):
+    """A stale reconcile must surface beside the bad setting.
+
+    FAILS IF the typing slip hides the fault, or the ops document is not written with checks_ok
+    false."""
+    tree = _make_tree(tmp_path, reconcile_last_run="2020-01-01T00:00:00Z")
+    r = _run(tree, env_extra={"AUSMT_ALERT_RECONCILE_MAX_MIN": "45m"})
+    _assert_alert_at_fault(tree, r, "AUSMT_ALERT_RECONCILE_MAX_MIN", "stale: last_run")
+    assert _ops_doc(tree)["alerts"]["checks_ok"] is False
+
+
+@pytest.mark.parametrize("record", ["", "{", '{"verdict":"unknown"}'])
+def test_a_drill_record_without_a_verdict_is_not_ok(tmp_path, record):
+    """An empty or damaged drill record proves nothing.
+
+    FAILS IF only an explicit fail is refused."""
+    tree = _make_tree(tmp_path, drill=record)
+    r = _run(tree)
+    _assert_alert_at_fault(tree, r, "alert: the backup check could not run")
+
+
+@pytest.mark.parametrize("flag,stamp,check", [("pause.flag", "paused_at", "pause"),
+                                              ("rollback.pin", "pinned_at", "pin")])
+def test_a_freeze_whose_age_cannot_be_read_is_not_ok(tmp_path, flag, stamp, check):
+    """A freeze with an unreadable start time has no length to compare.
+
+    FAILS IF it reads as short."""
+    tree = _make_tree(tmp_path)
+    (tree["state"] / flag).write_text(json.dumps({stamp: "yesterday"}), encoding="utf-8")
+    r = _run(tree)
+    _assert_alert_at_fault(tree, r, f"alert: the {check} check could not run")
+
+
+def test_a_kernel_reading_that_is_not_a_number_is_not_ok(tmp_path):
+    """A present SUnreclaim row with no number is a broken reading.
+
+    FAILS IF it reads as healthy, as an absent row does."""
+    tree = _make_tree(tmp_path)
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 1 kB\nSUnreclaim: unknown kB\n", encoding="utf-8")
+    r = _run(tree, env_extra={"AUSMT_ALERT_MEMINFO": str(meminfo)})
+    _assert_alert_at_fault(tree, r, "alert: the kernel-memory check could not run")
+
+
+@pytest.mark.parametrize("ending", ["exit 1", "kill -9 $$"])
+def test_a_compose_listing_that_failed_is_not_ok(tmp_path, ending):
+    """A listing that ends in an error may be incomplete, however healthy its rows.
+
+    FAILS IF the healthy rows alone make the services check count as OK."""
+    tree = _make_tree(tmp_path)
+    with (tmp_path / "compose_shim.sh").open("a", encoding="utf-8") as shim:
+        shim.write(ending + "\n")
+    r = _run(tree, path_prepend=_roomy_disk(tmp_path))
+    _assert_alert_at_fault(tree, r, "alert: the services check could not run")
+
+
+def test_a_systemctl_that_cannot_answer_is_not_ok(tmp_path):
+    """No answer about the backup unit is not an answer of healthy.
+
+    FAILS IF an empty reply from systemctl leaves the backup check counted as OK."""
+    tree = _make_tree(tmp_path)
+    bin_dir = _roomy_disk(tmp_path)
+    systemctl = Path(bin_dir) / "systemctl"
+    systemctl.write_text("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n", encoding="utf-8")
+    systemctl.chmod(0o755)
+    r = _run(tree, path_prepend=bin_dir)
+    _assert_alert_at_fault(tree, r, "alert: the backup check could not run")
+
+
+def test_an_alert_at_fault_shows_without_a_ping_url(tmp_path):
+    """With no ping URL the journal and the exit status are the only channels.
+
+    FAILS IF the run exits 0, leaves out the summary or the failure line, or sends a ping."""
+    tree = _make_tree(tmp_path)
+    r = _run(tree, env_extra={"AUSMT_ALERT_URL": "", "AUSMT_ALERT_DISK_PCT": "x"})
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "checks FAILED (the alert itself could not judge: disk)" in r.stdout, r.stdout
+    assert "alert: AUSMT_ALERT_DISK_PCT is not a plain whole number" in r.stderr, r.stderr
+    assert "not configured" in r.stderr.lower(), r.stderr
+    assert _curl_calls(tree) == []
+
+
+def test_every_example_value_is_one_shell_word():
+    """The README loads .env with the shell, which runs the rest of an unquoted value.
+
+    FAILS IF a value in the example file splits into more than one shell word."""
+    text = (_REPO / "deploy" / ".env.example").read_text(encoding="utf-8")
+    examples = re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.M)
+    assert len(examples) > 40, "the scan no longer sees the example lines"
+    bad = [f"{name}={value}" for name, value in examples if len(shlex.split(value)) > 1]
+    assert bad == [], "\n".join(bad)
+
+
+def test_every_commented_setting_in_the_example_file_is_a_valid_value():
+    """Every example line is a valid setting once uncommented.
+
+    FAILS IF a value carries a comment, edge whitespace or an ellipsis, or an alert threshold is not
+    a plain whole number."""
+    text = (_REPO / "deploy" / ".env.example").read_text(encoding="utf-8")
+    examples = re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.M)
+    assert len(examples) > 40, "the scan no longer sees the example lines"
+    bad = [f"{name}={value}" for name, value in examples
+           if "#" in value or value != value.strip() or "..." in value
+           or (name in _NUMERIC_SETTINGS and not re.fullmatch(r"[1-9][0-9]*", value))]
+    assert bad == [], "\n".join(bad)

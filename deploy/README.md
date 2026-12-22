@@ -728,7 +728,7 @@ timeout covers "the box is gone".
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
 | Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
-| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed. |
+| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is missing, stale, failed or holds no readable verdict. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
 
@@ -759,6 +759,20 @@ reboot, it is not a reason to refuse a release.
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
 
+**When the alert itself cannot judge.** A check counts as OK only when it runs to the end and reports
+OK. One that stops part way, prints nothing or cannot read its input sends
+`alert: the <check> check could not run: ...`. A threshold must be a plain whole number: 1 to 9 digits,
+no sign, no leading zero, nothing after it. Any other value sends
+`alert: <SETTING> is not a plain whole number, ...`, and the check runs against its default for that
+pass so a real fault still shows. In both cases the run fails, and its journal line names the checks:
+`checks FAILED (the alert itself could not judge: disk) -- sending fail ping:`. A kernel reading the
+host does not have is not a fault: the journal says there is no verdict to give and the run carries on.
+A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup unit
+are readings the alert could not take, so they fail as above.
+
+Keep comments in `deploy/.env` on their own lines. systemd treats everything after the `=` as the
+value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
+
 All OK => one success beat to the ping URL. Any failure => a ping to `<url>/fail` with the failure
 lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service` shows it too.
 
@@ -775,7 +789,8 @@ lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service
    AUSMT_ALERT_URL=https://hc-ping.com/your-check-uuid
    ```
    If you install the units **before** doing this, `alert.sh` just prints a loud "alerting NOT
-   configured" note and exits 0 — the timer will not flap.
+   configured" note and exits 0, so the timer will not flap. It exits 1, with the failure lines in the
+   journal, only when the alert itself could not judge a check.
 
 #### Install the timer
 
@@ -821,9 +836,11 @@ Do step 2.
 
 | Symptom | Cause → fix |
 | --- | --- |
-| `alert.sh`: "ALERTING NOT CONFIGURED … no ping sent" (exit 0) | `AUSMT_ALERT_URL` is unset/empty in the unit's `EnvironmentFile`. Create the external check and paste its ping URL into `deploy/.env` (above). Deliberate: the timer runs harmlessly until you do. |
+| `alert.sh`: "ALERTING NOT CONFIGURED … no ping sent" (exit 0, or 1 when the alert itself could not judge a check) | `AUSMT_ALERT_URL` is unset/empty in the unit's `EnvironmentFile`. Create the external check and paste its ping URL into `deploy/.env` (above). Deliberate: the timer runs harmlessly until you do. |
 | Dashboard shows the check **red / late** but the box is fine | The box could not reach the monitor (tailnet/DNS/outbound HTTPS blocked), or the timer is not running. Check `systemctl list-timers ausmt-alert.timer`, run `sudo systemctl start ausmt-alert.service` and read `journalctl -u ausmt-alert.service` — a "success ping … FAILED (curl error)" line means outbound HTTPS to the monitor is blocked. |
 | Fail ping fires but names `services: … python … cannot parse` | `AUSMT_CODE_DIR` is unset/wrong (so `deploy/compose.yaml` is not found) or no `python3`/`python` is on the operator's PATH. Set `AUSMT_CODE_DIR` in `.env`; install python3. |
+| Fail ping says `alert: <SETTING> is not a plain whole number` | The value in `deploy/.env` carries a comment, a unit or a sign. Leave digits only and move any comment to its own line. The next pass picks it up. |
+| Fail ping says `alert: the <check> check could not run` | The check stopped or could not read its input. Run `journalctl -u ausmt-alert.service` for the error above the fail line, then look at the file it names. |
 | Constant fail pings for `gw-runner` | The runner really is crash-looping (`docker compose --profile gateway ps` shows it `restarting`) — this is the alert working. Fix the runner (§4 "stuck at `SCANNED`" row: usually `PYTHONPATH`/`AUSMT_CODE_DIR`). |
 | Fail pings for a **stale backup/reconcile** right after install | Expected until the first backup + reconcile pass has run. The backup line is `WARN`-class while `backups/` does not exist yet; it becomes a hard fail once the timer should have produced a snapshot. |
 
@@ -982,6 +999,41 @@ deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # o
 restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". Run it
 once right after the first backup, and quarterly thereafter.
 
+#### Restore from the curator workbench
+
+A curator can ask for a restore on the Serve state page. The actions agent
+(`deploy/scripts/actions.sh`, run by `ausmt-actions.timer` as the operator) then:
+
+1. stops the gateway and drills the chosen snapshot. A failed drill ends the restore with the live
+   database untouched;
+2. moves the live database and its `-wal`/`-shm` sidecars into
+   `gateway/state/replaced-db/<utc-ts>/`;
+3. puts a copy of the snapshot in place, with the gateway's group and a group-writable mode. The copy
+   belongs to the operator, so the gateway reads and writes it through its group. The agent takes the
+   group from `deploy/docker/gateway.Dockerfile` and the mode from the umask in
+   `deploy/docker/gateway-entrypoint.sh`: group 10002, mode `0664`;
+4. starts a new gateway container and waits up to 180 seconds for its healthcheck to pass.
+
+`gateway/state/actions-audit.log` records `ok` only if step 4 passes. Any other end is recorded as
+`failed` or `refused`, with the reason. The operator must be in group 10002 (**Ownership prep** above),
+and `docker compose up` must accept `--wait` and `--wait-timeout`.
+
+After a failed health check the restored database stays in place. To return to the replaced one, take
+`<utc-ts>` from the audit line and run:
+
+```sh
+cd "$AUSMT_CODE_DIR/deploy"
+docker compose -f compose.yaml --profile gateway stop gateway
+STATE="${AUSMT_DATA_DIR:?}/gateway/state"
+ls -l "$STATE/replaced-db/<utc-ts>/"          # must list gateway.sqlite before you go on
+rm -f "$STATE/gateway.sqlite" "$STATE/gateway.sqlite-wal" "$STATE/gateway.sqlite-shm"
+mv "$STATE/replaced-db/<utc-ts>/"gateway.sqlite* "$STATE/"
+docker compose -f compose.yaml --profile gateway up -d gateway
+```
+
+Nothing deletes the `replaced-db/` folders, and the backup does not copy them. Each holds submitter
+personal data, so delete it once you are sure the restore is good.
+
 #### Real RESTORE procedure (when you actually need it)
 
 1. **Stop the gateway** so nothing writes the DB mid-restore:
@@ -1017,6 +1069,7 @@ reconstruct.
 | `backup.sh`: "backups dir does not exist and its parent is not writable … `sudo install -d`" | The backups dir was never pre-created and its parent (the data root) is root-owned, so `backup.sh` cannot create it. Run the printed `sudo install -d -o <operator> … -m 0750 <dir>` (the install-runbook prerequisite). |
 | `pull-backup.sh`: "could not resolve 'latest' … remote unreachable" | The tailnet is down, SSH auth failed, or no backup has run yet (`backups/latest` missing). Check `tailscale status`, your SSH key, and `systemctl list-timers ausmt-backup.timer` on the box. |
 | `restore-drill.sh`: "integrity_check did NOT return ok" | The snapshot is **corrupt** — it would not restore. Check `backup.sh` used the WAL-safe `.backup` (host `sqlite3` present?), then re-take and re-drill. Do not rely on that snapshot. |
+| Audit log: `failed: gateway did not report healthy` after a workbench restore | The new container did not pass its healthcheck in time, or compose refused the command. Read `docker compose --profile gateway logs gateway` and `journalctl -u ausmt-actions.service`. The audit line names the folder that holds the replaced database; put it back as in "Restore from the curator workbench". |
 | `restore-drill.sh`: "the uploader_keys table is MISSING (schema < v2)" | The DB predates curator-managed keys. Back up from a v2 gateway, or migrate first. |
 
 ---

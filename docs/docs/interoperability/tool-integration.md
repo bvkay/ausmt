@@ -80,6 +80,10 @@ What the derivation had to change is visible in the file:
   recorded as a conditioning note in that station's `station.json` under `canonical_conditioning`; a
   rotation angle the source did not assert is zero-filled and noted as not asserted. Read
   `canonical_conditioning` before treating any of those fields as an observation.
+- **The XML and the MTH5 can lack a tipper the EDI carries.** Where a survey declares that no
+  vertical coil was recorded at a station, AusMT's renditions carry the impedance without the
+  tipper and name no vertical magnetic channel, and `canonical_conditioning` holds a note beginning
+  `tipper withheld`. The EDI is the custodian's file and is served unchanged.
 
 ### MTH5 comes two ways, transfer functions only
 
@@ -110,9 +114,11 @@ m.close_mth5()
 
 Read `m.tf_summary.array` directly rather than calling `summarize()`, which needs write access and
 fails on a file opened `mode="r"` with `KeyError: "Couldn't delete link (no write intent on file)"`.
-The bundles need a current HDF5 library: h5py 3.12.1 against libhdf5 1.12.1 cannot open the
-`tf_summary` table (`KeyError: 'Unable to open object (bad version number for datatype message)'`);
-h5py 3.16.0 against libhdf5 2.0.0 opens it.
+Every MTH5 file is written in the HDF5 1.10 file format, so any HDF5 library from 1.10 on reads it,
+whatever library the build host runs. A file that fails with
+`KeyError: 'Unable to open object (bad version number for datatype message)'` on the
+`transfer_function` array or a summary table was written in a newer format than the reading library
+knows: fetch the file again, and report it if a fresh copy still fails.
 
 The survey group carries rights and credit as attributes. `Experiment/Surveys/<slug>` holds
 `release_license` (`CC-BY-4.0` on all 25 bundles in the live corpus), `acquired_by.organization`,
