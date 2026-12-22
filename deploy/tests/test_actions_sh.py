@@ -89,9 +89,10 @@ def _service_gid() -> int:
 
 
 def _write_gateway_image_files(code: Path) -> None:
-    """Copy the image files that define the gateway's group and umask into the fake checkout.
+    """Copy the gateway image files into the fake checkout.
 
-    Only the group number changes, to one an unprivileged test process is allowed to assign."""
+    They define the gateway's group and umask. Only the group number changes, to one an unprivileged
+    test process is allowed to assign."""
     dest = code / "deploy" / "docker"
     dest.mkdir(parents=True, exist_ok=True)
     for name in _GATEWAY_IMAGE_FILES:
@@ -359,9 +360,11 @@ def _kept(state: Path) -> dict[str, bytes]:
 
 @pytest.mark.skipif(not hasattr(os, "getgid"), reason="POSIX groups and modes are not available")
 def test_restored_db_has_the_gateway_group_and_mode(tmp_path):
-    """RESTORE FILE-IDENTITY PIN. The agent's account is not the gateway's, so the gateway reaches the
-    restored DB through its group and must be able to write it. FAILS IF the file does not carry the
-    group from gateway.Dockerfile and the mode the entrypoint umask gives a new file (0664)."""
+    """The restored DB carries the gateway's own group and mode.
+
+    The agent's account is not the gateway's, so the gateway reaches the restored DB through its group
+    and must be able to write it. FAILS IF the file does not carry the group from gateway.Dockerfile
+    and the mode the entrypoint umask gives a new file (0664)."""
     t = _restore_tree(tmp_path, healthy=True)
     r = _run(t["env"])
     assert r.returncode == 0, r.stderr
@@ -370,8 +373,10 @@ def test_restored_db_has_the_gateway_group_and_mode(tmp_path):
 
 
 def test_restore_refuses_before_the_stop_when_the_gateway_identity_is_unknown(tmp_path):
-    """FAILS IF a checkout that does not define the gateway's umask still leads to a stopped gateway
-    or a changed live DB. Non-vacuous: the same tree restores when the definition is present."""
+    """An unknown gateway group or umask refuses the restore before the stop.
+
+    FAILS IF a checkout that does not define the gateway's umask still leads to a stopped gateway or a
+    changed live DB. Non-vacuous: the same tree restores when the definition is present."""
     t = _restore_tree(tmp_path, healthy=True)
     (t["code"] / "deploy" / "docker" / "gateway-entrypoint.sh").write_text("#!/bin/sh\n", encoding="utf-8")
     r = _run(t["env"])
@@ -382,8 +387,10 @@ def test_restore_refuses_before_the_stop_when_the_gateway_identity_is_unknown(tm
 
 
 def test_restore_records_failure_when_the_gateway_never_becomes_healthy(tmp_path):
-    """RESTORE HEALTH PIN, negative leg. FAILS IF the audit says ok, or the exit code is 0, while the
-    gateway never reports healthy; or if the outcome does not give the reason."""
+    """A gateway that never reports healthy makes the restore a failure.
+
+    FAILS IF the audit says ok, or the exit code is 0, while the gateway never reports healthy; or if
+    the outcome does not give the reason."""
     t = _restore_tree(tmp_path, healthy=False)
     r = _run(t["env"])
     lines = [ln for ln in _audit_lines(t["state"]) if "intent=restore" in ln]
@@ -394,9 +401,10 @@ def test_restore_records_failure_when_the_gateway_never_becomes_healthy(tmp_path
 
 
 def test_restore_records_ok_only_after_the_gateway_is_healthy(tmp_path):
-    """RESTORE HEALTH PIN, positive leg. FAILS IF ok is recorded without a bounded health wait, if it
-    is recorded before the wait returns, or if a container that survived the stop (and still holds
-    the replaced DB open) could satisfy the wait."""
+    """The restore records ok only after a bounded health wait passes.
+
+    FAILS IF ok is recorded without that wait, if it is recorded before the wait returns, or if a
+    container that survived the stop (and still holds the replaced DB open) could satisfy the wait."""
     t = _restore_tree(tmp_path, healthy=True)
     r = _run(t["env"])
     assert r.returncode == 0, r.stderr
@@ -410,8 +418,10 @@ def test_restore_records_ok_only_after_the_gateway_is_healthy(tmp_path):
 
 @pytest.mark.parametrize("healthy", [True, False])
 def test_restore_keeps_the_replaced_db(tmp_path, healthy):
-    """RESTORE KEEP PIN. FAILS IF the replaced DB or its WAL sidecar (which can hold committed rows)
-    is gone after a restore, or the audit line does not say where they are."""
+    """The replaced DB and its WAL sidecar stay recoverable after a restore.
+
+    FAILS IF either is gone (the WAL can hold committed rows), or the audit line does not say where
+    they are."""
     t = _restore_tree(tmp_path, healthy=healthy)
     _run(t["env"])
     assert (t["state"] / "gateway.sqlite").read_bytes() == b"SNAPSHOT-DB-BYTES"
@@ -422,8 +432,10 @@ def test_restore_keeps_the_replaced_db(tmp_path, healthy):
 
 
 def test_restore_puts_the_live_db_back_when_the_swap_fails(tmp_path):
-    """FAILS IF a swap that cannot move the staged copy into place leaves the live DB or its WAL
-    sidecar missing or changed. A `mv` on PATH that refuses the staged file forces that failure."""
+    """A failed swap leaves the live DB and its WAL sidecar in place.
+
+    FAILS IF a swap that cannot move the staged copy into place leaves either file missing or changed.
+    A `mv` on PATH that refuses the staged file forces that failure."""
     t = _restore_tree(tmp_path, healthy=True)
     bindir = tmp_path / "bin"
     bindir.mkdir()
