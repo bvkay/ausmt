@@ -144,9 +144,6 @@ _DOWNLOAD_FAMILIES = ("edi", "xml", "h5", "bundles")
 # bundles, and files + bundles stays equal to the survey's counted downloads.
 _KIND_PROCESSING = "processing"
 _SPLIT_COUNTER = {"file": "files", "bundle": "bundles", _KIND_PROCESSING: "bundles"}
-# A set row names the format of its member files, but what is downloaded is a zip of them, so the
-# format dimension counts it beside the survey's own zip of that format, never as a single file.
-_SET_FORMAT = {"edi": "edi-zip"}
 
 _DATA_PREFIX = "/data/"
 _VISIT_PATH = "/data/catalogue.json"
@@ -840,30 +837,30 @@ def build_reverse_map(manifest: dict | None) -> dict[str, dict]:
         if url:
             out[url] = {"survey": row.get("survey"), "station": None,
                         "slug": row.get("slug"), "format": row.get("format"), "kind": "bundle"}
-    # A set of other processing names its survey by SLUG, while every per-survey map here is keyed on
-    # the LABEL, so the label comes from the survey's own bundle rows. A row with no such bundle row,
-    # or whose url a file or bundle row already holds, is not indexed: it can neither invent a survey
-    # the build did not serve nor override a published artifact. Only a non-empty string is a slug or
-    # a format, so a malformed row is skipped, and its download is unattributed, rather than used as a
-    # dict key that stops the fold of every other download.
+    # A set of other processing is joined to its survey by SLUG, while every per-survey map here is
+    # keyed on the LABEL, so the label comes from the survey's own bundle rows and the set row's own
+    # `survey` name is not read: a name that disagrees cannot split one survey's downloads over two.
+    # A row with no such bundle row, or whose url a file or bundle row already holds, is not indexed:
+    # it can neither invent a survey the build did not serve nor override a published artifact. Only a
+    # non-empty string is a slug or a format, so a malformed row is skipped, and its download is
+    # unattributed, rather than used as a dict key that stops the fold of every other download.
     labels = {r["slug"]: r["survey"] for r in manifest.get("bundles") or []
               if isinstance(r, dict) and _nonempty_str(r.get("slug")) and r.get("survey")}
     # Only a list carries sets: any other value is read as no sets, never iterated, so a malformed
     # manifest cannot stop the fold of the downloads it does describe.
     sets = manifest.get("other_processing")
     for row in sets if isinstance(sets, list) else []:
-        if (not isinstance(row, dict) or not _nonempty_str(row.get("survey"))
+        if (not isinstance(row, dict) or not _nonempty_str(row.get("slug"))
                 or not _nonempty_str(row.get("format"))):
             continue
         url = _norm_url(row.get("url"))
-        survey = labels.get(row["survey"])
-        fmt = row["format"]
+        survey = labels.get(row["slug"])
         # A set is a zip in bundles/, so only a url of that shape is indexed: a url joined onto a
         # non-empty base_url can never match a served request, exactly as for a bundle row. Of two set
         # rows with one url the first is kept, so a later row can never re-attribute a download.
         if url and _is_bundle_path(url) and survey and url not in out:
-            out[url] = {"survey": survey, "station": None, "slug": row["survey"],
-                        "format": _SET_FORMAT.get(fmt, fmt), "kind": _KIND_PROCESSING}
+            out[url] = {"survey": survey, "station": None, "slug": row["slug"],
+                        "format": row["format"], "kind": _KIND_PROCESSING}
     return out
 
 
