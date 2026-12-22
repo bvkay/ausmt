@@ -1,16 +1,11 @@
-"""`files_written`, and a value YAML cannot construct, as the engine reads them.
+"""The side file as the engine reads it: dates, and text it cannot print or build.
 
-The reader is engine/extract/_other_processing.py.
-
-Pins, each over a real package on disk read by load():
-  * a year and month written in full-width digits refuse the set, because the field takes ASCII
-    digits only and is printed as written on the page and in README.txt;
-  * an ordinary year and month written in ASCII digits stays accepted;
-  * an unquoted date no calendar holds refuses the whole side file, because YAML cannot make a value
-    of it, and the build goes on: the survey that carries the file and every other survey publish;
-  * a value under an explicit tag it does not fit, or nested too deep to read, refuses the whole
-    side file the same way, whatever exception PyYAML raises for it.
+The reader is engine/extract/_other_processing.py. A value it cannot accept refuses the set, or
+the whole side file where YAML cannot read it, and the build goes on: the survey that carries
+the file and every other survey publish. No value in the file may raise, and every refusal can
+be written to build_report.json.
 """
+import json
 import sys
 from pathlib import Path
 
@@ -113,3 +108,88 @@ def test_an_unquoted_impossible_date_leaves_the_rest_of_the_build_standing(tmp_p
     assert row["id"] is None and row["bundle"] is None
     assert row["refused"].startswith(f"{op.SIDE_FILE} could not be read as YAML"), row
     assert [w for w in report["warnings"] if "NOT built" in w and op.SIDE_FILE in w], report
+
+
+ATTRIBUTION = ("    attribution: >-\n      Named by the folder in the custodian's release. "
+               "The files name no processor.\n")
+SURROGATE = [
+    ("label", "label: Contractor processing, fixture", 'label: "Contractor\\uD800 processing"'),
+    ("processed_by", "processed_by: Example Contractor", 'processed_by: "Example\\uD800"'),
+    ("software", "software: not stated", 'software: "x\\uD800"'),
+    ("attribution", ATTRIBUTION, '    attribution: "Named\\uD800 by the folder"\n'),
+    ("source record", "record: EXAMPLE record 1", 'record: "EXAMPLE\\uD800 record"'),
+    ("source folder", "folder: Example-Final_EDI_Files", 'folder: "Example\\uD800"'),
+    ("stations key", '"Vulcan_A2.edi": A1', '"Vulcan\\uD800_A2.edi": A1'),
+    ("unknown key", "    software: not stated", '    software: not stated\n    "odd\\uD800": 1'),
+]
+
+
+def _refused(tmp_path, old, new):
+    """The refusals for the fixture side file with `old` replaced by `new`; fails if load raises."""
+    side = fx.SIDE_YAML.format(set_id=SET_ID)
+    assert old in side, old
+    pkg = fx.make_package(tmp_path / "surveys", side=side.replace(old, new, 1))
+    try:
+        entries, refusals = op.load(pkg)
+    except Exception as e:  # noqa: BLE001
+        pytest.fail(f"load() let the value stop the build: {type(e).__name__}")
+    assert entries == []
+    return refusals
+
+
+@pytest.mark.parametrize("old, new", [c[1:] for c in SURROGATE], ids=[c[0] for c in SURROGATE])
+def test_a_lone_surrogate_refuses_the_set_with_a_reason_that_can_be_written(tmp_path, old, new):
+    (refusal,) = _refused(tmp_path, old, new)
+    assert refusal["id"] == SET_ID
+    json.dumps(refusal, ensure_ascii=False).encode("utf-8")
+
+
+def test_a_lone_surrogate_leaves_the_rest_of_the_build_standing(tmp_path):
+    root, out = tmp_path / "surveys", tmp_path / "out"
+    fx.make_package(root, side=fx.SIDE_YAML.format(set_id=SET_ID).replace(*SURROGATE[0][1:]))
+    fx.make_package(root, slug="op-odd", side=fx.SIDE_YAML.format(set_id=SET_ID).replace(
+        *SURROGATE[-1][1:]))
+    fx.build(root, out)
+    man = fx.read_json(out / "manifest.json")
+    assert man["other_processing"] == []
+    assert {f"bundles/{SLUG}-edi.zip", "bundles/op-odd-edi.zip"} <= {b["url"] for b in man["bundles"]}
+    for slug in (SLUG, "op-odd"):
+        (row,) = fx.read_json(out / "build_report.json")["surveys"][slug]["other_processing"]
+        assert row["bundle"] is None and row["refused"], row
+
+
+# Written as an explicit key (?) where it is one: YAML reads a plain key of 1,024 characters at most.
+LONG = "0x" + "f" * 5000
+UNPRINTABLE = [
+    ("entry key", "    software: not stated", f"    software: not stated\n    ? {LONG}\n    : 1"),
+    ("formats item", "formats: [edi]", f"formats: [{LONG}]"),
+    ("stations key", '      "Vulcan_A2.edi": A1', f"      ? {LONG}\n      : A1"),
+]
+
+
+@pytest.mark.parametrize("old, new", [c[1:] for c in UNPRINTABLE],
+                         ids=[c[0] for c in UNPRINTABLE])
+def test_a_number_too_long_to_print_refuses_the_set(tmp_path, old, new):
+    (refusal,) = _refused(tmp_path, old, new)
+    assert refusal["id"] == SET_ID
+
+
+def test_a_refusal_reason_is_bounded_whatever_the_value_prints_as(tmp_path):
+    nested = ("formats: [&a [x, x, x, x, x, x], &b [*a, *a, *a, *a, *a, *a], "
+              "&c [*b, *b, *b, *b, *b, *b], [*c, *c, *c, *c, *c, *c]]")
+    (refusal,) = _refused(tmp_path, "formats: [edi]", nested)
+    assert refusal["id"] == SET_ID
+    assert len(refusal["reason"]) <= op.REASON_MAX_LEN, len(refusal["reason"])
+
+
+def test_a_linked_side_file_is_refused(tmp_path):
+    pkg = fx.make_package(tmp_path / "surveys")
+    side, elsewhere = pkg / op.SIDE_FILE, tmp_path / "elsewhere.yaml"
+    elsewhere.write_bytes(side.read_bytes())
+    side.unlink()
+    side.symlink_to(elsewhere)
+    for state in ("resolves", "dangles"):
+        entries, refusals = op.load(pkg)
+        assert entries == [], state
+        assert [r for r in refusals if r["id"] is None and "link" in r["reason"]], (state, refusals)
+        elsewhere.unlink(missing_ok=True)
