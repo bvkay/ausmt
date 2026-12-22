@@ -4968,10 +4968,12 @@ def _mth5_pool_stop():
 # label, the FINAL station id (sanitised inside the writer), the record's declared
 # source_provenance (stamped into station comments), the SMETA projection the survey_metadata
 # mapping reads, the installed mt_metadata/mth5 stack with its VCS commits (in the salt) and
-# h5py/HDF5 (below). Nothing else of the record is read by _write_tf_mth5 but the gate's `_survey`
-# tag, which only the collection tier sets; the coordinate policy, the withhold predicate and the
-# channel masks decide MEMBERSHIP (which stations reach a writer), and the survey key binds
-# membership through its member keys. tests/test_build_cache_mth5.py pins every component.
+# h5py/HDF5 (below). Nothing else of the record is read by _write_tf_mth5 but two things: the
+# gate's `_survey` tag, which only the collection tier sets, and `tipper_not_recorded`, which is a
+# function of the survey.yaml declarations and the station id, both key parts already. The
+# coordinate policy, the withhold predicate and the impedance masks decide MEMBERSHIP (which
+# stations reach a writer), and the survey key binds membership through its member keys.
+# tests/test_build_cache_mth5.py pins every component.
 _MTH5_ENTRY_TAG = "mth5-entry-v1"
 
 

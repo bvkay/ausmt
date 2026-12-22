@@ -474,16 +474,17 @@ member order does not (mth5 addresses stations by name)
 **Inputs that are deliberately not key parts, and why:**
 
 * *Coordinate access generalisation, the `channels_recorded` impedance mask
-  (`derived_rendition_withheld`), the per-station `station_channels` masks.* They decide
-  MEMBERSHIP, before any key is derived: a withheld or generalised station reaches no writer and
-  gets no entry, and the survey key binds membership through its member keys. The writer re-reads
-  the source file, never the masked record; `test_record_fields_outside_the_key_cannot_reach_the_h5`
-  writes a record carrying nulled coordinates, masks, run facts and other fields and gets a
-  semantically equal file and an equal key. All three declarations live in survey.yaml, so the
-  survey digest moves every key of that survey when one changes in any case. (The tipper mask is
-  not a withhold and a masked tipper is republished in both MTH5 tiers; that is the recorded
-  policy gap in `derived_rendition_withheld`, not a cache matter: the cache serves exactly what a
-  fresh write would.)
+  (`derived_rendition_withheld`), the per-station `station_channels` impedance masks.* They
+  decide MEMBERSHIP, before any key is derived: a withheld or generalised station reaches no
+  writer and gets no entry, and the survey key binds membership through its member keys.
+  `test_record_fields_outside_the_key_cannot_reach_the_h5` writes a record carrying nulled
+  coordinates, run facts and other fields and gets a semantically equal file and an equal key.
+* *The declared tipper flag* (`tipper_not_recorded`). It is not a membership decision: it changes
+  the bytes written, because the writer withholds the tipper and the vertical channel of a
+  station declared without a vertical coil (`derived_tipper_withheld`). It needs no key part of
+  its own. The flag is a function of the `channels_recorded` and `station_channels`
+  declarations and the station id; the declarations live in survey.yaml, whose digest is in
+  every key of that survey, and the id is a key part.
 * *Run facts* (`run-metadata.csv`, the >INFO dialect facts in the parse row). `_write_tf_mth5`
   reads the record in three places only: `r["id"]`, `source_provenance`, and the round-trip
   gate's `_survey` lookup tag, which only the collection tier sets and which that tier's

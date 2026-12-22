@@ -1,24 +1,9 @@
-"""A tipper the build withholds is withheld from every rendition AusMT derives.
+"""A declaration without a vertical coil reaches every rendition AusMT derives.
 
-A survey or a station declared without a vertical coil has its tipper masked in the catalogue and
-the curves. The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source file, so
-they carry no tipper only if the emitters withhold it too. The custodian's EDI is served byte for
-byte, tipper block and all: it is their file.
-
-Pins, each over a real build with every derived rendition switched on:
-  * with no declaration, the XML and both MTH5 tiers carry the file's tipper (the control);
-  * a survey declared without a vertical coil serves an XML and MTH5 files with the impedance the
-    file holds and no tipper, name no vertical magnetometer in them, and says so in the station
-    record and the build report, while the served EDI is the source file's bytes;
-  * a station_channels declaration strips the named station and leaves its neighbour's tipper;
-  * a station declared without a vertical coil whose file names a vertical channel and holds no
-    tipper names no vertical magnetometer in its XML or MTH5 either, under both declarations, and
-    no build warning says a tipper was masked for it;
-  * a tipper-only station declared without a vertical coil has nothing left to derive and gets no
-    XML and no MTH5;
-  * a warm build over a cache strips exactly as the cold build did;
-  * _mtm.withhold_tipper leaves the impedance and its error untouched, and removes the vertical
-    channel only when asked to.
+The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source file, so they carry
+no tipper and name no vertical channel only if the emitters withhold both. The custodian's EDI is
+served byte for byte, tipper block and all. Each test runs a real build with every derived
+rendition switched on.
 """
 import json
 import re

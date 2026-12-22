@@ -677,8 +677,10 @@ def test_pid_status_and_unread_smeta_fields_cannot_reach_the_h5(tmp_path):
 
 
 def test_record_fields_outside_the_key_cannot_reach_the_h5(tmp_path):
-    """FAILS IF: a station-record field the key does not bind (the coordinate mask, run facts,
-    channel masks, anything but id and source_provenance) changes the written file."""
+    """FAILS IF: a station-record field the key does not bind changes the written file.
+
+    Such fields are the coordinate mask, run facts, the placeholder flag and the components:
+    anything but id, source_provenance and the declared tipper flag, which survey.yaml binds."""
     edi = SAMPLE_EDIS[0]
     lean = {"id": "S1", "source_provenance": {"original_filename": "orig.edi"}}
     fat = {**lean, "lat": None, "lon": None, "elev": None, "variant": "v1", "components": ["Z"],

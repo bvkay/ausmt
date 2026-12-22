@@ -459,9 +459,11 @@ vertical coil withholds its tipper and its vertical channel, from the served EMT
 renditions as well as the catalogue and the curves, and neither horizontal electric channel
 withholds its impedance and everything
 derived from it. Only the named stations are touched; the survey-wide declaration, when
-both are present, still applies to every station. The build report names each masked station and
-any key that matches nothing the survey publishes, which masks nothing and is reported rather than
-ignored.
+both are present, still applies to every station. The build report counts the stations whose
+tipper or impedance was masked and names the first eight, and reports any key that matches nothing
+the survey publishes, which masks nothing and is reported rather than ignored. A declared station
+whose file holds no tipper has nothing masked and is not counted; its station record carries the
+note.
 
 ## 5 Identifiers
 

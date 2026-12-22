@@ -751,12 +751,13 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
         atol: Absolute tolerance of the round-trip comparison.
 
     Returns:
-        The two files written and the conditioning notes (rotation unknown, source id kept,
-        citation provenance, a withheld tipper), which the caller persists.
+        The two files written, the period count, the largest round-trip difference, the library
+        versions, and the conditioning notes (rotation unknown, source id kept, citation
+        provenance, a withheld tipper), which the caller persists.
 
     Raises:
-        RuntimeError: The served transfer function does not survive the round trip, or the
-            station has neither an impedance nor a tipper to certify.
+        RuntimeError: The served transfer function does not survive the round trip, or nothing
+            is left to certify: no impedance and no tipper, or no periods.
     """
     import numpy as np  # noqa: PLC0415
     from mt_metadata.transfer_functions.core import TF  # noqa: PLC0415
@@ -797,6 +798,10 @@ def normalize(src: str | Path, out_dir: str | Path, *, survey_id: str,
     tf, _parse_fallback = read_with_fallback(src)
     if tipper_withheld:
         withhold_tipper(tf, tipper_withheld)
+        if not tf.has_impedance():
+            raise RuntimeError(
+                f"canonical EMTF-XML QC for {src.name}: the tipper is withheld and the file holds "
+                f"no impedance; nothing to certify")
     notes = condition_tf(tf, survey_id=survey_id, station_id=station_id, survey_meta=survey_meta,
                          source_format=src.suffix.lower(), source_provenance=source_provenance)
     if tipper_withheld:
