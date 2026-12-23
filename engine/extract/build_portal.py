@@ -50,6 +50,7 @@ import _presence as presence        # noqa: E402  (the presence rule: mt_metadat
 import _runfacts as rfacts          # noqa: E402  (the six >INFO dialect extractors for run acquisition facts)
 import _runids as runids            # noqa: E402  (the persistent per-survey run-id store)
 import _runsheet as runsheet        # noqa: E402  (whitelist ingest of survey-declared run-metadata.csv)
+import _other_processing as otherproc  # noqa: E402  (sets of other processing, one EDI bundle per set)
 import _tsindex as tsindex          # noqa: E402  (the per-survey verified-resource register, read offline)
 import _tsproject as tsproject      # noqa: E402  (the ONE projection: flag/count/route from the register)
 import _stationcheck as stcheck     # noqa: E402  (station semantics beyond JSON Schema; shared with scripts/verify.py)
@@ -4452,6 +4453,93 @@ def _emit_survey_edi_zip(served_edis, slug, out, license_txt=None):
     return f"bundles/{slug}-edi.zip", zpath
 
 
+def _published_station_ids(stations, ids_map: dict, gate_report: dict, inputs) -> set:
+    """Every station id one survey publishes, served in this build or not: the id of each parsed
+    station record, each station_ids map value, and for each file the build dropped the id it
+    would publish, whether the reader read the file or not. That is its station_ids value where it
+    has one; else the id made from its DATAID label (otherproc.dataid_label, the reading the parse
+    names a station by, then parse_dataid and safe_component, as a parsed file is named); else the
+    name its drop row gives, under safe_component, which also names a file that cannot be read
+    again. Only an EDI drop row is read for a label: an MTH5 drop row names one record of a file
+    that holds many, so its own name is the only id it states."""
+    by_name = {Path(p).name: Path(p) for p in inputs}
+    out = {r["id"] for (_p, r) in stations} | set(ids_map.values())
+    for d in gate_report.get("stations_dropped", []):
+        name = d.get("file") or ""
+        sid = stnids.override_for(ids_map, name)
+        if sid is None:
+            label = None
+            if name.lower().endswith(".edi") and name in by_name:
+                try:
+                    label = otherproc.dataid_label(ep.read_norm(by_name[name]))
+                except OSError:
+                    label = None
+            sid = safe_component(cat.parse_dataid(label)[0] if label else d["station"])
+        out.add(sid)
+    return out
+
+
+def _emit_other_processing(pkgdir, slug, label, out, meta, org, lic, custodian, base_url,
+                           served_records, published_ids, runs_by_id, manifest_rows, sets_by_slug,
+                           warnings, *, licence_text, page_url):
+    """Build one survey's sets of other processing (extract/_other_processing) and return its
+    build_report rows, [] for a package that declares none.
+
+    `served_records` are the station records this build served an EDI for. A set row naming a
+    station of `published_ids` (every station id the survey publishes, served or not) that is not
+    among the served records is left out; a row naming an id outside `published_ids` refuses its
+    set. `runs_by_id` is {station id: runs}, the runs station.json publishes; the served
+    records' occupation windows come from it. Each built set appends one manifest row to
+    `manifest_rows` (a bundle row's keys under format `edi-zip`, plus the set's `id` and `label`)
+    and one page record to `sets_by_slug[slug]`. `licence_text` is the LICENSE.txt the survey's own
+    zips carry and `page_url` the survey page's address, the citation's locator where the record
+    carries no identifier of its own ("" for a build with no site base). Each set that is refused,
+    has rows left out, or is not offered (no row left, so no bundle and no manifest row) becomes ONE
+    counted survey warning, however many rows it leaves out (its build_report row lists them; a
+    refused set's warning gives the refusal), so a set that failed never hides behind a green
+    build."""
+    entries, refusals = otherproc.load(pkgdir)
+    if not entries and not refusals:
+        return []
+    served = otherproc.published_station_facts(served_records, runs_by_id)
+    cid = canon_license(lic)
+    rows = [otherproc.report_row(r["id"], refused=r["reason"]) for r in refusals]
+    for r in refusals:
+        print(f"  {slug}: other processing {r['id'] or otherproc.SIDE_FILE} NOT built: "
+              f"{r['reason']}", file=sys.stderr)
+        warnings.append(f"other processing {r['id'] or otherproc.SIDE_FILE} NOT built: {r['reason']}")
+    for entry in entries:
+        res = otherproc.build_set(entry, pkgdir, slug, out, served, published=published_ids,
+                                  survey=label, licence=cid,
+                                  licence_deed=otherproc.licence_url(cid), licensor=custodian,
+                                  citation=pages.citation_text(meta, org, label, page_url),
+                                  licence_text=licence_text)
+        rows.append(otherproc.report_row(entry.id, res))
+        if res.not_offered:
+            print(f"  {slug}: other processing {entry.id} not offered: none of its stations is "
+                  f"served in this build", file=sys.stderr)
+            warnings.append(f"other processing {entry.id} not offered: none of its "
+                            f"{len(res.left_out)} station(s) is served in this build "
+                            f"[{', '.join(x['station'] for x in res.left_out[:8])}"
+                            f"{', ...' if len(res.left_out) > 8 else ''}]")
+            continue
+        if res.refused:
+            print(f"  {slug}: other processing {entry.id} NOT built: {res.refused}", file=sys.stderr)
+            warnings.append(f"other processing {entry.id} NOT built: {res.refused}")
+            continue
+        if res.left_out:
+            warnings.append(f"other processing {entry.id}: {len(res.left_out)} station(s) left out, "
+                            f"not served in this build "
+                            f"[{', '.join(x['station'] for x in res.left_out[:8])}"
+                            f"{', ...' if len(res.left_out) > 8 else ''}]")
+        row = {**_bundle_row(label, slug, "edi-zip", res.path, res.rel, lic, len(res.stations),
+                             base_url=base_url, custodian=custodian),
+               "id": entry.id, "label": entry.label}
+        manifest_rows.append(row)
+        sets_by_slug.setdefault(slug, []).append(otherproc.page_record(entry, res, row))
+    return rows
+
+
 def _emit_survey_xml_zip(xml_paths, slug, out, license_txt=None):
     """Pre-build a per-survey EMTF-XML zip (out/bundles/<slug>-xml.zip) from the survey's
     already-emitted canonical EMTF-XMLs — the exact byte-reproducible convention as _emit_survey_edi_zip
@@ -5567,6 +5655,14 @@ def discover_work(a, ap, validator):
             sy_digest = hashlib.sha256(sy_raw).hexdigest()   # the ONE digest this survey builds under
             label = y.get("name", d.name)
             slug = safe_component(y.get("slug", d.name))   # untrusted slug -> safe paths/ids
+            # Tested on the slug the build publishes, whether or not the package carries a set: the
+            # survey whose zip would take a set's name is not the one that declares the set.
+            if otherproc.has_reserved_word(slug):
+                _why = (f"slug '{slug}' has '{otherproc.RESERVED_WORD}' as one of its "
+                        f"hyphen-separated words, which is reserved for sets of other processing")
+                print(f"SKIP {d.name}: {_why} -- survey dropped", file=sys.stderr)
+                surveys_dropped.append((d.name, _why))
+                continue
             edis = sorted((d / "transfer_functions" / "edi").glob("*.edi"))
             mh = sorted((d / "transfer_functions" / "mth5").glob("*.h5")) \
                 + sorted((d / "transfer_functions" / "mth5").glob("*.mth5"))
@@ -5833,7 +5929,11 @@ def _main_build(argv=None):
 
     all_stations, all_tf, all_sci = [], [], []
     # manifest: per-station artifacts (files) + per-survey bundles (bundles). Key-based, NOT positional.
-    surveys_meta, manifest = {}, {"files": [], "bundles": []}
+    # other_processing: one row per built set of other processing (outside files and bundles).
+    surveys_meta, manifest = {}, {"files": [], "bundles": [], "other_processing": []}
+    # {slug: [otherproc.page_record]} for every set this build published, in side-file order: what a
+    # page needs to describe a survey's other processing without reading the side file again.
+    other_processing_sets: dict = {}
     dropped_surveys = []   # (label, n_inputs, reason|None): a survey that validated but yielded 0
                            # stations (reason None), or LAYER 2 dropped for an unserialisable SMETA
                            # (reason set) — either way it never silently vanishes from the build log.
@@ -5957,6 +6057,7 @@ def _main_build(argv=None):
     for label, org, inputs, kind, meta, pkgdir, slug, _survey_digest in work:
         _survey_t0 = _time.perf_counter()   # build_report.json duration_seconds (wall time for this survey)
         _survey_warnings: list = []         # structured survey-scoped warnings for build_report.json
+        _op_report: list = []               # this survey's other-processing rows for build_report.json
         # The coordinate-access policy for THIS survey (side-channel from discover_work; ('exact', {})
         # for a survey with no policy field and for every --raw entry). Drives the per-station byte gate
         # at the copy/emit sites below AND the post-QC mask seam. ONE source for both.
@@ -6281,6 +6382,7 @@ def _main_build(argv=None):
         _survey_run_sheet, _sheet_notes = runsheet.load(pkgdir)
         _run_notes += _sheet_notes
         _sheet_rows_consumed: set = set()
+        _runs_by_id: dict = {}   # {station id: the runs its station.json publishes}
         # The verified-resource register (--ts-index), read OFFLINE from a ROOT of per-survey files
         # (rule 14). UNLIKE the run-id store this is HARD: the store is a nice-to-have whose absence
         # costs a station its runs[], while a register row is a ROUTE to bytes on another host, so a
@@ -6441,6 +6543,7 @@ def _main_build(argv=None):
                 # it stays curation-only here. The record gets the run sheet's window and instruments.
                 _runs = withheld_station_runs(_acc["embargo_active"], _sheet_row, _survey_run_ids,
                                               r["id"])
+            _runs_by_id[r["id"]] = _runs
             _station_product_jobs.append(
                 (r, srow, label, org, meta, lic, slug, p,
                  (f"edi/{slug}/{served_edi.name}" if served_edi is not None else None),
@@ -6538,6 +6641,23 @@ def _main_build(argv=None):
                         # byte-reproducible), so the SAME LICENSE.txt instrument is written BESIDE it as a
                         # sidecar (bundles/<slug>-tf.LICENSE.txt). Identical bytes to the zip-internal LICENSE.txt.
                         (_hpath.parent / f"{slug}-tf.LICENSE.txt").write_text(_lic_txt, encoding="utf-8")
+            # Sets of other processing, after the survey's own bundles and only beside a written
+            # survey EDI zip, so a set rides exactly the licence, access and coordinate gates the
+            # survey's EDIs passed. A set row's station must be one this build served an EDI for.
+            # The survey's published ids also count the stations the build dropped, each under the
+            # id it would publish (_published_station_ids), so a withheld station is left out and
+            # reported while an id the survey never publishes refuses the set.
+            if _zpath and pkgdir:
+                _op_published = _published_station_ids(stations, _station_ids.ids or {},
+                                                       _gate_report, inputs)
+                _op_report = _emit_other_processing(
+                    pkgdir=pkgdir, slug=slug, label=label, out=out, meta=meta, org=org, lic=lic,
+                    custodian=_custodian, base_url=base_url,
+                    served_records=[r for (_p, r) in stations if r["ausmt_id"] in available_ids],
+                    published_ids=_op_published, runs_by_id=_runs_by_id,
+                    manifest_rows=manifest["other_processing"], sets_by_slug=other_processing_sets,
+                    warnings=_survey_warnings, licence_text=_lic_txt,
+                    page_url=pages.survey_url(a.sitemap_base, slug) if a.sitemap_base else "")
 
         # ---- survey-level conditioning NOTICE (Deliverable 1) + build_report entry (Deliverable 2) ----
         # ONE line per DISTINCT conditioning note (not one near-identical line per station — the
@@ -6747,6 +6867,9 @@ def _main_build(argv=None):
             "source_integrity": {"checked": _integrity["checked"],
                                  "verified": _integrity["verified"],
                                  "mismatches": list(_integrity["mismatches"])},
+            # What each declared set of other processing published, or why it was not built.
+            # Written ONLY for a served survey that declares a set or carries a set folder.
+            **({"other_processing": _op_report} if _op_report else {}),
             # Same shared aggregation as the log lines above: [{note,count,stations|null,except|null}].
             "conditioning": conditioning_report(conditioning_notes),
             # Frame/convention notes, same aggregation shape as `conditioning`.
@@ -7156,7 +7279,11 @@ def _main_build(argv=None):
                     "files": manifest["files"], "bundles": manifest["bundles"],
                     # The per-survey curve files, listed for their integrity; they are display
                     # products rather than downloads, so generated_count does not count them.
-                    "curves": curve_rows}
+                    "curves": curve_rows,
+                    # Sets of other processing: downloads of a survey that are not its published
+                    # processing, so generated_count does not count them and no url repeats one
+                    # in bundles.
+                    "other_processing": manifest["other_processing"]}
     (out / "manifest.json").write_text(_jdump(manifest_doc, separators=(",", ":")), encoding="utf-8")
 
     # ---- MTCAT discovery/federation document (portal owns data; shared minimal metadata) ----
@@ -7260,7 +7387,8 @@ def _main_build(argv=None):
             survey_docs=_survey_metadata_docs, station_docs=_station_docs,
             collections=coll_by_id, bundle_formats=_bundle_formats,
             survey_extent=survey_extent, survey_coll=_survey_coll,
-            bundle_rows=manifest_doc.get("bundles"), ts_access=_ts_access, mtcat=mtcat)
+            bundle_rows=manifest_doc.get("bundles"), ts_access=_ts_access, mtcat=mtcat,
+            other_processing=other_processing_sets)
         print(f"  pages/ -> {_n_pages} entity landing pages (tier 3)")
         base = a.sitemap_base.rstrip("/") + "/"
         from xml.sax.saxutils import escape as _xesc

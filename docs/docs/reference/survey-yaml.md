@@ -853,6 +853,104 @@ A `*_pid` cell is a DOI, with or without the `https://doi.org/` resolver prefix;
 | An embargoed survey publishes when and with what, and no more | An embargo withholds the transfer functions and everything derived from them; when a station was occupied and by which instruments is neither. Its withheld station record therefore carries a [closed `runs`](station-products.md#118-the-withheld-record) read from this sheet alone and never from the withheld file: the run id, `start`, `end` and `time_basis`, the logger, and the sensor of each magnetic channel, each with its PIDs. `sample_rate_hz`, the dipole lengths, the azimuths and the electric channels stay withheld. |
 | A `metadata_only` survey publishes no `runs` | Its withheld station record carries none, whatever the sheet holds. |
 
+### 11.4 `other-processing.yaml`, sets of other processing
+
+A SEPARATE FILE beside `survey.yaml`, optional. It describes the sets of other processing a package
+carries under `transfer_functions/other_processing/<set id>/edi/`: a custodian's files of a solution
+other than the published one, offered as one EDI zip per set on the survey page and in the manifest's
+[`other_processing`](../interoperability/api-reference.md#other-processing-of-a-survey) list. It is a
+side file rather than a `survey.yaml` block so that editing a set's note does not rebuild the
+survey's published stations.
+
+```yaml
+other_processing:
+  - id: cgg-2018
+    label: CGG processing, 2018
+    processed_by: CGG
+    attribution: >-
+      Named by the folder in the custodian's release. The files name no processor.
+    files_written: "2018-03"
+    software: not stated
+    source:
+      record: SARIG mesac26852
+      item: the download item
+      folder: CGG-Final_EDI_Files
+    note: >-
+      The curator's note, shown on the survey page and in the zip's README.txt.
+    formats: [edi]
+    stations:
+      "1.edi": RD18-001
+```
+
+The file is one mapping with the single key `other_processing`, a non-empty list. Every key shown is
+required except `source.item`, and an unknown key at any level fails. Every text field is a string
+as YAML reads it and says something: a field of spaces is a missing field. `label`, `processed_by`,
+`software`, `files_written` and the `source` fields are one line each, with no control character and
+no line or paragraph separator (Unicode categories Cc, Zl and Zp); `attribution` and `note` may run
+over several lines and carry nothing else of those. No text field and no file name may hold a lone
+surrogate (category Cs, written in YAML as an escape such as `\uD800`), which no text file can
+hold. A link in place of `other-processing.yaml` is refused, as a link under a set folder is.
+
+| Key | Rule |
+|---|---|
+| `id` | `^[a-z0-9]+(-[a-z0-9]+)*$`, at most 40 characters, unique in the file, and never with `processing` as one of its hyphen-separated words, so `<slug>-processing-<id>` splits one way only (`reprocessing-2019` is fine). It names the set's folder and its zip. A survey `slug` keeps the same word rule, whether or not the package carries a set: the validator fails such a slug and the build drops the survey. |
+| `label` | The display name, one line, at most 80 characters. |
+| `processed_by`, `attribution` | Who processed the set, and the evidence for that statement. |
+| `files_written` | Quoted text: `"YYYY"`, `"YYYY-MM"`, `"YYYY-MM-DD"`, or `"not stated"`. Unquoted, YAML reads `2018` as a number and `2018-03-20` as a date, and the set is refused; an unquoted date no calendar holds (`2018-02-30`) stops YAML reading the file, so every set in it is refused. |
+| `software` | Free text, or the literal `not stated`. |
+| `source.record`, `source.item`, `source.folder` | Where the files came from: the record, the download item, and the folder inside the download, with POSIX separators. `source.item` says something or is left out. |
+| `note` | The curator's note, plain text. |
+| `formats` | `[edi]`. Only EDI is built for a set; any other format is refused. |
+| `stations` | Bare file name in the set's `edi/` folder, on one line with no control character, to the PUBLISHED station id, by the rule below. One file per station. Each value is a publishable id (letters, digits, `.`, `_` and `-` only, at most 96 characters, no `..`, no leading `.` or `-`), quoted text where YAML would read it as a number or a date (`"101"`), with no space around it. A row names the published id, never the label as written in the file. |
+
+The published station id of a published file is one rule for both gates and for every file, whether
+the engine reader can read it or not, so a file the build drops counts under the id it would publish:
+
+1. its `station_ids` map value, where the package declares one;
+2. else the id made from its `DATAID` label, read as the build's parse reads it: the first line
+   that starts with `DATAID` (leading space and letter case ignored) and is followed by `=` and a
+   value, with white space of any kind allowed either side of the `=`. The value is the rest of
+   the line it starts on, with outer white space and surrounding double quotes dropped. From that
+   label take the station of a Phoenix remote-reference label `P=<station> R=<remote> (H)`, else
+   the label itself. Then drop white space at its ends, replace each character outside
+   `[A-Za-z0-9._-]` with `-`, collapse every `..` to `-`, and drop leading dots and hyphens
+   (`EX 01` is published as `EX-01` and `"222 "` as `222`); an id left empty by this rule is
+   published as `x`;
+3. else, for a file with no such label, its file stem under the same character rule. A parsed
+   file in which the engine reader finds a station name where this reading finds no label is
+   published under the reader's name; the validator knows such a file by its stem alone, so a set
+   row cannot name it.
+
+White space of any kind includes a line break, so a `DATAID` line with no visible value after its
+`=` is read on into the next line. The validator fails a file, published or in a set, whose
+`>HEAD` block holds such a line (the engine reader refuses most of them), so a package that
+passes the validator serves no station named from its header that way.
+
+| Rule | Why it is that way |
+|---|---|
+| `stations` is the only join | A custodian's set can reuse a published file name for another station, and the label inside a set file is the custodian's. A file name or a label never joins a set file to a station. |
+| `transfer_functions/other_processing/` holds one folder per declared set, a set's folder exactly `edi/`, and `edi/` exactly the files `stations` names | No placeholder file (`.gitkeep` included), no link and no further folder anywhere under it, and with no side file the folder is absent or empty. A stray file is bytes the build would not describe; a symlink is bytes from outside the package. |
+| The engine refuses a set that breaks these rules | The surveys repository's validator gates the file, and the engine still refuses such a set, reporting why in `build_report.json`, because it never trusts that the gate ran. |
+| A file the engine reader cannot read fails its set | No zip is written for the set. The file is reported under its full path inside the package, which a published file's name cannot collide with. |
+| A key given twice in one mapping, or a merge key (`<<`), refuses the whole file | A YAML reader keeps the last value of a repeated key without a word, so a file listed twice in `stations` would join to whichever line came last; a merge key is a second way to state a key that is already there. |
+| A `stations` value the survey does not publish refuses the set | An id that is no station of the survey, served or not, is a wrong join rather than a withheld station, so no zip is written and the reason names each such value and its file. |
+| A row whose published station this build does not serve is left out | The set rides the survey's own licence, access and coordinate gates; the row is reported and the zip holds the rest. A survey whose EDI zip is not served offers no set. |
+| A set with no served station is not offered | When every station a set maps is withheld or dropped in this build, no zip and no manifest row is written, and `build_report.json` and a survey warning say why. That is a state of the build, not a fault of the package, so withholding a station never stops a deploy. |
+| A set refused or missing stops the swap | `scripts/verify.py` fails a build in which a served survey declares a set that has no manifest row and is not a set with no served station, naming the set and the reason. It passes a set not offered only from its `build_report.json` row (`bundle` and `refused` both null), and only while no station that row leaves out has a served EDI file row in the manifest; with `--surveys`, also only while no station the package's own `stations` map names is served, and a set a served survey declares with neither a manifest row nor a `build_report.json` row fails whatever its stations. |
+
+Some rules are applied by the surveys repository's validator alone, and the engine does not repeat
+them: each set file lies within 10 m of its mapped station with no other published station more than
+1 m nearer; `files_written` is a date from 1950 to today (the engine checks only that it is a
+calendar date); a set file's name ends in lower-case `.edi` (the engine also takes `.EDI`);
+`source.folder` is a relative path with `/` separators and no `.`, `..` or empty segment (the
+engine refuses only a backslash or a leading `/`); and each set file has a `>FREQ` block and no
+`DATAID` line without a visible value in its `>HEAD` block. The two gates are held to one rule:
+the validator passes nothing the engine refuses, because an engine refusal stops the deploy at
+verify. The validator does not run the engine reader, so a file the reader refuses for any other
+reason is found only by building the package, and it refuses its set: build a package before it
+is merged. The validator's README (`ausmt-surveys/README.md`, section "Other processing") is the
+authority on what a package must satisfy.
+
 ---
 
 ## 12 Collection membership

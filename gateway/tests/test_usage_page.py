@@ -1142,6 +1142,20 @@ def test_downloads_tile_split_wording(tmp_path):
                      "110 single files"]
 
 
+def test_downloads_tile_names_other_processing_only_when_counted(tmp_path):
+    """Downloads of a survey's sets of other processing carry their own kind, and the downloads tile
+    names it under "Other processing" as a fourth item when the month counted any; a month with none
+    keeps the three items. FAILS IF the kind is dropped from the split or a zero line is shown."""
+    doc = _full_stats()
+    doc["monthly"][-2]["kinds"]["processing"] = 4
+    split = tile(_get(tmp_path / "a", doc), "Downloads").split('<ul class="u-split">', 1)[1]
+    items = [text(li) for li in re.findall(r"<li>(.*?)</li>", split)]
+    assert items == ["220 files in at least 11 selection exports", "110 whole-survey bundles",
+                     "110 single files", "Other processing: 4"]
+    doc["monthly"][-2]["kinds"]["processing"] = 0
+    assert "Other processing" not in tile(_get(tmp_path / "b", doc), "Downloads")
+
+
 def test_split_not_measured_before_select_since(tmp_path):
     """A last full month wholly before the selection split began reads not measured for the export
     files and for single files, which derive from them; bundles stay measured. FAILS IF a zero is
@@ -1439,6 +1453,22 @@ def test_month_table_columns_and_order(tmp_path):
     assert len(labels) == 12 and labels[-1] == "December 2025"
     assert table_rows(months)[1][1:] == ["110", "440", "220", "11", "110", "110", "33", "22", "2",
                                          "11.0 MB"]
+
+
+def test_month_table_names_other_processing_only_when_a_month_counted_any(tmp_path):
+    """Downloads of sets of other processing are their own kind, so when any held month counted one
+    the month table gains an "Other processing" column after Bundles that shows each month's count
+    of them, 0 for a month with none, and with none counted in any month the column is not shown.
+    FAILS IF a month's set downloads are shown in no column, or a column of zeros is shown."""
+    doc = _full_stats()
+    doc["monthly"][-2]["kinds"]["processing"] = 4
+    months = sections(_get(tmp_path / "a", doc))["months"]
+    head = table_head(months)
+    assert head[5:7] == ["Bundles", "Other processing"] and len(head) == 12
+    rows = table_rows(months)
+    assert rows[1][6] == "4" and rows[0][6] == "0"
+    plain = sections(_get(tmp_path / "b", _full_stats()))["months"]
+    assert "Other processing" not in table_head(plain)
 
 
 def _month_caption(page: str) -> str:

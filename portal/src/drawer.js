@@ -1263,6 +1263,10 @@ function surveyBundleTiles(slug){
       `<span class="pdot" style="background:var(--ok)"></span><div>${esc(L[0])}<small>${esc(L[1])}${r.size?" · "+esc(fmtBytes(r.size)):""}</small></div></div>`;
   }).join("");
 }
+// A link to the survey page's sets, shown only once the manifest names one. See docs: portal internals, drawer.js.
+function surveyOtherProcessingLine(slug){
+  if(hydrating("manifest")||!otherProcessingForSlug(slug).length)return "";
+  return `<div class="oproc"><a href="/surveys/${escAttr(slug)}#other-processing">Other processing on the survey page</a></div>`;}
 // ---- the survey DATA AT EVERY LEVEL tile grid ---------------------------------------------------
 // The block is a DATA-LEVEL grid: six fixed slots, always all six, rendered in the Downloads tile
 // styling. See docs: portal internals, drawer.js.
@@ -1385,6 +1389,7 @@ function openSurvey(sv,opts){const ss=ST.filter(s=>s.survey===sv),m=SMETA[sv]||{
        ?`<div class="prod dis"><span class="pdot" style="background:var(--part)"></span><div>Dataset DOI<small>reserved (not yet active)</small></div></div>`
        :`<div class="prod" data-act="doi" data-doi="${escAttr(m.doi)}"><span class="pdot" style="background:var(--ok)"></span><div>Dataset DOI<small>source archive</small></div></div>`):"")+
    `</div>`+
+   surveyOtherProcessingLine(m.slug)+
    `<div class="sechead">Funding</div><div class="surveymeta">${(m.funders||[]).map(funderHtml).join(" · ")||"-"}</div>`+
    `<div class="sechead">Related publications</div>`+pubsHtml(m)+
    // The identifiers rollup is the always-open DATA-LEVEL tile grid and carries no Organisation ROR

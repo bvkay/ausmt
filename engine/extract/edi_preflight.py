@@ -838,12 +838,25 @@ def preflight_file(path: Path) -> dict:
     return preflight_bytes(raw, label=path.name)
 
 
+# A package's sets of other processing (extract/_other_processing.SET_DIR, pinned equal by test).
+# Their files are offered as the custodian supplied them, never published as stations, so a
+# pre-flight that reported them would describe them as files the build reads for the survey. This
+# module stays stdlib-only, so the two names are repeated here rather than imported.
+SET_DIR = ("transfer_functions", "other_processing")
+
+
+def _in_set(rel: Path) -> bool:
+    parts = rel.parts
+    return any(parts[i:i + 2] == SET_DIR for i in range(len(parts) - 1))
+
+
 def preflight_tree(root: Path) -> dict:
-    """Pre-flight every `.edi` under `root` (recursively). Returns {summary, findings}, findings in
-    path order so two runs over the same package are comparable."""
+    """Pre-flight every `.edi` under `root` (recursively), except a set of other processing's files.
+    Returns {summary, findings}, findings in path order so two runs over the same package are
+    comparable."""
     root = Path(root)
     findings = []
-    for path in sorted(root.rglob("*.edi")):
+    for path in sorted(p for p in root.rglob("*.edi") if not _in_set(p.relative_to(root))):
         finding = preflight_file(path)
         finding["path"] = str(path.relative_to(root)) if path.is_relative_to(root) else str(path)
         findings.append(finding)
