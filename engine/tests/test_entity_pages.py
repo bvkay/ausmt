@@ -16,6 +16,7 @@ earlier build.
 """
 import html
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -1451,6 +1452,79 @@ def test_map_upgrades_scale_bar_type_colours_and_collection_scatter(tmp_path):
     assert "Member stations of" in coll, "the collection page must carry the member scatter"
     assert "#2E8FA3" in coll, "member colours use the portal collection palette"
     assert "Pages R" in coll
+
+
+def _zoom_bar(svg):
+    """Return the zoom's bar as (x1, x2, label x, km), or None when undrawn."""
+    line = re.search(r'<line class="mm-note" x1="([-\d.]+)" y1="[\d.]+" x2="([-\d.]+)"', svg)
+    label = re.search(r'<text class="mm-label" x="([-\d.]+)"[^>]*>(\d+) km</text>', svg)
+    assert bool(line) == bool(label), "a bar and its label are drawn together or not at all"
+    if not line:
+        return None
+    return float(line.group(1)), float(line.group(2)), float(label.group(1)), int(label.group(2))
+
+
+def _parallel_pair(km, lat=-30.0, lon=137.0):
+    """Two stations on one parallel, `km` apart along it."""
+    dlon = km / (111.32 * math.cos(math.radians(lat)))
+    return [(lon, lat, "BBMT"), (lon + dlon, lat, "BBMT")]
+
+
+@pytest.mark.parametrize("lat", [-12.0, -30.0, -43.0])
+@pytest.mark.parametrize("km", [4.0, 40.0, 300.0])
+def test_the_zoom_scale_bar_is_drawn_at_the_scale_of_the_dots(km, lat):
+    """The bar covers the same units per kilometre as the station dots.
+
+    FAILS IF the bar is scaled against a width other than the one the dots span."""
+    svg = _pages_module()._footprint_svg(_parallel_pair(km, lat))
+    xs = [float(x) for x in re.findall(r'<circle cx="([-\d.]+)"', svg)]
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    ratio = ((x2 - x1) / nice) / ((max(xs) - min(xs)) / km)
+    assert ratio == pytest.approx(1.0, abs=0.01), \
+        f"the bar is {ratio:.3f} times the length its label states at the dots' scale"
+
+
+def test_stations_one_bar_apart_at_the_mid_latitude_sit_one_bar_length_apart():
+    """The bar measures east to west distance at the survey's mid latitude."""
+    pair = _parallel_pair(10.0, lat=-30.0, lon=137.1)
+    corners = [(137.0, -29.8, "BBMT"), (137.4, -30.2, "BBMT")]
+    svg = _pages_module()._footprint_svg(pair + corners)
+    xs = [float(x) for x in re.findall(r'<circle cx="([-\d.]+)"', svg)]
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    assert nice == 10, f"sensitivity: the pair must be one bar apart, the bar reads {nice} km"
+    # Each coordinate is rounded to 0.1, and the tolerance allows for that alone.
+    assert x2 - x1 == pytest.approx(xs[1] - xs[0], abs=0.11)
+
+
+def test_the_zoom_scale_bar_and_its_label_stay_inside_the_panel():
+    """Every bar drawn, with its label, ends inside the 230-unit panel.
+
+    The label is allowed 6.2 units a character at font size 10, which covers the monospace faces
+    the label names."""
+    pages = _pages_module()
+    outside, missing = [], []
+    for km in [0.05 * n for n in range(1, 100)] + [5.0 * n for n in range(1, 180)]:
+        bar = _zoom_bar(pages._footprint_svg(_parallel_pair(km)))
+        if bar is None:
+            missing.append(km)
+            continue
+        x1, x2, label_x, nice = bar
+        if not (0 <= x1 < x2 <= label_x and label_x + 6.2 * len(f"{nice} km") <= 230):
+            outside.append((round(km, 2), bar))
+    assert not outside, f"{len(outside)} spans draw past the panel edge, first {outside[0]}"
+    assert max(missing, default=0) < 1, \
+        f"a survey as wide as the smallest step keeps its bar; none at {max(missing)} km"
+
+
+@pytest.mark.parametrize("points", [
+    [(137.0, -30.0, "BBMT"), (137.0, -30.4, "BBMT")],
+    [(138.680, -27.99, "BBMT"), (138.6837, -27.85, "BBMT")],
+], ids=["one meridian", "narrow line"])
+def test_a_survey_too_narrow_for_the_smallest_step_draws_no_scale_bar(points):
+    """A panel that cannot hold the 1 km step carries its dots and no bar."""
+    svg = _pages_module()._footprint_svg(points)
+    assert svg.count("<circle") == len(points), "the stations are still drawn"
+    assert _zoom_bar(svg) is None, f"no bar fits this panel, got {_zoom_bar(svg)}"
 
 
 def test_the_page_palette_and_the_type_floor_follow_the_brief(tmp_path):

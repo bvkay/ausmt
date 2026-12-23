@@ -360,7 +360,8 @@ currency, last reconcile, corpus counts) plus:
   locations verified at Stage-2 contract time (`maintainer/C18-BuildCacheDesign.md`, Amendment A4).
 * **Backup snapshots** — table with drill verdict and off-box state, plus the **guarded restore**
   (owner-ruled, drill-first destructive op): stop gateway → **drill the snapshot first** (integrity
-  + schema; a failing drill aborts untouched) → swap DB → restart → log the whole sequence.
+  + schema; a failing drill aborts untouched) → set the live DB aside → swap DB → restart → wait for
+  healthy → log the whole sequence.
   Confirmation requires **typing the snapshot id**; the dialog states exactly which submissions
   (received after the snapshot) are erased. Disaster restore (dead box) remains console territory:
   if the box can't serve this page, no button can help.

@@ -87,13 +87,28 @@ def release_field_tree_memo() -> None:
     clear_field_caches()
 
 
+# The HDF5 file format bounds every MTH5 is written under: nothing newer than HDF5 1.10 writes, so
+# every HDF5 from 1.10 on reads the file whichever library wrote it. Left to itself mth5 asks for
+# the newest format the installed HDF5 offers, and an HDF5 2 build host then writes the transfer
+# function array and the summary tables with header messages that HDF5 1.14 refuses.
+HDF5_LIBVER = ("v110", "v110")
+
+
+def open_for_write(path):
+    """A new MTH5 file at `path`, open for writing under HDF5_LIBVER.
+
+    The caller closes it."""
+    m = MTH5()
+    m.open_mth5(str(path), mode="w", libver=HDF5_LIBVER)
+    return m
+
+
 def build_mth5_from_edis(edi_paths, out_h5: Path, survey_id: str = "ausmt_preview") -> int:
     """EDI -> TF -> MTH5. Returns the number of transfer functions written."""
     out_h5 = Path(out_h5)
     if out_h5.exists():
         out_h5.unlink()
-    m = MTH5()
-    m.open_mth5(str(out_h5), mode="w")
+    m = open_for_write(out_h5)
     n = 0
     try:
         for p in sorted(edi_paths):

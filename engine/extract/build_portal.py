@@ -379,15 +379,23 @@ def station_channel_masks(block) -> dict:
     return out
 
 
-def _withhold_tipper(r, tf) -> None:
-    """Drop the tipper from a parsed record and its tf row: components, the type derived from them
-    and the five tipper columns (tip_mag, tzx_re/im, tzy_re/im in TF_COLUMNS)."""
+def _withhold_tipper(r, tf) -> bool:
+    """Apply a declaration without a vertical coil to a parsed record and its tf row.
+
+    `tipper_not_recorded` rides the final record whether or not the file carries a tipper, so the
+    emitters that re-read the source file withhold the tipper and the vertical channel too. A
+    tipper the file does carry leaves the components, the type derived from them and the five
+    tipper columns (tip_mag, tzx_re/im, tzy_re/im in TF_COLUMNS). Returns True where it did."""
+    r["tipper_not_recorded"] = True
+    if "T" not in (r.get("components") or []):
+        return False
     r["components"] = [c for c in r["components"] if c != "T"]
     r["type"] = mtm.classify(r.get("period_min_s"), "Z" in r["components"], False)
     if isinstance(tf, list):
         for _ti in (5, 14, 15, 16, 17):
             if _ti < len(tf) and tf[_ti]:
                 tf[_ti] = [None] * len(tf[_ti])
+    return True
 
 
 def _withhold_impedance(r, tf, srow, parsed):
@@ -436,28 +444,40 @@ def mask_impedance_sci_row(sci_row):
             for c in sci.SCI_COLUMNS]
 
 
+def derived_tipper_withheld(r) -> str | None:
+    """Why no derived rendition of this station may carry a tipper, else None.
+
+    The EMTF XML and both MTH5 tiers are rebuilt from the source file, so what a declaration
+    without a vertical coil withholds in the record is republished there unless each emitter
+    removes it from the object it writes (_mtm.withhold_tipper). The reason becomes the station's
+    conditioning note. The custodian's EDI keeps its bytes, tipper block included."""
+    if r.get("tipper_not_recorded"):
+        return mtm.TIPPER_NOT_RECORDED
+    return None
+
+
+def _withhold_derived_tipper(tf, r) -> str | None:
+    """Withhold a transfer function's tipper where derived_tipper_withheld says so.
+
+    For an object about to be written or compared. Returns the reason, None where nothing was
+    withheld."""
+    reason = derived_tipper_withheld(r)
+    if reason:
+        mtm.withhold_tipper(tf, reason)
+    return reason
+
+
 def derived_rendition_withheld(r):
-    """True when AusMT must NOT build a DERIVED rendition of this station from its source file.
+    """True when AusMT must not build a derived rendition of this station.
 
-    The served EMTF XML and both MTH5 tiers are rebuilt by RE-READING the source EDI, so they never
-    see the masked record and the mask's own tf/sci nulling does not reach them. station.json labels
-    both renditions provenance_role 'derived', which is exactly the surface the channels_recorded
-    mask governs: a survey that declares no electric field has no impedance to publish in any AusMT
-    product, whatever format it is written in. The custodian's EDI keeps its bytes and is still
-    served; this is one home for the predicate all three emitters filter on, so a fourth rendition
-    inherits it rather than re-deciding it.
-
-    The per-station coordinate byte-gate is a SEPARATE, additional filter with its own home in
-    _coord_access; both are applied, neither subsumes the other.
-
-    NOT the tipper mask, and that is a stated gap awaiting a decision rather than an oversight.
-    The shipped tipper mask has the same shape and leaks the same way (a masked tipper is republished
-    in the served XML and both MTH5 tiers), but withholding those renditions would delete downloads
-    that are already published for two live surveys, so it is a policy decision, not a fix this seam
-    can make on its own. When that decision lands, it is one more clause here and a flag stamped at the
-    tipper-mask seam, exactly as the impedance half does.
-    """
-    return bool(r.get("impedance_masked"))
+    The served EMTF XML and both MTH5 tiers are rebuilt by re-reading the source EDI, so they
+    never see the masked record. A survey that declares no electric field has no impedance to
+    publish in any AusMT product; the custodian's EDI keeps its bytes and is still served. A
+    withheld tipper does not withhold the rendition: the emitters write it without the tipper
+    (derived_tipper_withheld), unless the station is left with no impedance either. Every emitter
+    filters on this one predicate; the coordinate byte-gate (_coord_access) applies as well."""
+    return bool(r.get("impedance_masked")) or (
+        derived_tipper_withheld(r) is not None and "Z" not in (r.get("components") or []))
 
 
 # license_instrument_text lives in the stdlib-only leaf `_license_text` (imported near
@@ -2493,11 +2513,9 @@ def process_edis(edi_paths, survey_label, org, slug, extractor="mt_metadata",
         # vertical coil, any tipper in the released files is a processing artifact and is masked
         # survey-wide - components, catalogue comps, the tf tipper columns. Applied HERE, after
         # the cache (the cached parse stays survey-independent), identically on hit and miss.
-        if mask_tipper and "T" in (r.get("components") or []):
-            _withhold_tipper(r, tf)
-            if report is not None:
-                report.setdefault("tipper_masked_by_declaration", []).append(
-                    str(r.get("id") or p.stem))
+        if mask_tipper and _withhold_tipper(r, tf) and report is not None:
+            report.setdefault("tipper_masked_by_declaration", []).append(
+                str(r.get("id") or p.stem))
         # The same declaration, read for the horizontal ELECTRIC pair: a survey that states its
         # recorded channels without Ex/Ey measured no electric field, so any impedance in the
         # released files was fabricated by a conversion and every product AusMT derives from it is
@@ -2568,10 +2586,8 @@ def process_edis(edi_paths, survey_label, org, slug, extractor="mt_metadata",
         # those lose the derived products: the same seam, the same withholding, its own ledger.
         _named_ids.add(r["id"])
         _st_mask_t, _st_mask_z = station_masks.get(r["id"], (False, False))
-        if _st_mask_t and "T" in (r.get("components") or []):
-            _withhold_tipper(r, tf)
-            if report is not None:
-                report.setdefault("tipper_masked_by_station_declaration", []).append(r["id"])
+        if _st_mask_t and _withhold_tipper(r, tf) and report is not None:
+            report.setdefault("tipper_masked_by_station_declaration", []).append(r["id"])
         if _st_mask_z and "Z" in (r.get("components") or []):
             srow = _withhold_impedance(r, tf, srow, parsed)
             if report is not None:
@@ -4318,7 +4334,8 @@ def _emit_served_xml(stations, slug, xmldir, survey_meta=None, cache=None, surve
                     continue
         try:
             res = normalize(p, xmldir, survey_id=slug, station_id=r["id"], survey_meta=survey_meta,
-                            source_provenance=r.get("source_provenance"))
+                            source_provenance=r.get("source_provenance"),
+                            tipper_withheld=derived_tipper_withheld(r))
             written[r["id"]] = res.canonical_xml
             # The FRESH path is keyed under THIS call's survey_digest - stamp it directly.
             stamped[r["id"]] = survey_digest
@@ -4636,8 +4653,8 @@ def mth5_survey_roundtrip_ok(hpath, stations, *, z_tol=1e-6, coord_tol=1e-6):
     by_key = {}
     for (p, r) in stations:
         sid = _sanitise_station_id(r["id"])
-        by_key[(r.get("_survey"), sid)] = p
-        by_key.setdefault((None, sid), p)   # survey-agnostic fallback (single-survey files, unique sids)
+        by_key[(r.get("_survey"), sid)] = (p, r)
+        by_key.setdefault((None, sid), (p, r))   # survey-agnostic fallback (single-survey files, unique sids)
     report = {"checked": 0, "z_max_abs_diff": 0.0, "coord_max_abs_diff": 0.0,
               "tf_only": True, "mismatches": []}
     try:
@@ -4666,12 +4683,15 @@ def mth5_survey_roundtrip_ok(hpath, stations, *, z_tol=1e-6, coord_tol=1e-6):
         for _, row in tfs.iterrows():
             m5.release_field_tree_memo()   # the previous station's classes, when the library keeps them
             sid = row["station"]
-            src = by_key.get((row.get("survey"), sid)) or by_key.get((None, sid))
+            src, rec = by_key.get((row.get("survey"), sid)) or by_key.get((None, sid)) or (None, None)
             if src is None:
                 report["mismatches"].append({"station": sid, "reason": "no source EDI mapped"})
                 continue
             tf_h5 = m.get_transfer_function(sid, row.get("tf_id", sid), survey=row.get("survey"))
             tf_ed = _mth5_source_tf(src)
+            # The file was written without a withheld tipper, so the source side of the comparison
+            # is taken the same way: a withheld tipper found in the file is then a presence mismatch.
+            _withhold_derived_tipper(tf_ed, rec)
             report["checked"] += 1
             for a, b in ((tf_ed.latitude, tf_h5.latitude), (tf_ed.longitude, tf_h5.longitude),
                          (tf_ed.elevation, tf_h5.elevation)):
@@ -4746,7 +4766,8 @@ def _write_tf_mth5(stations, slug, label, hpath, smeta=None, failure_rows=None,
     writes; a manifest sha256 over one is a download-integrity hash for the bytes served, not a
     cross-build invariant. A build-cache hit serves the bytes of the write that populated the
     entry, so the sha256 holds across warm builds and moves whenever the file is written again."""
-    from mth5.mth5 import MTH5  # noqa: PLC0415
+    if not m5.available():
+        raise ImportError("mth5 and mt_metadata are needed to write an MTH5")
     hpath = Path(hpath)
     hpath.parent.mkdir(parents=True, exist_ok=True)
     # The unlink is load-bearing: a file already at hpath may be a hardlink to a build-cache
@@ -4758,8 +4779,7 @@ def _write_tf_mth5(stations, slug, label, hpath, smeta=None, failure_rows=None,
     # loop: one h5 failure must NOT abort the whole portal build (catalogue/tf/sci/manifest are written
     # after the survey loop), so swallow it and report "nothing written".
     try:
-        m = MTH5()
-        m.open_mth5(str(hpath), mode="w")
+        m = m5.open_for_write(hpath)
     except Exception as ex:  # noqa: BLE001
         print(f"  [h5] WARN open {hpath.name}: {type(ex).__name__}: {str(ex)[:120]}", file=sys.stderr)
         hpath.unlink(missing_ok=True)
@@ -4769,6 +4789,7 @@ def _write_tf_mth5(stations, slug, label, hpath, smeta=None, failure_rows=None,
         for (p, r) in stations:
             try:
                 tf = _mth5_source_tf(p)
+                _withhold_derived_tipper(tf, r)
                 _mth5_require_addressable(tf)
                 _apply_mth5_survey_metadata(tf.survey_metadata, smeta, slug, label)
                 tf.station_metadata.id = _sanitise_station_id(r["id"])
@@ -4947,10 +4968,12 @@ def _mth5_pool_stop():
 # label, the FINAL station id (sanitised inside the writer), the record's declared
 # source_provenance (stamped into station comments), the SMETA projection the survey_metadata
 # mapping reads, the installed mt_metadata/mth5 stack with its VCS commits (in the salt) and
-# h5py/HDF5 (below). Nothing else of the record is read by _write_tf_mth5 but the gate's `_survey`
-# tag, which only the collection tier sets; the coordinate policy, the withhold predicate and the
-# channel masks decide MEMBERSHIP (which stations reach a writer), and the survey key binds
-# membership through its member keys. tests/test_build_cache_mth5.py pins every component.
+# h5py/HDF5 (below). Nothing else of the record is read by _write_tf_mth5 but two things: the
+# gate's `_survey` tag, which only the collection tier sets, and `tipper_not_recorded`, which is a
+# function of the survey.yaml declarations and the station id, both key parts already. The
+# coordinate policy, the withhold predicate and the impedance masks decide MEMBERSHIP (which
+# stations reach a writer), and the survey key binds membership through its member keys.
+# tests/test_build_cache_mth5.py pins every component.
 _MTH5_ENTRY_TAG = "mth5-entry-v1"
 
 
@@ -5219,8 +5242,7 @@ def emit_collection_mth5(members, collection_id, out, *, smeta_by_slug=None):
     if hpath.exists():
         hpath.unlink()
     try:
-        m = MTH5()
-        m.open_mth5(str(hpath), mode="w")
+        m = m5.open_for_write(hpath)
     except Exception as ex:  # noqa: BLE001
         print(f"  [h5] WARN open {hpath.name}: {type(ex).__name__}: {str(ex)[:120]}", file=sys.stderr)
         hpath.unlink(missing_ok=True)
@@ -5232,6 +5254,7 @@ def emit_collection_mth5(members, collection_id, out, *, smeta_by_slug=None):
             for (p, r) in stations:
                 try:
                     tf = _mth5_source_tf(p)
+                    _withhold_derived_tipper(tf, r)
                     _mth5_require_addressable(tf)
                     _apply_mth5_survey_metadata(tf.survey_metadata, smeta_by_slug.get(slug), slug, label)
                     tf.station_metadata.id = _sanitise_station_id(r["id"])
@@ -6625,12 +6648,16 @@ def _main_build(argv=None):
         if _decl_masked:
             _survey_warnings.append(
                 f"tipper masked survey-wide by the channels_recorded declaration (no vertical "
-                f"coil recorded) for {len(_decl_masked)} station(s)")
+                f"coil recorded) for {len(_decl_masked)} station(s): the EMTF XML and MTH5 "
+                f"renditions carry no tipper and name no vertical magnetic channel; the source "
+                f"files are still served byte for byte")
         _st_masked = list(_gate_report.get("tipper_masked_by_station_declaration", []))
         if _st_masked:
             _survey_warnings.append(
                 f"tipper masked by the station_channels declaration (no vertical coil at the named "
-                f"stations) for {len(_st_masked)} station(s): {', '.join(_st_masked[:8])}"
+                f"stations) for {len(_st_masked)} station(s): the EMTF XML and MTH5 renditions "
+                f"carry no tipper and name no vertical magnetic channel for them; the source files "
+                f"are still served byte for byte: {', '.join(_st_masked[:8])}"
                 f"{', ...' if len(_st_masked) > 8 else ''}")
         _st_z_masked = list(_gate_report.get("impedance_masked_by_station_declaration", []))
         if _st_z_masked:

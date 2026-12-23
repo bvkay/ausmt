@@ -300,6 +300,29 @@ def _check_curves(base_dir: Path, cat, man):
     return ok, lines
 
 
+def _check_mth5_format(base_dir: Path, man):
+    """The MTH5 format gate: no served MTH5 is newer than the HDF5 1.10 file format.
+
+    Covers every MTH5 the manifest serves from this build (repo tier, in files[] and bundles[]),
+    judged by extract/_h5compat, so a reader on any HDF5 from 1.10 on reads the arrays, tables and
+    attributes whatever HDF5 the build host runs. A file that is absent or cannot be judged fails.
+    Returns (ok, lines)."""
+    import _h5compat  # noqa: PLC0415
+    urls = sorted({r.get("url") for r in man.get("files", []) + man.get("bundles", [])
+                   if r.get("format") == "mth5" and r.get("tier") == "repo" and r.get("url")})
+    problems = []
+    for url in urls:
+        found = _h5compat.beyond_hdf5_110(base_dir / url)
+        if found:
+            problems.append(f"{url} ({len(found)} finding(s), first: {found[0]})")
+    ok = not problems
+    lines = [f"   mth5 format: {len(urls)} file(s) -> "
+             + ("PASS" if ok else f"FAIL - {len(problems)} file(s) HDF5 1.10 cannot read in full, "
+                                  f"or cannot be judged; never swap this build in: "
+                                  f"{'; '.join(problems[:3])}")]
+    return ok, lines
+
+
 def _check_build_report(rep, man, jsonschema, rep_schema):
     """build_report.json presence + schema-validity + a CHEAP cross-count against the manifest.
 
@@ -675,6 +698,10 @@ def _validate_data_dir(data_dir: Path, surveys_root: Path | None = None,
     for ln in cv_lines:
         print(ln)
     ok &= cv_ok
+    h5_ok, h5_lines = _check_mth5_format(data_dir, man)
+    for ln in h5_lines:
+        print(ln)
+    ok &= h5_ok
     rep_ok, rep_lines = _check_build_report(rep, man, jsonschema, rep_schema)
     for ln in rep_lines:
         print(ln)
@@ -794,6 +821,10 @@ def main(argv=None):
     for ln in cv_lines:
         print(ln)
     ok &= cv_ok
+    h5_ok, h5_lines = _check_mth5_format(out, man)
+    for ln in h5_lines:
+        print(ln)
+    ok &= h5_ok
     rep_ok, rep_lines = _check_build_report(rep, man, jsonschema, rep_schema)
     for ln in rep_lines:
         print(ln)

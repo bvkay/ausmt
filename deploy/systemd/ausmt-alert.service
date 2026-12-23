@@ -16,7 +16,7 @@
 # this unit depends on NO shell profile (the "works interactively, fails from the timer"
 # class — the vars live in .env, loaded here, not in ~/.bashrc). If AUSMT_ALERT_URL is unset the script
 # prints a loud "not configured" note and exits 0, so the unit can be installed BEFORE the external
-# check exists (the runbook order).
+# check exists (the runbook order). It exits 1 when the alert itself could not judge a check.
 
 [Unit]
 Description=AusMT external alerting (health checks -> dead-man ping to the monitoring service)
