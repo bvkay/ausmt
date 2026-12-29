@@ -220,6 +220,7 @@ def test_pass_writes_a_machine_readable_verdict_beside_the_snapshots(tmp_path):
 
     FAILS IF the drill only prints to stdout (earlier behaviour)."""
     snap = _snapshot(tmp_path, lambda p: _good_db(p, uploader_rows=4))
+    _latest(snap)
     r = _run(tmp_path, snap)
     assert r.returncode == 0, r.stderr
     verdict = snap.parent / "latest-drill.json"
@@ -236,10 +237,12 @@ def test_failure_records_the_failed_verdict_rather_than_staying_silent(tmp_path)
 
     FAILS IF a failing drill leaves the previous pass record in place."""
     snap = _snapshot(tmp_path, lambda p: _good_db(p, uploader_rows=1))
+    _latest(snap)
     assert _run(tmp_path, snap).returncode == 0
     verdict = snap.parent / "latest-drill.json"
     assert json.loads(verdict.read_text(encoding="utf-8"))["verdict"] == "pass"
-    bad = _snapshot(tmp_path, _corrupt_db, name="20260102T000000Z")
+    bad = _snapshot(tmp_path, _corrupt_db, name="20260709T032000Z")
+    _latest(bad)
     r = _run(tmp_path, bad)
     assert r.returncode != 0, "the corrupt snapshot must still fail the drill"
     doc = json.loads(verdict.read_text(encoding="utf-8"))
@@ -326,3 +329,82 @@ def test_a_verdict_that_cannot_be_recorded_is_not_success(tmp_path, maker, obsta
     assert str(record) in r.stderr and "could not" in r.stderr, r.stderr
     assert record.read_text(encoding="utf-8") == "standing"
     assert sorted(p.name for p in backups.iterdir()) == [snap.name, "latest-drill.json", "latest.txt"]
+
+
+# ---- the record is about the snapshot that `latest` names ----------------------------------------
+
+_OLD, _NEW = "20260707T032000Z", "20260708T032000Z"
+
+
+def _point(backups: Path, name: str, form: str) -> None:
+    """Make `latest` name a snapshot in one of the forms the drill reads."""
+    if form == "latest.txt":
+        (backups / "latest.txt").write_text(name + "\n", encoding="utf-8")
+    else:
+        (backups / "latest").symlink_to(name if form == "link" else backups / name)
+
+
+@pytest.mark.parametrize("form", ["link", "absolute-link", "latest.txt"])
+@pytest.mark.parametrize("maker,verdict", [(_good_db, "pass"), (_corrupt_db, "fail")],
+                         ids=["good", "corrupt"])
+def test_a_drill_of_an_older_snapshot_leaves_the_record_alone(tmp_path, maker, verdict, form):
+    """The alert reads the record as being about the newest snapshot.
+
+    FAILS IF a drill of any other snapshot changes the record, hides its own verdict, or does not say
+    that it left the record alone."""
+    old = _snapshot(tmp_path, maker, name=_OLD)
+    backups = _snapshot(tmp_path, _good_db, name=_NEW).parent
+    _point(backups, _NEW, form)
+    record = backups / "latest-drill.json"
+    record.write_text("standing", encoding="utf-8")
+    r = _run(tmp_path, old)
+    assert (r.returncode == 0) is (verdict == "pass"), f"{r.stdout}\n{r.stderr}"
+    assert verdict.upper() in r.stdout + r.stderr
+    assert "left alone" in r.stdout + r.stderr, f"{r.stdout}\n{r.stderr}"
+    assert record.read_text(encoding="utf-8") == "standing"
+
+
+@pytest.mark.parametrize("form", ["link", "absolute-link", "latest.txt"])
+@pytest.mark.parametrize("spelling", ["default", "path", "trailing-slash", "relative", "through-link"])
+def test_the_latest_snapshot_is_recorded_however_it_is_named(tmp_path, form, spelling):
+    """FAILS IF a drill of the newest snapshot writes no record, or records a name that is not the
+    snapshot's own."""
+    _snapshot(tmp_path, _good_db, name=_OLD)
+    new = _snapshot(tmp_path, _good_db, name=_NEW)
+    backups = new.parent
+    _point(backups, _NEW, form)
+    if spelling == "through-link":
+        (tmp_path / "alias").symlink_to(backups)
+    args = {"default": (), "path": (str(new),), "trailing-slash": (f"{new}/",),
+            "relative": (os.path.relpath(new),),
+            "through-link": (str(tmp_path / "alias" / _NEW),)}[spelling]
+    r = _run(tmp_path, None, args=args, env_extra={"AUSMT_BACKUP_DIR": str(backups)})
+    assert r.returncode == 0, r.stderr
+    doc = json.loads((backups / "latest-drill.json").read_text(encoding="utf-8"))
+    assert (doc["verdict"], doc["snapshot"]) == ("pass", _NEW), doc
+
+
+def test_a_latest_that_names_a_missing_snapshot_is_recorded_as_a_failure(tmp_path):
+    """FAILS IF a link to a snapshot that is gone leaves a standing pass as the last word."""
+    backups = _snapshot(tmp_path, _good_db, name=_OLD).parent
+    _point(backups, _NEW, "link")
+    r = _run(tmp_path, None, env_extra={"AUSMT_BACKUP_DIR": str(backups)})
+    assert r.returncode != 0
+    doc = json.loads((backups / "latest-drill.json").read_text(encoding="utf-8"))
+    assert (doc["verdict"], doc["snapshot"]) == ("fail", _NEW), doc
+
+
+def test_an_older_snapshot_passes_where_the_record_cannot_be_written(tmp_path):
+    """A drill that owes no record must not fail for want of one: the workbench restore reads the exit
+    status alone, and may be handed any snapshot.
+
+    FAILS IF the run exits non-zero."""
+    old = _snapshot(tmp_path, _good_db, name=_OLD)
+    backups = _snapshot(tmp_path, _good_db, name=_NEW).parent
+    _point(backups, _NEW, "link")
+    backups.chmod(0o555)
+    try:
+        r = _run(tmp_path, old)
+    finally:
+        backups.chmod(0o755)
+    assert r.returncode == 0, r.stderr

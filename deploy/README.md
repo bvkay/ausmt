@@ -999,7 +999,8 @@ deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # o
 restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". The drill
 writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. If it cannot write
 that file it says so and exits non-zero, even when every check passed. A drill stopped by a signal also
-exits non-zero, and records nothing. Run it
+exits non-zero, and records nothing. The record is about the snapshot that `latest` names: a drill of any
+other snapshot prints its verdict and leaves the record alone. Run it
 once right after the first backup, and quarterly thereafter.
 
 #### Restore from the curator workbench

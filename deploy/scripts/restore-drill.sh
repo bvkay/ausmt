@@ -21,7 +21,8 @@
 # USAGE:
 #   ./deploy/scripts/restore-drill.sh [SNAPSHOT_DIR]
 #     SNAPSHOT_DIR defaults to the `latest` snapshot under $AUSMT_BACKUP_DIR (else
-#     $AUSMT_DATA_DIR/backups). Point it at any snapshot dir to drill an older one.
+#     $AUSMT_DATA_DIR/backups). Point it at any snapshot dir to drill an older one: that prints its
+#     verdict and leaves backups/latest-drill.json, the record of the newest snapshot, alone.
 #
 # ENV:
 #   AUSMT_BACKUP_DIR   backups root (else $AUSMT_DATA_DIR/backups); `latest` is found under it
@@ -38,16 +39,23 @@ SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 
 # record_verdict <pass|fail>: leave a machine-readable record of THIS drill beside the snapshots,
 # atomically. alert.sh reads backups/latest-drill.json and nothing else, so BOTH verdicts are written:
-# a stale "pass" must never stand as the last word. Returns 1, and says so, when the record cannot be
-# written; the caller must then end the run non-zero, or a pass that no alert can see looks like success.
+# a stale "pass" must never stand as the last word. The alert takes the record to be about the newest
+# snapshot, so a drill of any other one leaves it alone and says so. Returns 1, and says so, when a
+# record that is owed cannot be written; the caller must then end the run non-zero, or a pass that no
+# alert can see looks like success.
 record_verdict() {
   _v="$1"
   # A signal from here on must not separate the verdict from its record.
   trap '' HUP INT TERM
-  [ -n "${SNAPSHOT:-}" ] || return 0
-  _dir="$(dirname "$SNAPSHOT")"
-  _record="$_dir/latest-drill.json"
-  _tmp="$_dir/.latest-drill.$$"
+  _record="$BACKUPS_DIR/latest-drill.json"
+  _tmp="$BACKUPS_DIR/.latest-drill.$$"
+  case "$IS_LATEST" in
+    unknown) return 0 ;;
+    no)
+      printf 'restore-drill: latest-drill.json was left alone: %s is not the snapshot that "latest" names.\n' \
+        "$SNAPSHOT"
+      return 0 ;;
+  esac
   # mv onto a directory would succeed by moving the file inside it.
   if [ ! -d "$_record" ] && {
     printf '{"verdict":"%s","at":"%s","snapshot":"%s"}\n' \
@@ -68,24 +76,52 @@ die() {
   exit 1
 }
 
-# ----- locate the snapshot -----------------------------------------------------------------------
-SNAPSHOT="${1:-}"
-if [ -z "$SNAPSHOT" ]; then
-  BACKUPS_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:-}/backups}"
-  [ -n "${AUSMT_BACKUP_DIR:-}${AUSMT_DATA_DIR:-}" ] || \
-    die "no SNAPSHOT_DIR given and neither AUSMT_BACKUP_DIR nor AUSMT_DATA_DIR is set — cannot find 'latest'."
-  if [ -L "$BACKUPS_DIR/latest" ]; then
-    # Resolve the symlink target (relative -> under BACKUPS_DIR).
-    tgt="$(readlink "$BACKUPS_DIR/latest")"
-    case "$tgt" in
-      /*) SNAPSHOT="$tgt" ;;
-      *)  SNAPSHOT="$BACKUPS_DIR/$tgt" ;;
-    esac
-  elif [ -f "$BACKUPS_DIR/latest.txt" ]; then
-    SNAPSHOT="$BACKUPS_DIR/$(cat "$BACKUPS_DIR/latest.txt")"
+# real_dir <dir>: print the path with every symlink resolved, so two spellings of one snapshot compare
+# equal. A missing directory keeps its own name under its resolved parent.
+real_dir() {
+  if _r="$(CDPATH='' cd -P -- "$1" 2>/dev/null && pwd -P)"; then
+    printf '%s\n' "$_r"
+  elif _r="$(CDPATH='' cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P)"; then
+    printf '%s/%s\n' "$_r" "$(basename -- "$1")"
   else
-    die "no 'latest' snapshot under $BACKUPS_DIR (no backup has run yet?). Pass a SNAPSHOT_DIR explicitly."
+    printf '%s\n' "$1"
   fi
+}
+
+# latest_snapshot <backups-dir>: print the snapshot that `latest` names, in either form backup.sh
+# leaves (a symlink, or latest.txt where symlinks do not work). Returns 1 when there is neither.
+latest_snapshot() {
+  if [ -L "$1/latest" ]; then
+    _t="$(readlink "$1/latest")"
+  elif [ -f "$1/latest.txt" ]; then
+    _t="$(cat "$1/latest.txt")"
+  else
+    return 1
+  fi
+  case "$_t" in
+    /*) real_dir "$_t" ;;
+    *)  real_dir "$1/$_t" ;;
+  esac
+}
+
+# ----- locate the snapshot -----------------------------------------------------------------------
+# IS_LATEST is settled here, before the checks: a backup that finishes during the drill moves `latest`,
+# and the weekly drill must still leave its record.
+IS_LATEST=unknown
+BACKUPS_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:-}/backups}"
+if [ -n "${1:-}" ]; then
+  SNAPSHOT="$(real_dir "$1")"
+  BACKUPS_DIR="$(dirname -- "$SNAPSHOT")"
+  IS_LATEST=no
+  if _latest="$(latest_snapshot "$BACKUPS_DIR")" && [ "$_latest" = "$SNAPSHOT" ]; then
+    IS_LATEST=yes
+  fi
+else
+  [ -n "${AUSMT_BACKUP_DIR:-}${AUSMT_DATA_DIR:-}" ] || \
+    die "no SNAPSHOT_DIR given and neither AUSMT_BACKUP_DIR nor AUSMT_DATA_DIR is set, so 'latest' cannot be found."
+  SNAPSHOT="$(latest_snapshot "$BACKUPS_DIR")" || \
+    die "no 'latest' snapshot under $BACKUPS_DIR (no backup has run yet?). Pass a SNAPSHOT_DIR explicitly."
+  IS_LATEST=yes
 fi
 
 [ -d "$SNAPSHOT" ] || die "snapshot dir does not exist: $SNAPSHOT"
