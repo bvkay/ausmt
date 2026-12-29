@@ -29,32 +29,44 @@
 #   AUSMT_BACKUP_SQLITE  the sqlite3 command (default `sqlite3`)
 #
 # It NEVER writes to production: the DB is copied to a mktemp scratch that is removed on exit.
+# A drill whose verdict cannot be written to backups/latest-drill.json exits non-zero, a pass included.
 # A drill stopped by a signal exits non-zero and records nothing: an interrupted drill is no verdict.
 
 set -eu
 
 SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 
-# record_verdict: leave a machine-readable record of THIS drill beside the snapshots, atomically.
-# Without it the drill's answer lived only in an operator's terminal: alert.sh already reads
-# backups/latest-drill.json and publishes it as the ops dashboard's "drill" field, so restorability
-# read as permanently unproven while "backup present and fresh" showed green. Written on BOTH
-# verdicts - a failed drill is the one an operator most needs surfaced, and a stale "pass" must
-# never stand as the last word. Best-effort: a drill that cannot write its record still reports.
+# record_verdict <pass|fail>: leave a machine-readable record of THIS drill beside the snapshots,
+# atomically. alert.sh reads backups/latest-drill.json and nothing else, so BOTH verdicts are written:
+# a stale "pass" must never stand as the last word. Returns 1, and says so, when the record cannot be
+# written; the caller must then end the run non-zero, or a pass that no alert can see looks like success.
 record_verdict() {
   _v="$1"
   # A signal from here on must not separate the verdict from its record.
   trap '' HUP INT TERM
   [ -n "${SNAPSHOT:-}" ] || return 0
   _dir="$(dirname "$SNAPSHOT")"
-  [ -d "$_dir" ] && [ -w "$_dir" ] || return 0
+  _record="$_dir/latest-drill.json"
   _tmp="$_dir/.latest-drill.$$"
-  printf '{"verdict":"%s","at":"%s","snapshot":"%s"}\n' \
-    "$_v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$SNAPSHOT")" > "$_tmp" 2>/dev/null \
-    && mv -f "$_tmp" "$_dir/latest-drill.json" 2>/dev/null || rm -f "$_tmp" 2>/dev/null || true
+  # mv onto a directory would succeed by moving the file inside it.
+  if [ ! -d "$_record" ] && {
+    printf '{"verdict":"%s","at":"%s","snapshot":"%s"}\n' \
+      "$_v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(basename "$SNAPSHOT")" > "$_tmp" &&
+      mv -f "$_tmp" "$_record"
+  } 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$_tmp" 2>/dev/null || true
+  printf 'restore-drill: ERROR: could not write the verdict (%s) to %s, so the alert cannot see this drill. Check that %s can write to that folder.\n' \
+    "$_v" "$_record" "$(id -un 2>/dev/null || echo 'this account')" >&2
+  return 1
 }
 
-die() { record_verdict fail; printf 'restore-drill: FAIL: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'restore-drill: FAIL: %s\n' "$*" >&2
+  record_verdict fail || true
+  exit 1
+}
 
 # ----- locate the snapshot -----------------------------------------------------------------------
 SNAPSHOT="${1:-}"
@@ -155,5 +167,5 @@ printf 'uploader_keys rows: %s\n' "$uk_count"
 newest="$(q "SELECT COALESCE(MAX(created_utc), '(none)') FROM submissions;" 2>/dev/null || echo '(query failed)')"
 printf 'newest submission created_utc: %s\n' "$newest"
 
-record_verdict pass
+record_verdict pass || exit 1
 printf '\nrestore-drill: PASS — snapshot %s is restorable (integrity ok, schema v2). Eyeball the figures above.\n' "$SNAPSHOT"

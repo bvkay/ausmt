@@ -996,7 +996,10 @@ deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # o
 
 **Failure criterion:** the drill **exits non-zero with a loud message** if the DB is missing, fails
 `integrity_check` (corrupt/torn snapshot), or is missing the `uploader_keys` table (a pre-v2 DB a
-restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". Run it
+restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". The drill
+writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. If it cannot write
+that file it says so and exits non-zero, even when every check passed. A drill stopped by a signal also
+exits non-zero, and records nothing. Run it
 once right after the first backup, and quarterly thereafter.
 
 #### Restore from the curator workbench

@@ -292,3 +292,37 @@ def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_gro
     assert proc.returncode == 128 + signum, f"rc={proc.returncode}\n{out}\n{err}"
     assert "PASS" not in out and "FAIL" not in err, f"{out}\n{err}"
     assert list(scratch.iterdir()) == [], "the copy of the database was left behind"
+
+
+# ---- a verdict that reaches no record is not a pass ----------------------------------------------
+
+@pytest.mark.parametrize("maker", [_good_db, _corrupt_db], ids=["good", "corrupt"])
+@pytest.mark.parametrize("obstacle", ["read-only-folder", "failing-mv"])
+def test_a_verdict_that_cannot_be_recorded_is_not_success(tmp_path, maker, obstacle):
+    """The alert reads the record and nothing else, so an unrecorded pass proves nothing to it.
+
+    FAILS IF the run exits 0 or prints PASS, does not name the record it could not write, changes the
+    standing record, or leaves a partial one beside it."""
+    snap = _snapshot(tmp_path, maker)
+    _latest(snap)
+    backups = snap.parent
+    record = backups / "latest-drill.json"
+    record.write_text("standing", encoding="utf-8")
+    env = {}
+    if obstacle == "failing-mv":
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        (bindir / "mv").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        (bindir / "mv").chmod(0o755)
+        env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+    else:
+        backups.chmod(0o555)
+    try:
+        r = _run(tmp_path, snap, env_extra=env)
+    finally:
+        backups.chmod(0o755)
+    assert r.returncode != 0, f"{r.stdout}\n{r.stderr}"
+    assert "PASS" not in r.stdout, r.stdout
+    assert str(record) in r.stderr and "could not" in r.stderr, r.stderr
+    assert record.read_text(encoding="utf-8") == "standing"
+    assert sorted(p.name for p in backups.iterdir()) == [snap.name, "latest-drill.json", "latest.txt"]
