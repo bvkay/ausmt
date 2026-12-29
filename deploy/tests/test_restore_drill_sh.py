@@ -25,9 +25,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -243,3 +245,50 @@ def test_failure_records_the_failed_verdict_rather_than_staying_silent(tmp_path)
     doc = json.loads(verdict.read_text(encoding="utf-8"))
     assert doc.get("verdict") == "fail", f"a failed drill must record the failure, got {doc}"
     assert doc.get("snapshot") == bad.name, doc
+
+
+# ---- an interrupted drill is not a verdict -------------------------------------------------------
+
+def _latest(snapshot: Path) -> None:
+    """Point `latest` at the snapshot, in the form backup.sh leaves where symlinks do not work."""
+    (snapshot.parent / "latest.txt").write_text(snapshot.name + "\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("whole_group", [True, False], ids=["group", "shell-only"])
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
+                         ids=lambda s: s.name)
+def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_group):
+    """A terminal and systemd signal every process of the run; a plain kill reaches the shell alone.
+
+    FAILS IF the run carries on after the signal, exits 0, leaves its copy of the database behind,
+    or records a verdict for a snapshot it did not finish checking."""
+    snap = _snapshot(tmp_path, _good_db)
+    _latest(snap)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    started = tmp_path / "started"
+    slow = tmp_path / "slow_sqlite.sh"
+    slow.write_text(f'#!/bin/sh\n: > "{started.as_posix()}"\nsleep 1\nexec {_sqlite_shim(tmp_path)} "$@"\n',
+                    encoding="utf-8")
+    env = dict(os.environ, AUSMT_BACKUP_SQLITE=f"sh {slow.as_posix()}", TMPDIR=str(scratch))
+    proc = subprocess.Popen([_SH, str(_SCRIPT), str(snap)], env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        deadline = time.monotonic() + 20
+        while not started.exists():
+            assert time.monotonic() < deadline, "the drill never reached its first check"
+            time.sleep(0.02)
+        assert list(scratch.iterdir()), "the drill must be holding its copy when the signal lands"
+        if whole_group:
+            os.killpg(proc.pid, signum)
+        else:
+            proc.send_signal(signum)
+        out, err = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+    assert not (snap.parent / "latest-drill.json").exists(), "an interrupted drill recorded a verdict"
+    assert proc.returncode == 128 + signum, f"rc={proc.returncode}\n{out}\n{err}"
+    assert "PASS" not in out and "FAIL" not in err, f"{out}\n{err}"
+    assert list(scratch.iterdir()) == [], "the copy of the database was left behind"

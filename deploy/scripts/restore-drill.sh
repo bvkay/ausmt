@@ -29,6 +29,7 @@
 #   AUSMT_BACKUP_SQLITE  the sqlite3 command (default `sqlite3`)
 #
 # It NEVER writes to production: the DB is copied to a mktemp scratch that is removed on exit.
+# A drill stopped by a signal exits non-zero and records nothing: an interrupted drill is no verdict.
 
 set -eu
 
@@ -42,6 +43,8 @@ SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 # never stand as the last word. Best-effort: a drill that cannot write its record still reports.
 record_verdict() {
   _v="$1"
+  # A signal from here on must not separate the verdict from its record.
+  trap '' HUP INT TERM
   [ -n "${SNAPSHOT:-}" ] || return 0
   _dir="$(dirname "$SNAPSHOT")"
   [ -d "$_dir" ] && [ -w "$_dir" ] || return 0
@@ -82,8 +85,23 @@ command -v "$sqlite_bin" >/dev/null 2>&1 || \
   die "sqlite3 ('$sqlite_bin') not found — the drill needs it to run integrity_check. See deploy/README.md \"Backups & restore\" troubleshooting."
 
 # ----- copy to scratch (never touch the snapshot itself) -----------------------------------------
+# The copy holds submitter personal data, so every way out removes it. A signal must END the run: a
+# script that carried on would find its copy gone and record a failure for a snapshot nobody finished
+# checking. The signal traps are set before the copy exists, and `exit` in them runs the EXIT trap.
+WORK=""
+cleanup() {
+  [ -z "$WORK" ] || rm -rf "$WORK"
+}
+interrupted() {
+  trap '' HUP INT TERM
+  printf 'restore-drill: interrupted by a signal; no verdict was reached and none was recorded.\n' >&2
+  exit "$1"
+}
+trap cleanup EXIT
+trap 'interrupted 129' HUP
+trap 'interrupted 130' INT
+trap 'interrupted 143' TERM
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/ausmt-drill.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT INT TERM
 SCRATCH="$WORK/gateway.sqlite"
 cp "$DB" "$SCRATCH"
 
