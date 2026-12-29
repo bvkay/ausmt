@@ -728,7 +728,7 @@ timeout covers "the box is gone".
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
 | Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
-| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is missing, stale, failed or holds no readable verdict. |
+| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is older than `AUSMT_ALERT_DRILL_MAX_H` h (**192**, 8 days), or is missing, failed or holds no readable verdict. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
 

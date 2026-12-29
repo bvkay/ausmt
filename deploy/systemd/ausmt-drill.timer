@@ -14,9 +14,10 @@ Documentation=file:///srv/ausmt/code/deploy/README.md
 
 [Timer]
 # Weekly, not nightly: the drill proves the SHAPE of the backup (integrity + schema), which changes
-# with a gateway migration rather than with each night's rows, and a weekly cadence keeps the alert
-# threshold (AUSMT_OPS_DRILL_MAX_H, default 8 days) comfortably wider than one missed run. 04:10
-# Monday sits after the 03:20 nightly backup has finished, so the drill reads a fresh snapshot.
+# with a gateway migration rather than with each night's rows. The alert threshold
+# (AUSMT_ALERT_DRILL_MAX_H, default 192 hours) is one week plus a day of slack, so a missed run raises
+# the alert a day later. 04:10 Monday sits after the 03:20 nightly backup has finished, so the drill
+# reads a fresh snapshot.
 OnCalendar=Mon *-*-* 04:10:00
 RandomizedDelaySec=1800
 # Catch up one missed run after downtime, so a box off over a weekend still drills on the next boot
