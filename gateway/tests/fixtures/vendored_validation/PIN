@@ -23,8 +23,8 @@
 
 source_repo: ausmt-surveys
 source_path: _validation/validate_survey.py
-source_commit: e43adee501d8bf95e619699bc99b817e2e19d552
+source_commit: 2ee5b73435942730715844cd3005c1e8ac840df5
 line_endings: lf
-sha256: 9b6fb1675b0253f43f080de036c562516211a11dcbb49774a500cfc0f63d10b1
+sha256: 37ba39c0d6c87033066e85efbfc331e1b1c6c0a5cfc0dd1868cda48a79cb80e5
 contract_source_path: _validation/run_metadata_contract.py
 contract_sha256: 999dc95843d90e14b2dad5005e442e83f4d6c05a26e9ccf5909f936497a3b4b9
