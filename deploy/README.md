@@ -983,7 +983,7 @@ launchctl print gui/$(id -u)/com.ausmt.backup-pull | grep -E 'state|last exit'  
 tail ~/Library/Logs/ausmt-backup-pull.log      # (whatever __LOG__ you set)
 ```
 
-#### Restore drill (run after the first backup, then periodically)
+#### Restore drill (run after the first backup, then weekly on a timer)
 
 `restore-drill.sh` proves a snapshot is restorable **without touching production**: it copies the DB to
 a scratch temp, runs `PRAGMA integrity_check`, asserts the schema-v2 `uploader_keys` table exists, and
@@ -1000,8 +1000,30 @@ restore would lose curator keys from). A zero exit + a sane eyeball report is th
 writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. If it cannot write
 that file it says so and exits non-zero, even when every check passed. A drill stopped by a signal also
 exits non-zero, and records nothing. The record is about the snapshot that `latest` names: a drill of any
-other snapshot prints its verdict and leaves the record alone. Run it
-once right after the first backup, and quarterly thereafter.
+other snapshot prints its verdict and leaves the record alone.
+
+**How often:** weekly, from `ausmt-drill.timer`. The alert wants a pass less than 8 days old
+(`AUSMT_ALERT_DRILL_MAX_H`, default 192 hours), so one drill run by hand quiets it for 8 days only.
+Install the timer once the first backup exists:
+
+```sh
+# 1. Copy both units.
+sudo cp deploy/systemd/ausmt-drill.{service,timer} /etc/systemd/system/
+# 2. Replace the placeholders in BOTH files with YOUR absolute paths, and set User= to the operator
+#    account that runs backup.sh. .env must define AUSMT_DATA_DIR.
+sudo sed -i \
+  -e 's#__DEPLOY_DIR__#/home/YOUR_OPERATOR_USER/ausmt-code/deploy#g' \
+  -e 's#__ENV_FILE__#/home/YOUR_OPERATOR_USER/ausmt-code/deploy/.env#g' \
+  /etc/systemd/system/ausmt-drill.service /etc/systemd/system/ausmt-drill.timer
+sudo sed -i 's#^User=ausmt#User=YOUR_OPERATOR_USER#' /etc/systemd/system/ausmt-drill.service
+sudo systemctl daemon-reload
+# 3. Run one drill now and read its verdict. Go on only when the journal shows PASS.
+sudo systemctl start ausmt-drill.service
+journalctl -u ausmt-drill.service -n 40 --no-pager
+# 4. Enable the TIMER only. Never enable the service: that would run a drill at every boot.
+sudo systemctl enable --now ausmt-drill.timer
+systemctl list-timers ausmt-drill.timer          # confirm the next run
+```
 
 #### Restore from the curator workbench
 

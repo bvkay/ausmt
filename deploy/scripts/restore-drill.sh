@@ -14,9 +14,10 @@
 #   - the uploader_keys row count
 #   - the newest submission created_utc (proves the audit history is present + queryable)
 #
-# WHEN TO RUN IT: once, right after installing the backup timer and taking the first backup (README
-# "Backups & restore" tells you to). Then periodically — a quarterly drill catches a backup that
-# quietly started producing garbage.
+# WHEN TO RUN IT: once, right after installing the backup timer and taking the first backup, then weekly
+# from ausmt-drill.timer (README "Backups & restore" has the install steps). alert.sh wants a pass less
+# than AUSMT_ALERT_DRILL_MAX_H hours old (default 192, 8 days), so one drill by hand quiets it for
+# 8 days only.
 #
 # USAGE:
 #   ./deploy/scripts/restore-drill.sh [SNAPSHOT_DIR]

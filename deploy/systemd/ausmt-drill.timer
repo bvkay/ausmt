@@ -1,16 +1,16 @@
 # AusMT weekly restore-drill timer. Fires ausmt-drill.service once a week. Install:
 #   sudo cp deploy/systemd/ausmt-drill.{service,timer} /etc/systemd/system/
-#   # (edit the __PLACEHOLDER__ paths + User= in the .service first - see that file)
+#   # replace the __PLACEHOLDER__ paths in BOTH installed files, and User= in the .service
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable --now ausmt-drill.timer
-#   systemctl list-timers ausmt-drill.timer          # confirm the next run
 #   sudo systemctl start ausmt-drill.service         # run one drill NOW to seed the verdict file
-# Check the ops floor next: the "drill" field should show a recent pass. See deploy/README.md
-# "Backups & restore".
+#   sudo systemctl enable --now ausmt-drill.timer    # the TIMER only, never the service
+#   systemctl list-timers ausmt-drill.timer          # confirm the next run
+# Check the ops floor next: the "drill" field should show a recent pass. The commands in full are in
+# deploy/README.md "Backups & restore".
 
 [Unit]
 Description=AusMT weekly restore drill (Mondays 04:10 UTC, + jitter)
-Documentation=file:///srv/ausmt/code/deploy/README.md
+Documentation=file://__DEPLOY_DIR__/README.md
 
 [Timer]
 # Weekly, not nightly: the drill proves the SHAPE of the backup (integrity + schema), which changes

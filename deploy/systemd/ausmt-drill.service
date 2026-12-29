@@ -9,11 +9,12 @@
 # and nothing recorded its answer, so "restorable" was permanently unproven while "backup present and
 # fresh" showed green. Presence is not restorability, and only this unit closes that gap.
 #
-# INSTALL - replace the two __PLACEHOLDER__ paths below with YOUR absolute paths (systemd does not
-# expand env vars in ExecStart/WorkingDirectory), then copy this file to /etc/systemd/system/ :
+# INSTALL - copy this file and ausmt-drill.timer to /etc/systemd/system/, then replace the two
+# __PLACEHOLDER__ paths in both with YOUR absolute paths (systemd does not expand env vars in
+# ExecStart/WorkingDirectory):
 #   __DEPLOY_DIR__  -> the absolute path to THIS repo's deploy/ dir   (e.g. /home/<operator>/ausmt-code/deploy)
 #   __ENV_FILE__    -> the absolute path to deploy/.env               (e.g. /home/<operator>/ausmt-code/deploy/.env)
-# See deploy/README.md "Backups & restore".
+# Enable the TIMER only, never this service. See deploy/README.md "Backups & restore".
 
 [Unit]
 Description=AusMT weekly restore drill (proves the newest snapshot is restorable; records the verdict)
