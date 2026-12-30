@@ -118,11 +118,15 @@ BACKUPS_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:-}/backups}"
 if [ -n "${1:-}" ]; then
   RECORD_REQUIRED=no
   SNAPSHOT="$(real_dir "$1")"
-  BACKUPS_DIR="$(dirname -- "$SNAPSHOT")"
   IS_LATEST=no
-  if _latest="$(latest_snapshot "$BACKUPS_DIR")" && [ "$_latest" = "$SNAPSHOT" ]; then
-    IS_LATEST=yes
-  fi
+  # The argument may be a link to a snapshot kept elsewhere, so `latest` is looked for beside the name
+  # given first, then beside the folder that name leads to.
+  for BACKUPS_DIR in "$(real_dir "$(dirname -- "$1")")" "$(dirname -- "$SNAPSHOT")"; do
+    if _latest="$(latest_snapshot "$BACKUPS_DIR")" && [ "$_latest" = "$SNAPSHOT" ]; then
+      IS_LATEST=yes
+      break
+    fi
+  done
 else
   [ -n "${AUSMT_BACKUP_DIR:-}${AUSMT_DATA_DIR:-}" ] || \
     die "no SNAPSHOT_DIR given and neither AUSMT_BACKUP_DIR nor AUSMT_DATA_DIR is set, so 'latest' cannot be found."

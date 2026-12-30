@@ -389,7 +389,8 @@ def test_a_drill_of_an_older_snapshot_leaves_the_record_alone(tmp_path, maker, v
 
 
 @pytest.mark.parametrize("form", ["link", "absolute-link", "latest.txt"])
-@pytest.mark.parametrize("spelling", ["default", "path", "trailing-slash", "relative", "through-link"])
+@pytest.mark.parametrize("spelling", ["default", "path", "trailing-slash", "relative", "through-link",
+                                      "link-to-it"])
 def test_the_latest_snapshot_is_recorded_however_it_is_named(tmp_path, form, spelling):
     """FAILS IF a drill of the newest snapshot writes no record, or records a name that is not the
     snapshot's own."""
@@ -399,13 +400,45 @@ def test_the_latest_snapshot_is_recorded_however_it_is_named(tmp_path, form, spe
     _point(backups, _NEW, form)
     if spelling == "through-link":
         (tmp_path / "alias").symlink_to(backups)
+    if spelling == "link-to-it":
+        (tmp_path / "newest").symlink_to(new)
     args = {"default": (), "path": (str(new),), "trailing-slash": (f"{new}/",),
             "relative": (os.path.relpath(new),),
-            "through-link": (str(tmp_path / "alias" / _NEW),)}[spelling]
+            "through-link": (str(tmp_path / "alias" / _NEW),),
+            "link-to-it": (str(tmp_path / "newest"),)}[spelling]
     r = _run(tmp_path, None, args=args, env_extra={"AUSMT_BACKUP_DIR": str(backups)})
     assert r.returncode == 0, r.stderr
     doc = json.loads((backups / "latest-drill.json").read_text(encoding="utf-8"))
     assert (doc["verdict"], doc["snapshot"]) == ("pass", _NEW), doc
+
+
+@pytest.mark.parametrize("form", ["link", "absolute-link", "latest.txt"])
+@pytest.mark.parametrize("spelling", ["default", "path", "trailing-slash", "relative", "latest"])
+def test_a_snapshot_folder_that_is_a_link_is_judged_by_where_it_leads(tmp_path, form, spelling):
+    """A snapshot may live on another disk, with a link to it in the backups folder.
+
+    FAILS IF the newest one is recorded by the run with no argument and not by a run that names it, or
+    a run that names an older one changes the record."""
+    backups, disk = tmp_path / "backups", tmp_path / "disk"
+    backups.mkdir()
+    for name in (_OLD, _NEW):
+        _good_db(disk / name / "gateway.sqlite")
+        (backups / name).symlink_to(disk / name)
+    _point(backups, _NEW, form)
+    record = backups / "latest-drill.json"
+    if spelling == "latest" and form == "latest.txt":
+        (backups / "latest").symlink_to(_NEW)
+    args = {"default": (), "path": (str(backups / _NEW),), "trailing-slash": (f"{backups / _NEW}/",),
+            "relative": (os.path.relpath(backups / _NEW),),
+            "latest": (str(backups / "latest"),)}[spelling]
+    env = {"AUSMT_BACKUP_DIR": str(backups)}
+    r = _run(tmp_path, None, args=args, env_extra=env)
+    assert r.returncode == 0, r.stderr
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    assert (doc["verdict"], doc["snapshot"]) == ("pass", _NEW), doc
+    record.write_text("standing", encoding="utf-8")
+    assert _run(tmp_path, backups / _OLD, env_extra=env).returncode == 0
+    assert record.read_text(encoding="utf-8") == "standing"
 
 
 def test_a_latest_that_names_a_missing_snapshot_is_recorded_as_a_failure(tmp_path):
