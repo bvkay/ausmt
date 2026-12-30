@@ -1788,6 +1788,60 @@ def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_pat
         "no card tree is written where no card can be drawn"
 
 
+# The maps that show one survey's stations, and so read the fine coastline.
+_FINE_MAPS = {"station-grid zoom"}
+
+
+def _every_map(out):
+    """Every map a page or a card draws, as {name: bytes}, for one made-up survey off the coast."""
+    cardmod, pages = _cards_module(), _pages_module()
+    out.mkdir()
+    # The card module keeps drawings of the coastline between calls, and a kept one would hide a change.
+    for thing in vars(cardmod).values():
+        if hasattr(thing, "cache_clear"):
+            thing.cache_clear()
+    pts = [(128.0 + 0.1 * n, -34.0 - 0.1 * n, "BBMT") for n in range(9)]
+    members = {"A": [pt[:2] for pt in pts], "B": [(140.0, -30.0)]}
+    cardmod._og_card(out / "survey card", kind="SURVEY", title="Bight", subtitle="9 stations",
+                     region_year="", period_line="", points=pts)
+    cardmod._og_collection_card(out / "collection card", kind="COLLECTION", title="Bight",
+                                facts_line="2 surveys", taxonomy_line="", coverage_line="",
+                                member_labels=["A", "B"], member_points=members)
+    for name, kind, title in cardmod._HUB_CARDS:
+        cardmod._og_hub_card(out / f"{name} hub card", kind=kind, title=title,
+                             lines=cardmod._HUB_CARD_LINES[name], counts_line="2 surveys")
+    maps = {path.name: path.read_bytes() for path in out.iterdir()}
+    for name, svg in (("station-grid zoom", pages._footprint_svg(pts)),
+                      ("survey page locator", pages._minimap_svg(pts, compact=True)),
+                      ("shared hub outline", pages.au_outline_defs(230)[0]),
+                      ("collection map", pages._collection_scatter(["A", "B"], members, "T"))):
+        maps[name] = svg.encode("utf-8")
+    return maps
+
+
+def test_only_a_map_of_one_surveys_stations_reads_the_fine_coastline(tmp_path, monkeypatch):
+    """With the fine coast swapped for a marker, the station maps change and every map of the whole
+    continent keeps its bytes. With the schematic one marked, those maps change in their turn, which
+    shows that the comparison would see it.
+
+    FAILS IF a map of the continent takes up the fine coast, or a station map goes back to the
+    schematic one."""
+    import _au_coast_fine as fine
+    import _au_outline as au
+    # At sea in both outlines, so the hub artwork, which asks only what is land, sees it too.
+    marker = [(126.0, -36.0), (131.0, -36.0), (131.0, -34.4), (126.0, -34.4), (126.0, -36.0)]
+    plain = _every_map(tmp_path / "plain")
+    assert len(plain) == 8 and _every_map(tmp_path / "again") == plain
+
+    def changed(name):
+        return {key for key, drawn in _every_map(tmp_path / name).items() if drawn != plain[key]}
+    with monkeypatch.context() as patch:
+        patch.setattr(fine, "COAST_FINE", (marker,))
+        assert changed("fine") == _FINE_MAPS
+    monkeypatch.setattr(au, "COAST", (*au.COAST, marker))
+    assert changed("schematic") == set(plain) - _FINE_MAPS
+
+
 @pytest.mark.skipif(not _WORKFLOW.is_file(),
                     reason="engine image build: workflow tree not shipped "
                            "(designed topology; the CI guards are pinned from the checkout workflows)")
