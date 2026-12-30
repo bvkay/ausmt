@@ -441,6 +441,37 @@ def test_a_snapshot_folder_that_is_a_link_is_judged_by_where_it_leads(tmp_path, 
     assert record.read_text(encoding="utf-8") == "standing"
 
 
+@pytest.mark.parametrize("configured", [True, False], ids=["folder-configured", "folder-not-configured"])
+@pytest.mark.parametrize("elsewhere", [False, True], ids=["in-the-folder", "on-another-disk"])
+@pytest.mark.parametrize("name,verdict", [(_NEW, "fail"), (_OLD, "standing")], ids=["newest", "older"])
+def test_a_link_called_latest_in_another_folder_does_not_make_it_the_backups_folder(
+        tmp_path, name, verdict, elsewhere, configured):
+    """Anybody may keep a link called `latest` in a folder of their own.
+
+    FAILS IF the drill leaves a record beside that link, a corrupt newest snapshot leaves a standing
+    pass in the backups folder, or an older snapshot changes the record there."""
+    backups, home = tmp_path / "backups", tmp_path / "home"
+    backups.mkdir()
+    home.mkdir()
+    store = tmp_path / "disk" if elsewhere else backups
+    for each in (_OLD, _NEW):
+        _corrupt_db(store / each / "gateway.sqlite")
+        if elsewhere:
+            (backups / each).symlink_to(store / each)
+    _point(backups, _NEW, "link")
+    (home / "latest").symlink_to(store / name)
+    record = backups / "latest-drill.json"
+    record.write_text('{"verdict":"standing"}', encoding="utf-8")
+    r = _run(tmp_path, home / "latest", env_extra={"AUSMT_BACKUP_DIR": str(backups) if configured else "",
+                                                   "AUSMT_DATA_DIR": ""})
+    assert r.returncode != 0 and "FAIL" in r.stderr, r.stderr
+    assert [p.name for p in home.iterdir()] == ["latest"], "a record was left beside the link"
+    if elsewhere and not configured:
+        verdict = "standing"  # Nothing leads from the other disk back to the backups folder.
+    assert json.loads(record.read_text(encoding="utf-8"))["verdict"] == verdict
+    assert ("left alone" in r.stdout) is (verdict == "standing"), r.stdout
+
+
 def test_a_latest_that_names_a_missing_snapshot_is_recorded_as_a_failure(tmp_path):
     """FAILS IF a link to a snapshot that is gone leaves a standing pass as the last word."""
     backups = _snapshot(tmp_path, _good_db, name=_OLD).parent

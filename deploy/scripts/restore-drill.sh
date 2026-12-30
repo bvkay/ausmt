@@ -93,9 +93,9 @@ real_dir() {
   fi
 }
 
-# latest_snapshot <backups-dir>: print the snapshot that `latest` names, in either form backup.sh
-# leaves (a symlink, or latest.txt where symlinks do not work). Returns 1 when there is neither.
-latest_snapshot() {
+# latest_path <backups-dir>: print the path that `latest` names, links unresolved, in either form
+# backup.sh leaves (a symlink, or latest.txt where symlinks do not work). Returns 1 when there is neither.
+latest_path() {
   if [ -L "$1/latest" ]; then
     _t="$(readlink "$1/latest")"
   elif [ -f "$1/latest.txt" ]; then
@@ -104,9 +104,23 @@ latest_snapshot() {
     return 1
   fi
   case "$_t" in
-    /*) real_dir "$_t" ;;
-    *)  real_dir "$1/$_t" ;;
+    /*) printf '%s\n' "$_t" ;;
+    *)  printf '%s\n' "$1/$_t" ;;
   esac
+}
+
+# latest_snapshot <backups-dir>: print the snapshot that `latest` names, links resolved. Returns 1 when
+# there is no `latest`.
+latest_snapshot() {
+  _p="$(latest_path "$1")" || return 1
+  real_dir "$_p"
+}
+
+# is_backups_dir <dir>: whether `latest` in this folder names an entry of the folder itself, as backup.sh
+# leaves it. A link called `latest` that leads out of its folder is only somebody's shortcut.
+is_backups_dir() {
+  _p="$(latest_path "$1")" || return 1
+  [ "$(real_dir "$(dirname -- "$_p")")" = "$(real_dir "$1")" ]
 }
 
 # ----- locate the snapshot -----------------------------------------------------------------------
@@ -114,21 +128,23 @@ latest_snapshot() {
 # and the weekly drill must still leave its record.
 IS_LATEST=unknown
 RECORD_REQUIRED=yes
-BACKUPS_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:-}/backups}"
+CONFIGURED_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:+$AUSMT_DATA_DIR/backups}}"
+BACKUPS_DIR="$CONFIGURED_DIR"
 if [ -n "${1:-}" ]; then
   RECORD_REQUIRED=no
   SNAPSHOT="$(real_dir "$1")"
   IS_LATEST=no
-  # The argument may be a link to a snapshot kept elsewhere, so `latest` is looked for beside the name
-  # given first, then beside the folder that name leads to.
-  for BACKUPS_DIR in "$(real_dir "$(dirname -- "$1")")" "$(dirname -- "$SNAPSHOT")"; do
-    if _latest="$(latest_snapshot "$BACKUPS_DIR")" && [ "$_latest" = "$SNAPSHOT" ]; then
+  # The configured folder is the one the alert reads, so it comes first. The argument may be a link to a
+  # snapshot kept elsewhere, so the folder of the name given comes next, then the folder it leads to.
+  for BACKUPS_DIR in "$CONFIGURED_DIR" "$(real_dir "$(dirname -- "$1")")" "$(dirname -- "$SNAPSHOT")"; do
+    if [ -n "$BACKUPS_DIR" ] && _latest="$(latest_snapshot "$BACKUPS_DIR")" && [ "$_latest" = "$SNAPSHOT" ] &&
+      { [ "$BACKUPS_DIR" = "$CONFIGURED_DIR" ] || is_backups_dir "$BACKUPS_DIR"; }; then
       IS_LATEST=yes
       break
     fi
   done
 else
-  [ -n "${AUSMT_BACKUP_DIR:-}${AUSMT_DATA_DIR:-}" ] || \
+  [ -n "$CONFIGURED_DIR" ] || \
     die "no SNAPSHOT_DIR given and neither AUSMT_BACKUP_DIR nor AUSMT_DATA_DIR is set, so 'latest' cannot be found."
   SNAPSHOT="$(latest_snapshot "$BACKUPS_DIR")" || \
     die "no 'latest' snapshot under $BACKUPS_DIR (no backup has run yet?). Pass a SNAPSHOT_DIR explicitly."

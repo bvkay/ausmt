@@ -999,7 +999,9 @@ read, fails `integrity_check` (corrupt/torn snapshot), or is missing the `upload
 restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". The drill
 writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. The record is about the
 snapshot that `latest` names: a drill of any other snapshot prints its verdict and leaves the record
-alone. Two runs exit non-zero and record nothing, because the snapshot was not judged: one stopped by a
+alone. The record goes to the backups folder that is configured (`AUSMT_BACKUP_DIR`, else
+`AUSMT_DATA_DIR`) or that holds the snapshot, never to another folder that only has a link called
+`latest`. Two runs exit non-zero and record nothing, because the snapshot was not judged: one stopped by a
 signal (HUP, INT, QUIT or TERM), and one that cannot copy the DB into its scratch folder (`$TMPDIR`, else `/tmp`).
 
 When the drill cannot write the record it says so. The exit status then depends on how you ran it:
