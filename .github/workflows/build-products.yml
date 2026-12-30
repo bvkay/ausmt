@@ -201,9 +201,9 @@ jobs:
       #                                       contract/, both of which the image ships.
       #   tests/test_og_cards.py             the link-preview cards the build writes beside the pages:
       #                                       every survey, collection and hub card, its column, its
-      #                                       artwork and the rule that a page never advertises a
-      #                                       card the build did not write. Reads engine/ and
-      #                                       contract/; the portal-tree pins skip in the image.
+      #                                       map and the rule that a page never advertises a card
+      #                                       the build did not write. Reads engine/; the
+      #                                       portal-tree pins skip in the image.
       #   tests/test_map_coast.py            the coastline of the station maps on the pages and the
       #                                       cards: the geometry that cuts and simplifies it, the
       #                                       script that derives it, run on made-up layers with no

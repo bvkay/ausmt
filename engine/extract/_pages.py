@@ -2535,9 +2535,23 @@ def _card_url(base, ogdir, cardpath) -> str:
     Raises:
         ValueError: The card is not on disk. A page must not advertise a card that does not exist."""
     if not cardpath.is_file():
-        raise ValueError(f"card {cardpath} was not written; the page must not advertise a card that "
-                         "does not exist")
+        raise ValueError(f"card {cardpath} was not written, and no page may advertise it")
     return f"{base}/data/pages/og/{cardpath.relative_to(ogdir).as_posix()}"
+
+
+def _write_hub_cards(ogdir, base, index_rows, counts) -> dict:
+    """Draw the hub pages' cards over every position the survey rows disclose.
+
+    Returns:
+        {hub name: the address of its card}."""
+    stations = [point for row in index_rows for point in row["points"]]
+    urls = {}
+    for name, kind, title in _HUB_CARDS:
+        cardpath = ogdir / f"{name}.png"
+        _og_hub_card(cardpath, colours=_CARD_COLOURS, kind=kind, title=title,
+                     lines=_HUB_CARD_LINES[name], counts_line=counts[name], stations=stations)
+        urls[name] = _card_url(base, ogdir, cardpath)
+    return urls
 
 
 def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collections,
@@ -2599,9 +2613,8 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
     # importability alone the loss was silent, every page falling back to the portal's root card
     # while the build still returned 0. A corpus with no surveys draws no card and still builds.
     if surveys_meta and not draw_cards:
-        raise RuntimeError("the link-preview card renderer (Pillow) is not importable; a corpus "
-                           "with surveys cannot ship pages whose previews fall back to the "
-                           "portal's root card")
+        raise RuntimeError("the link-preview card renderer (Pillow) is not importable, and a corpus "
+                           "with surveys cannot ship pages without their own previews")
     if draw_cards:
         ogdir.mkdir(parents=True, exist_ok=True)
     for label in sorted(surveys_meta):
@@ -2784,19 +2797,12 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
             _plural(sum(int(r.get("n_stations") or 0) for r in index_rows), "station")) if x),
         "collections": _plural(len(coll_index_rows), "collection"),
     }
-    hub_og: dict = {}
-    if draw_cards:
-        for name, kind, title in _HUB_CARDS:
-            cardpath = ogdir / f"{name}.png"
-            _og_hub_card(cardpath, colours=_CARD_COLOURS, kind=kind, title=title,
-                         lines=_HUB_CARD_LINES[name], counts_line=hub_counts[name])
-            hub_og[name] = _card_url(base, ogdir, cardpath)
+    hub_og = _write_hub_cards(ogdir, base, index_rows, hub_counts) if draw_cards else {}
     (sdir / "index.html").write_text(
-        surveys_index_page(rows=index_rows, base=base,
-                           og_image=hub_og.get("surveys")), encoding="utf-8")
+        surveys_index_page(rows=index_rows, base=base, og_image=hub_og.get("surveys")), encoding="utf-8")
     n += 1
     (cdir / "index.html").write_text(
-        collections_index_page(rows=coll_index_rows, base=base,
-                               og_image=hub_og.get("collections")), encoding="utf-8")
+        collections_index_page(rows=coll_index_rows, base=base, og_image=hub_og.get("collections")),
+        encoding="utf-8")
     n += 1
     return n

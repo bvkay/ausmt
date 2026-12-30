@@ -378,20 +378,22 @@ members has no end year to give, so its coverage runs to the present; a record t
 claim states its start alone, because a closed range needs an end year the record does not hold and
 the date it was last maintained is not one. A record carrying no start year gets no coverage line.
 
-The hub cards preview a catalogue rather than a place, so their artwork is the site's identity and
-not a map of data: the full pixelated Australia, DRAWN from the same coastline the brand mark is
-derived from on a lattice finer than the mark's, with the palette stops, the ramp positions, the
-clear fraction and the dot radius all read from `contract/brand.json` at draw time. Run at the mark's
-own grid the lattice reproduces that file's dot list cell for cell, which is what makes the card the
-same silhouette at a second resolution rather than a second silhouette; the mark stays the simplified
-figure that has to survive a browser tab. No vendored image is read: the engine image ships no portal
-tree, and a card that reached for one would go blank exactly where the corpus is served.
+The hub cards show what the catalogue holds: every published station on the schematic outline of the
+continent, each in its data type's colour, with the land on the card's own ground and no colour for the
+sea. The positions are the ones the hub page's own maps take, so a survey whose documents withhold
+them is drawn from the public discovery rows. A station past the drawing extent is left off rather than
+held to its edge, and one whose type is not among the four takes the fallback colour. The types are
+drawn in one fixed order, long-period and geomagnetic depth sounding stations last, so that the much
+larger audio and broadband sets do not cover them.
 
-A hub card's lines are its title, the tagline the brand file declares, and the counts this build
-computed, summed from the same rows the hub page renders from. A corpus that grows renders its own
-numbers, and the artwork is drawn large and resampled down so the dots are round rather than stepped,
-which is also what makes these the heaviest cards the build writes: they carry a declared byte budget
-for that reason.
+A hub card's lines are its title, two declared lines (`_HUB_CARD_LINES` in
+`engine/extract/_cards.py`: the site's tagline on the surveys hub, what a collection is on the other)
+and the counts this build computed, summed from the same rows the hub page renders from. A corpus
+that grows renders its own numbers.
+
+The map is drawn at twice its size and averaged down, so the dots are round rather than stepped. That
+also makes these the heaviest cards the build writes. They carry a declared budget of 300 KB, held
+by a test that draws a made-up card of 16,000 scattered stations.
 
 ### The text column
 

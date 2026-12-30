@@ -2,14 +2,13 @@
 """The link-preview cards: one 1200 by 630 PNG for each survey, each collection and each hub page.
 
 _pages.emit_pages decides which cards a build writes and hands each its text and stations; nothing
-here knows about a page. The page's own colour tokens come in as an argument, so a card and the page
-it previews are drawn in one set of colours. Pillow is imported inside the functions that draw, so a build with no
-surveys runs without it.
+here knows about a page. The page's own colours come in as an argument, so a card and the page it
+previews are drawn in one set of them. Pillow is imported inside the functions that draw, so a build
+with no surveys runs without it.
 """
 from __future__ import annotations
 
 import functools
-import json
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -123,22 +122,24 @@ _COLL_CARD_TEXT_WIDTH = (_CARD_SIZE[0] - _CARD_PANEL_AIR - 2 * _CARD_PANEL_INSET
 # emitter refuses the slug rather than letting a hub page advertise a survey.
 _HUB_CARDS = (("surveys", "SURVEYS", "Surveys"),
               ("collections", "COLLECTIONS", "Collections"))
-# The line under each hub card's title, as the lines it is set on. The surveys hub sets the
-# site's tagline, on two lines so that no word is left to wrap on its own. The collections hub says what a collection is instead of repeating the tagline.
+# The line under each hub card's title, as the lines it is set on. The surveys hub sets the site's
+# tagline, on two lines so that no word is left to wrap on its own. The collections hub says what a
+# collection is instead of repeating the tagline.
 _HUB_CARD_LINES = {"surveys": ("Australia's Magnetotelluric", "Data Portal"),
                    "collections": ("Curated programmes, regions,", "provinces and thematic datasets")}
-# The hub card's artwork lattice, as columns x rows over the drawing extent. It is a whole multiple
-# of the brand mark's own grid, so the card draws the SAME silhouette the mark does at a finer
-# resolution: the mark is a simplified figure that has to survive a browser tab, while a card is
-# read at preview size, where that lattice reads as a logo rather than as the continent. Six times
-# the mark's pitch is the coarsest lattice on which Tasmania keeps its shape rather than a block.
-_HUB_CARD_GRID = (126, 108)
-# The box the lattice is fitted into, centred inside it. It keeps clear of the text column's edge by
-# more than the survey card's panel gutter, because these dots carry no frame to separate them from
-# the type beside them.
+# The box a hub card's map is fitted into, centred inside it. It keeps clear of the text column's edge
+# by more than the survey card's panel gutter, because this map has no frame to separate it from the
+# type beside it.
 _HUB_CARD_BOX = (600, 30, 1180, 600)
-# What one card may weigh. Crawlers fetch these on every share, and the artwork is a field of
-# resampled edges, which is the one thing a PNG cannot pack down.
+# The share of the box a map of the continent keeps clear on each side, and the radius of a station's
+# dot on it.
+_CONTINENT_PAD = 0.04
+_CONTINENT_DOT = 2.4
+# The order the types are drawn in, which decides what shows where surveys overlap: the types with the
+# most stations first, so that they do not cover the rest. A type not named here goes under them all.
+_CONTINENT_ORDER = ("AMT", "BBMT", "LPMT", "GDS")
+# What one card may weigh. Crawlers fetch these on every share, and the map is a field of resampled
+# edges, which is the one thing a PNG cannot pack down.
 _HUB_CARD_BUDGET = 300 * 1024
 
 # The AuScope lockup that closes the left column: its drawn height, and the clear space it keeps
@@ -156,20 +157,6 @@ _AUSCOPE_CROP_X = 1200
 # pinned against the portal's own copy, so there is still one asset behind each of them.
 _CARD_LOCKUP = Path(__file__).resolve().parent / "_auscope_lockup.png"
 _CARD_ADDRESS_FACE = Path(__file__).resolve().parent / "_inter_bold.ttf"
-
-# The geometry and palette of the hub cards' artwork. contract/ is a SIBLING of engine/ and the
-# engine image ships it, so this resolves in the image as well as in a source tree.
-_BRAND_JSON = Path(__file__).resolve().parents[2] / "contract" / "brand.json"
-
-
-@functools.lru_cache(maxsize=1)
-def _brand() -> dict:
-    """The brand file, read once per process.
-
-    Every number the artwork takes from it is read HERE at draw time rather than restated as a card
-    literal, so the artwork cannot drift from the other surfaces that render the same figure."""
-    with open(_BRAND_JSON, encoding="utf-8") as fh:
-        return json.load(fh)
 
 
 def _rgb(colour):
@@ -192,69 +179,6 @@ def _card_colours(tokens) -> SimpleNamespace:
     if missing:
         raise KeyError(f"the page declares no {', '.join(missing)}, which the link-preview cards draw in")
     return SimpleNamespace(**{use: _rgb(tokens[token]) for use, token in _CARD_TOKENS.items()})
-
-
-def _brand_ramp(t):
-    """The brand's declared stop ramp at `t` in [0, 1], as (r, g, b).
-
-    Linear in sRGB between the two stops `t` falls between, which is what an SVG gradient does and
-    what the established artwork's own blend looks like. The stops and their positions are read from
-    the brand file, so the ramp here and the mark's mapped colours are one declaration."""
-    stops = _brand()["palette"]["stops"]
-    for a, b in zip(stops, stops[1:]):
-        if t <= b["position"] or b is stops[-1]:
-            span = b["position"] - a["position"]
-            u = 0.0 if span == 0 else min(1.0, max(0.0, (t - a["position"]) / span))
-            return tuple(round(x + (y - x) * u)
-                         for x, y in zip(_rgb(a["hex"]), _rgb(b["hex"])))
-    raise ValueError(f"the declared stops do not cover {t}")
-
-
-def _brand_dot_radius(pitch, size_px):
-    """A lattice dot's radius: the brand's declared ratio for an output of `size_px`, times the
-    lattice pitch. Small outputs take fuller dots so the silhouette closes instead of dissolving,
-    which is a band the brand file declares rather than a rule restated here."""
-    bands = _brand()["geometry"]["radius_ratio_by_output_size"]
-    ratio = bands["above"]
-    for band in bands["bands"]:
-        if size_px <= band["max_px"]:
-            ratio = band["ratio"]
-            break
-    return pitch * ratio
-
-
-def _on_land(lon, lat) -> bool:
-    """Whether this coordinate falls inside any coastline ring, by even-odd crossing count.
-
-    EVERY ring is tested, not the mainland alone: the coastline carries Tasmania and the islands,
-    and a ring the lattice skipped would be land the artwork silently left out."""
-    for ring in au.COAST:
-        hit = False
-        j = len(ring) - 1
-        for i, (xi, yi) in enumerate(ring):
-            xj, yj = ring[j]
-            if (yi > lat) != (yj > lat) and lon < xi + (lat - yi) * (xj - xi) / (yj - yi):
-                hit = not hit
-            j = i
-        if hit:
-            return True
-    return False
-
-
-@functools.lru_cache(maxsize=4)
-def _lattice_cells(cols, rows):
-    """[(col, row)] for every cell of a `cols` x `rows` lattice over the drawing extent whose centre
-    falls on land, in reading order.
-
-    This is the construction the brand mark's own dot list comes from: run at the mark's grid it
-    reproduces that list cell for cell, which is what makes the hub card's finer lattice the same
-    silhouette at a second resolution rather than a second silhouette."""
-    ext = au.EXTENT
-    w, e, s, n = ext["w"], ext["e"], ext["s"], ext["n"]
-    return tuple((i, j)
-                 for j in range(rows)
-                 for i in range(cols)
-                 if _on_land(w + (i + 0.5) * (e - w) / cols, n - (j + 0.5) * (n - s) / rows))
 
 
 def _card_mark(path, height):
@@ -722,55 +646,62 @@ def _og_collection_card(path, *, colours, kind, title, facts_line, taxonomy_line
     return True
 
 
-def _hub_artwork_dots(box=_HUB_CARD_BOX, grid=_HUB_CARD_GRID):
-    """[(cx, cy, radius, (r, g, b))] for the pixelated Australia fitted and centred inside `box`.
-
-    ONE pitch carries both axes, so the silhouette arrives at the coastline's own shape; the clear
-    fraction around it and the dot radius are the brand file's, and each dot's colour is the ramp
-    evaluated at its position across the figure, west to east."""
-    cells = _lattice_cells(*grid)
-    c0 = min(c for c, _r in cells)
-    c1 = max(c for c, _r in cells)
-    r0 = min(r for _c, r in cells)
-    r1 = max(r for _c, r in cells)
-    w, h = c1 - c0 + 1, r1 - r0 + 1
-    pad = _brand()["geometry"]["pad_fraction"]
+def _continent_fit(box):
+    """The (lon, lat) -> (x, y) that fits the whole drawing extent inside `box`, centred, a degree of
+    longitude as long as one of latitude."""
     x0, y0, x1, y1 = box
-    pitch = min((x1 - x0) * (1 - 2 * pad) / w, (y1 - y0) * (1 - 2 * pad) / h)
-    ox = x0 + ((x1 - x0) - w * pitch) / 2
-    oy = y0 + ((y1 - y0) - h * pitch) / 2
-    radius = _brand_dot_radius(pitch, round(max(w, h) * pitch))
-    return [(ox + (c - c0 + 0.5) * pitch, oy + (r - r0 + 0.5) * pitch, radius,
-             _brand_ramp(round((c - c0) / (c1 - c0), 6)))
-            for c, r in cells]
+    ext = au.EXTENT
+    wide, high = ext["e"] - ext["w"], ext["n"] - ext["s"]
+    scale = (1 - 2 * _CONTINENT_PAD) * min((x1 - x0) / wide, (y1 - y0) / high)
+    west, north = (x0 + x1 - wide * scale) / 2, (y0 + y1 - high * scale) / 2
+    return lambda lon, lat: (west + (lon - ext["w"]) * scale, north + (ext["n"] - lat) * scale)
 
 
-def _og_hub_card(path, *, colours, kind, title, lines, counts_line):
-    """One 1200x630 link-preview card for a hub page: the card's own left column beside the
-    pixelated Australia the brand is drawn from.
+def _station_map(colours, box, stations):
+    """Every station on the schematic outline of the continent, each in its data type's colour, as an
+    image of `box`.
 
-    A hub previews a catalogue rather than a place, so the artwork is the site's identity and not a
-    map of data: it is DRAWN from the coastline and the palette the brand file declares, never read
-    out of a vendored image, because the engine image ships no portal tree and a card that reached
-    for one would go blank exactly where the corpus is served. The counts arrive from the caller,
-    which is the only place that knows what this build published; `lines` are the declared lines
-    under the title, set one per row so no word is left to wrap on its own."""
+    The land stands on the card's own ground, with no colour for the sea. A station off the drawing
+    extent is left off: held to the edge, it would mark a place that has no data.
+
+    Args:
+        box: (left, top, right, bottom) on the card.
+        stations: (lon, lat, data type)."""
     from PIL import Image, ImageDraw
-    W, H = _CARD_SIZE
-    img = Image.new("RGB", (W, H), colours.ground)
-    # The artwork is drawn large and resampled down: a disc this size drawn straight onto the card
-    # has stepped edges, and a lattice of them reads as a screen door rather than as the artwork.
     s = _CARD_SUPERSAMPLE
-    x0, y0, x1, y1 = _HUB_CARD_BOX
-    layer = Image.new("RGB", ((x1 - x0) * s, (y1 - y0) * s), colours.ground)
-    ld = ImageDraw.Draw(layer)
-    for cx, cy, r, colour in _hub_artwork_dots():
-        dx, dy, dr = (cx - x0) * s, (cy - y0) * s, r * s
-        ld.ellipse([dx - dr, dy - dr, dx + dr, dy + dr], fill=colour)
-    # BOX, not LANCZOS: at this radius the two are indistinguishable, and a box filter leaves each
-    # edge pixel one of five coverage levels, which halves the bytes a link-preview fetcher pays.
-    img.paste(layer.resize((x1 - x0, y1 - y0), Image.BOX), (x0, y0))
+    size = (box[2] - box[0], box[3] - box[1])
+    place = _continent_fit((0, 0, size[0] * s, size[1] * s))
+    layer = Image.new("RGB", (size[0] * s, size[1] * s), colours.ground)
+    d = ImageDraw.Draw(layer)
+    for ring in au.COAST:
+        d.polygon([place(lon, lat) for lon, lat in ring], fill=colours.land, outline=colours.coast,
+                  width=s)
+    by_type: dict = {}
+    for lon, lat, ty in stations:
+        if _in_extent(lon, lat):
+            by_type.setdefault(ty if ty in _CONTINENT_ORDER else None, []).append(place(lon, lat))
+    r = _CONTINENT_DOT * s
+    for ty in (None, *_CONTINENT_ORDER):
+        ink = _rgb(_TYPE_COL.get(ty, _TYPE_FALLBACK))
+        for x, y in by_type.get(ty, ()):
+            d.ellipse([x - r, y - r, x + r, y + r], fill=ink)
+    # BOX, not LANCZOS: at this radius the two are hard to tell apart, and a box filter leaves an edge
+    # pixel few values to take, which at least halves the bytes a link-preview fetcher pays.
+    return layer.resize(size, Image.BOX)
 
+
+def _og_hub_card(path, *, colours, kind, title, lines, counts_line, stations):
+    """One 1200x630 link-preview card for a hub page: the card's own left column beside a map of every
+    station the build published.
+
+    Args:
+        lines: The declared lines under the title, set one per row so no word is left to wrap on its
+            own.
+        counts_line: What this build published, from the caller, the only place that knows it.
+        stations: (lon, lat, data type) of each one."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", _CARD_SIZE, colours.ground)
+    img.paste(_station_map(colours, _HUB_CARD_BOX, stations), _HUB_CARD_BOX[:2])
     d = ImageDraw.Draw(img)
     rows = [(line, 29, colours.text, 36) for line in lines]
     rows[-1] = (lines[-1], 29, colours.text, 42)

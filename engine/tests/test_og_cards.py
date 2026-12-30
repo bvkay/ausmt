@@ -32,16 +32,14 @@ THE LOCATOR INSET. On a survey card it sits in the corner of the map that covers
 It is composited at _CARD_INSET_ALPHA rather than painted opaque, so the stations it covers still show
 through it, and only its centre marker stays solid.
 
-THE HUB CARDS. /surveys and /collections carry cards of their own rather than the portal's root
-card. They take the same left column, and their artwork is the full pixelated Australia DRAWN from
-the coastline the brand mark is derived from, on a lattice finer than the mark's, coloured by the
-palette stops the brand file declares. Nothing of the vendored artwork's bytes is read: the engine
-image ships no portal tree, so a card that reached for them would go blank exactly where the corpus
-is served.
+THE HUB CARDS. /surveys and /collections carry cards of their own. They take the same left column,
+beside a map of every published station on the schematic outline of the continent, each in its data
+type's colour.
 """
 import hashlib
 import json
 import math
+import random
 import re
 import sys
 from pathlib import Path
@@ -83,6 +81,12 @@ _BLOCK_INKS = (_MUTED_INK, _PERIOD_INK)
 _TEXT_INKS = (*_BLOCK_INKS, _COLOURS.heading)
 # The four colours of the dotted Australia, which no card may carry.
 _OLD_MARK_INKS = ((57, 83, 220), (148, 68, 206), (228, 70, 150), (255, 102, 85))
+
+
+# A few stations of every type, and one of a type that is not among the four, spread over the
+# continent for the hub cards.
+_HUB_STATIONS = [(116.0 + 1.3 * i, -23.0 - 0.45 * (i % 9), ty) for i, ty in
+                 enumerate(("LPMT", "BBMT", "AMT", "GDS", None) * 5)]
 
 
 def _cards_module():
@@ -167,7 +171,7 @@ def drawn(tmp_path_factory):
     out = tmp_path_factory.mktemp("drawn")
     for name, kind, title in cardmod._HUB_CARDS:
         cardmod._og_hub_card(out / f"{name}.png", colours=_COLOURS, kind=kind, title=title,
-                             lines=cardmod._HUB_CARD_LINES[name],
+                             lines=cardmod._HUB_CARD_LINES[name], stations=_HUB_STATIONS,
                              counts_line=f"27 {name}" if name == "collections"
                              else "27 surveys · 2,625 stations")
     pts = [(129.0 + 0.1 * i, -12.5 - 0.05 * i, "mt") for i in range(40)]
@@ -187,22 +191,10 @@ def drawn(tmp_path_factory):
             (out / "collections.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "COLLECTIONS"))
 
 
-def _brand():
-    """The brand's declared truth, read here rather than restated, so a pin cannot agree with a
-    card that has drifted from the file both are supposed to follow."""
-    return json.loads((REPO.parent / "contract" / "brand.json").read_text(encoding="utf-8"))
-
-
 def _hex_rgb(value):
     """'#RRGGBB' as the (r, g, b) a rendered pixel carries."""
     h = str(value).lstrip("#")
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-
-
-def _brand_stop(name):
-    """One palette stop's (r, g, b), from the brand file."""
-    hexes = {stop["name"]: stop["hex"] for stop in _brand()["palette"]["stops"]}
-    return _hex_rgb(hexes[name])
 
 
 def _ink(path, region):
@@ -735,8 +727,7 @@ def test_the_generated_cards_stand_on_the_pages_ground(built):
 
 def test_no_card_carries_a_colour_of_the_dotted_australia(drawn):
     from PIL import Image
-    hubs = {kind for _n, kind, _t in _cards_module()._HUB_CARDS}
-    for card in (path for path, _edge, word in drawn if word not in hubs):
+    for card, _edge, _word in drawn:
         with Image.open(card) as im:
             size = im.size
         found = _count(card, (0, 0, *size), _OLD_MARK_INKS)
@@ -1594,64 +1585,77 @@ def _hub_cards(built):
     return [(name, built / "pages" / "og" / f"{name}.png") for name, _k, _t in cardmod._HUB_CARDS]
 
 
-def test_the_hub_lattice_is_the_brand_marks_own_silhouette_drawn_finer():
-    """The hub artwork is DRAWN from the coastline, on a lattice finer than the mark's.
-
-    The brand keeps the full pixelated Australia and the simplified dot mark as related but
-    different assets, so the card cannot simply enlarge the mark. What is held is that the two come
-    off one construction: run at the mark's own grid, the emitter's lattice reproduces the brand
-    file's dot list cell for cell, and the grid the card actually draws at is finer on both axes.
-
-    FAILS IF the lattice drifts off the coastline the mark is derived from, or the card's grid stops
-    being the finer of the two, either of which makes the hub card a second silhouette rather than
-    the same one at a second resolution."""
-    cardmod = _cards_module()
-    geom = _brand()["geometry"]
-    cols, rows = cardmod._HUB_CARD_GRID
-    assert cols > geom["grid"]["cols"] and rows > geom["grid"]["rows"], (
-        f"the hub lattice {(cols, rows)} must be finer than the mark's "
-        f"{(geom['grid']['cols'], geom['grid']['rows'])}")
-    assert list(cardmod._lattice_cells(geom["grid"]["cols"], geom["grid"]["rows"])) == \
-        [(dot["col"], dot["row"]) for dot in geom["dots"]], \
-        "at the mark's own grid the lattice must be the mark's own dots, cell for cell"
-    assert len(cardmod._lattice_cells(cols, rows)) > geom["dot_count"], \
-        "a finer lattice over the same coastline carries more cells than the mark does"
+def _type_ink(ty):
+    return _cards_module()._rgb(_pages._TYPE_COL.get(ty, _pages._TYPE_FALLBACK))
 
 
-def test_the_hub_lattice_resolves_tasmania():
-    """The card's lattice is fine enough for Tasmania to keep its shape. On the mark's own grid the
-    island is three cells, and on a lattice three times finer it is a block of sixteen; the card
-    draws at a pitch where it is a figure of its own. FAILS IF the lattice coarsens back to a block."""
-    cardmod = _cards_module()
-    import _au_outline as au
-    ext = au.EXTENT
-    w, e, s, n = ext["w"], ext["e"], ext["s"], ext["n"]
-    ring = au.COAST[1]
-    lo0, lo1 = min(pt[0] for pt in ring), max(pt[0] for pt in ring)
-    la0, la1 = min(pt[1] for pt in ring), max(pt[1] for pt in ring)
-    cols, rows = cardmod._HUB_CARD_GRID
-    tasmania = [(c, r) for c, r in cardmod._lattice_cells(cols, rows)
-                if lo0 <= w + (c + 0.5) * (e - w) / cols <= lo1
-                and la0 <= n - (r + 0.5) * (n - s) / rows <= la1]
-    assert len(tasmania) >= 40, \
-        f"Tasmania is {len(tasmania)} cells on the {cols} x {rows} lattice, a block rather than a shape"
+def test_a_hub_card_draws_every_station_on_the_continent_in_its_types_colour(drawn):
+    """Each station handed to the card is a dot of its data type's colour at its own place, over land
+    with a coast line and no sea colour, and the gutter beside the text stays empty.
 
-
-def test_the_hub_artwork_edges_hold_few_blends(drawn):
-    """The artwork's edge pixels take a handful of coverage levels, not a continuum. The layer is
-    drawn at twice the size and averaged down, so every edge pixel is one of five blends of a dot's
-    colour with the ground; a smoother filter writes thousands of distinct blends, which the PNG
-    encoder cannot pack and a link-preview fetcher pays for. FAILS IF the resample starts blending."""
+    FAILS IF a station is left out for having a type the card does not know, or drawn elsewhere."""
     cardmod = _cards_module()
     from PIL import Image
-    for card, _edge, word in drawn:
-        if word not in {kind for _n, kind, _t in cardmod._HUB_CARDS}:
-            continue
+    box = cardmod._HUB_CARD_BOX
+    project = cardmod._continent_fit(box)
+    hubs = {kind for _n, kind, _t in cardmod._HUB_CARDS}
+    for card, edge, word in (entry for entry in drawn if entry[2] in hubs):
         with Image.open(card) as im:
-            art = im.convert("RGB").crop(cardmod._HUB_CARD_BOX)
-        colours = art.getcolors(1 << 20)
-        assert colours is not None and len(colours) <= 1_000, \
-            f"{card.name}: the artwork holds {None if colours is None else len(colours)} colours"
+            px = im.convert("RGB").load()
+        for lon, lat, ty in _HUB_STATIONS:
+            x, y = project(lon, lat)
+            assert px[int(x), int(y)] == _type_ink(ty), \
+                f"{word}: the {ty} station at {(lon, lat)} is {px[int(x), int(y)]}"
+        # The middle of the continent, the open water of the Bight, and the shore between them.
+        x, y = project(133.0, -28.0)
+        assert px[round(x), round(y)] == _COLOURS.land
+        x, y = project(130.0, -36.0)
+        assert px[round(x), round(y)] == _COLOURS.ground
+        seen = _count(card, box, (_COLOURS.coast, _COLOURS.sea))
+        assert seen[_COLOURS.coast] > 100 and not seen[_COLOURS.sea], seen
+        _size, gutter = _ink(card, (edge + 1, 0, box[0], cardmod._CARD_SIZE[1]))
+        assert not gutter, f"{word}: the gutter carries ink at {gutter[:3]}"
+
+
+def test_a_station_off_the_continents_map_leaves_no_ink(tmp_path):
+    """A station past the drawing extent is left off, and not held to the edge of the map, where it
+    would say that data exists at a place it does not."""
+    cardmod = _cards_module()
+
+    def hub(name, stations):
+        path = tmp_path / name
+        cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys",
+                             lines=("A", "B"), counts_line="", stations=stations)
+        return path.read_bytes()
+    inside = [(135.0, -25.0, "AMT")]
+    far = [(154.2, -30.0, "LPMT"), (166.0, -38.0, "GDS"), (111.9, -20.0, "AMT"),
+           (130.0, -8.9, "AMT"), (130.0, -44.1, "AMT")]
+    assert hub("with.png", inside + far) == hub("without.png", inside)
+    assert hub("without.png", inside) != hub("none.png", [])
+    assert hub("one.png", _HUB_STATIONS) == hub("two.png", _HUB_STATIONS[::-1]), \
+        "stations of different types that do not touch are drawn alike in any order"
+
+
+def test_the_hub_cards_are_handed_every_published_position(tmp_path, monkeypatch):
+    """The stations come from the served documents, and from the public discovery rows for a survey
+    whose documents withhold their positions, as the hub page's own maps take them."""
+    handed = {}
+
+    def hub(path, *, stations, **_kw):
+        handed[path.name] = sorted(stations)
+        path.write_bytes(b"card")
+    monkeypatch.setattr(_pages, "_og_hub_card", hub)
+    docs = {f"au.{sid}.1": {"ausmt_id": f"au.{sid}.1", "station": "1", "survey_id": sid,
+                            "survey": sid.upper(), "location": loc, "data": {"type": "BBMT"}}
+            for sid, loc in (("a", {"lat": -30.0, "lon": 135.0}), ("b", {}))}
+    _pages.emit_pages(tmp_path, BASE, surveys_meta={"A": {"slug": "a"}, "B": {"slug": "b"}},
+                      survey_docs={}, station_docs=docs, collections={}, bundle_formats={},
+                      survey_extent={}, survey_coll={},
+                      mtcat={"surveys": [], "stations": [
+                          {"survey_id": "b", "longitude": 146.0, "latitude": -42.0,
+                           "data_type": "GDS"}]})
+    want = [(135.0, -30.0, "BBMT"), (146.0, -42.0, "GDS")]
+    assert handed == {"surveys.png": want, "collections.png": want}
 
 
 def test_the_collections_hub_card_says_what_a_collection_is(drawn):
@@ -1692,76 +1696,19 @@ def test_the_collection_cards_taxonomy_line_is_set_in_capitals(built):
         "the collection card must not set the record's lower-case type and status"
 
 
-def test_the_hub_artwork_takes_its_colours_from_the_brand_files_own_ramp():
-    """Every dot's colour is a function of its position on the brand file's declared stops, read at
-    draw time. Held against the file's own mapped hexes rather than against restated colours, so a
-    card that carried its own copy of the ramp fails even while it still looks right."""
-    cardmod = _cards_module()
-    stops = _brand()["palette"]["stops"]
-    for dot in _brand()["geometry"]["dots"]:
-        assert cardmod._brand_ramp(dot["t"]) == _hex_rgb(dot["hex"]), (
-            f"the ramp at t={dot['t']} must be the brand file's own {dot['hex']}, "
-            f"it gave {cardmod._brand_ramp(dot['t'])}")
-    assert cardmod._brand_ramp(0.0) == _hex_rgb(stops[0]["hex"]), "the ramp starts on the first stop"
-    assert cardmod._brand_ramp(1.0) == _hex_rgb(stops[-1]["hex"]), "the ramp ends on the last stop"
-    between = cardmod._brand_ramp((stops[0]["position"] + stops[1]["position"]) / 2)
-    assert between not in {_hex_rgb(s["hex"]) for s in stops}, \
-        f"a position between two stops is a blend of them, this one landed on {between}"
-
-
-def test_the_hub_card_draws_the_pixelated_australia_it_declares(drawn):
-    """The artwork on the rendered card is the lattice the emitter declares: every dot is where the
-    fit puts it, in the colour the ramp gives it, and the whole of it stays inside its declared box.
-
-    The gutter between the text column and that box is swept as well, because the ramp ENDS on the
-    accent the address is set in: artwork bleeding left would be indistinguishable from a line of
-    type that had crossed the column edge, and neither belongs there.
-
-    FAILS IF the artwork is drawn from anything but the declared lattice, or drifts off its box."""
-    cardmod = _cards_module()
-    from PIL import Image
-    dots = cardmod._hub_artwork_dots()
-    box = cardmod._HUB_CARD_BOX
-    for cx, cy, r, _c in dots:
-        assert (box[0] <= cx - r and cx + r <= box[2]
-                and box[1] <= cy - r and cy + r <= box[3]), \
-            f"the dot at {(cx, cy)} reaches outside the artwork's declared box {box}"
-    west = min(dots, key=lambda dot: dot[0])[3]
-    east = max(dots, key=lambda dot: dot[0])[3]
-    stops = _brand()["palette"]["stops"]
-    assert west == _hex_rgb(stops[0]["hex"]) and east == _hex_rgb(stops[-1]["hex"]), (
-        "the ramp runs west to east across the continent: its ends must be the brand file's own "
-        f"first and last stops, they are {west} and {east}")
-    for card, edge, word in drawn:
-        if word not in {kind for _n, kind, _t in cardmod._HUB_CARDS}:
-            continue
-        with Image.open(card) as im:
-            px = im.convert("RGB").load()
-        for cx, cy, _r, colour in dots:
-            got = px[round(cx), round(cy)]
-            assert max(abs(a - b) for a, b in zip(got, colour)) <= 2, (
-                f"{card.name}: the dot at {(round(cx), round(cy))} is drawn {colour}, "
-                f"the card has {got} there")
-        _size, gutter = _ink(card, (edge + 1, 0, box[0], cardmod._CARD_SIZE[1]))
-        assert not gutter, \
-            f"{card.name}: the gutter between the column and the artwork carries ink at {gutter[:3]}"
-
-
 def test_a_hub_card_states_the_counts_and_the_tagline_it_is_handed(tmp_path):
     """A hub card's numbers are the build's own, and the card renders whatever it is handed rather
     than a figure of its own.
 
     Two cards drawn from two different corpora set their own counts and NOT each other's, so a
-    hardcoded number fails here; and both set the brand file's tagline on the two lines the card
-    declares, joined it is the file's own sentence, and the wrap that would leave one word on a
+    hardcoded number fails here; and both set the site's tagline on the two lines the card
+    declares, and the wrap that would leave one word on a
     line of its own is not on the card. All of it is read back as glyphs off the rendered cards."""
     cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    tagline = _brand()["tagline"]
     declared = cardmod._HUB_CARD_LINES["surveys"]
-    assert " ".join(declared) == tagline, \
-        f"the surveys hub's declared lines must join to the brand file's tagline, got {declared}"
+    tagline = " ".join(declared)
     orphan_wrap = cardmod._card_lines(d, tagline, cardmod._card_font(29), cardmod._CARD_TEXT_WIDTH, 2)[0]
     assert list(orphan_wrap) != list(declared), \
         "the declared break must differ from the wrap that leaves the last word alone"
@@ -1771,7 +1718,7 @@ def test_a_hub_card_states_the_counts_and_the_tagline_it_is_handed(tmp_path):
     for i, line in enumerate(counts):
         path = tmp_path / f"hub-{i}.png"
         cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=declared,
-                             counts_line=line)
+                             counts_line=line, stations=_HUB_STATIONS)
         with Image.open(path) as im:
             cards.append(im.convert("RGB"))
     for i, img in enumerate(cards):
@@ -1784,10 +1731,22 @@ def test_a_hub_card_states_the_counts_and_the_tagline_it_is_handed(tmp_path):
         for line in declared:
             stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _TAGLINE_INK)
             assert _sets_line(img, stamp, offset, rows) is not None, \
-                f"the hub card must set the brand file's tagline on its declared lines, {line!r} is not on it"
+                f"the hub card must set the tagline on its declared lines, {line!r} is not on it"
         stamp, offset = _line_stamp(cardmod, orphan_wrap[0], cardmod._card_font(29), _TAGLINE_INK)
         assert _sets_line(img, stamp, offset, rows) is None, \
             f"the hub card must not set the wrap that orphans the last word, found {orphan_wrap[0]!r}"
+
+
+def test_the_surveys_hub_card_sets_the_tagline_the_home_page_states():
+    """The home page's WebSite node names the site by its tagline, and the card sets the same one."""
+    home = REPO.parent / "portal" / "index.html"
+    if not home.is_file():
+        pytest.skip("engine image build: portal tree not shipped "
+                    "(designed topology; the tagline is pinned from the checkout workflows)")
+    nodes = [json.loads(block) for block in re.findall(
+        r'<script type="application/ld\+json">([\s\S]*?)</script>', home.read_text(encoding="utf-8"))]
+    site = next(node for node in nodes if node.get("@type") == "WebSite")
+    assert " ".join(_cards_module()._HUB_CARD_LINES["surveys"]) == site["alternateName"]
 
 
 def test_the_hub_cards_state_the_counts_this_build_computed(built):
@@ -1825,7 +1784,8 @@ def test_the_hub_cards_are_byte_identical_when_drawn_twice(tmp_path):
         digests = set()
         for run in ("first", "second"):
             path = tmp_path / f"{name}-{run}.png"
-            cardmod._og_hub_card(path, colours=_COLOURS, kind=kind, title=title, lines=cardmod._HUB_CARD_LINES[name],
+            cardmod._og_hub_card(path, colours=_COLOURS, kind=kind, title=title,
+                                 lines=cardmod._HUB_CARD_LINES[name], stations=_HUB_STATIONS,
                                  counts_line="58 surveys · 4,182 stations")
             digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
         assert len(digests) == 1, f"{name}: two draws over one input gave {len(digests)} files"
@@ -1885,18 +1845,37 @@ def test_a_survey_slug_that_would_overwrite_a_hub_card_is_refused(tmp_path):
             f"the refusal must name the slug it refused, it said {raised.value}"
 
 
-def test_a_hub_card_stays_inside_the_preview_fetchers_budget(built):
-    """A card is fetched by a crawler on every share, and the hub artwork is a field of resampled
-    edges, which is what a PNG packs down worst. The two hub cards are the heaviest the build
-    writes, so the budget is held on them.
+def test_a_hub_card_of_the_whole_corpus_stays_inside_the_preview_fetchers_budget(tmp_path):
+    """A card is fetched by a crawler on every share, and a field of resampled dots is what a PNG
+    packs down worst. The card here is made up: 16,000 stations scattered over the mainland at random
+    with their types mixed, which no real corpus of lines and grids is hard enough to match.
 
-    FAILS IF a finer lattice or a further supersampling step is taken without the weight being
-    looked at: both are worth bytes, and neither is worth an unbounded number of them."""
+    The dots' edges are held to few blends as well, because that is what a box average gives and
+    where the bytes go under a smoother one.
+
+    FAILS IF the map's dots, its supersampling or its filter change without the weight being looked
+    at."""
+    import _au_outline as au
+    from _mapgeom import _in_ring
     cardmod = _cards_module()
-    for name, card in _hub_cards(built):
-        assert card.stat().st_size <= cardmod._HUB_CARD_BUDGET, (
-            f"{name}: the hub card weighs {card.stat().st_size:,} bytes against the "
-            f"{cardmod._HUB_CARD_BUDGET:,} a preview fetcher is asked to pay")
+    rng = random.Random(1)
+    stations = []
+    while len(stations) < 16_000:
+        place = (rng.uniform(113.0, 154.0), rng.uniform(-39.0, -11.0))
+        if _in_ring(place, au.COAST[0]):
+            stations.append((*place, rng.choice(("LPMT", "BBMT", "AMT", "GDS"))))
+    card = tmp_path / "corpus.png"
+    cardmod._og_hub_card(card, colours=_COLOURS, kind="SURVEYS", title="Surveys",
+                         lines=cardmod._HUB_CARD_LINES["surveys"],
+                         counts_line="161 surveys · 16,000 stations", stations=stations)
+    assert cardmod._HUB_CARD_BUDGET == 300 * 1024
+    assert card.stat().st_size <= cardmod._HUB_CARD_BUDGET, (
+        f"the card weighs {card.stat().st_size:,} bytes against the "
+        f"{cardmod._HUB_CARD_BUDGET:,} a preview fetcher is asked to pay")
+    from PIL import Image
+    with Image.open(card) as im:
+        colours = im.convert("RGB").crop(cardmod._HUB_CARD_BOX).getcolors(1 << 20)
+    assert len(colours) <= 1_000, f"the map holds {len(colours)} colours"
 
 
 def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_path, monkeypatch):
@@ -1933,10 +1912,6 @@ def _every_map(out):
     """Every map a page or a card draws, as {name: bytes}, for one made-up survey off the coast."""
     cardmod, pages = _cards_module(), _pages
     out.mkdir()
-    # The card module keeps drawings of the coastline between calls, and a kept one would hide a change.
-    for thing in vars(cardmod).values():
-        if hasattr(thing, "cache_clear"):
-            thing.cache_clear()
     pts = [(128.0 + 0.1 * n, -34.0 - 0.1 * n, "BBMT") for n in range(9)]
     members = {"A": [pt[:2] for pt in pts], "B": [(140.0, -30.0)]}
     cardmod._og_card(out / "survey card", colours=_COLOURS, kind="SURVEY", title="Bight", subtitle="9 stations",
@@ -1946,7 +1921,8 @@ def _every_map(out):
                                 member_labels=["A", "B"], member_points=members)
     for name, kind, title in cardmod._HUB_CARDS:
         cardmod._og_hub_card(out / f"{name} hub card", colours=_COLOURS, kind=kind, title=title,
-                             lines=cardmod._HUB_CARD_LINES[name], counts_line="2 surveys")
+                             lines=cardmod._HUB_CARD_LINES[name], counts_line="2 surveys",
+                             stations=pts)
     maps = {path.name: path.read_bytes() for path in out.iterdir()}
     for name, svg in (("station-grid zoom", pages._footprint_svg(pts)),
                       ("survey page locator", pages._minimap_svg(pts, compact=True)),
@@ -1965,7 +1941,7 @@ def test_only_a_map_of_one_surveys_stations_reads_the_fine_coastline(tmp_path, m
     schematic one."""
     import _au_coast_fine as fine
     import _au_outline as au
-    # At sea in both outlines, so the hub artwork, which asks only what is land, sees it too.
+    # At sea in both outlines, so that a map which draws it shows land where it had none.
     marker = [(126.0, -36.0), (131.0, -36.0), (131.0, -34.4), (126.0, -34.4), (126.0, -36.0)]
     plain = _every_map(tmp_path / "plain")
     assert len(plain) == 8 and _every_map(tmp_path / "again") == plain
