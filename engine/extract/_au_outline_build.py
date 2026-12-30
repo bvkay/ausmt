@@ -27,12 +27,12 @@ the hand step this script exists to remove. The admin-0 country polygon is alrea
 for Australia specifically it carries no political boundary at all - the country is an island
 continent, so its national outline IS its coastline. Nothing is given up by taking the easier layer.
 
-THE SIMPLIFICATION, of the schematic outline alone. Douglas-Peucker on raw (lon, lat) degrees. That is the right error metric here
-because the surfaces draw an EQUIRECTANGULAR fit of a fixed extent, which over 112E-154E / 44S-9S
-resolves to 5.095 px per degree of longitude against 5.029 px per degree of latitude: isotropic to
-1.3 per cent, so one tolerance in degrees is one tolerance in pixels everywhere on the map. The
-fine outline keeps every point: the scale of a station map is its survey's, so each map simplifies
-the part it shows to its own pixels.
+THE SIMPLIFICATION, of the schematic outline alone. Douglas-Peucker on raw (lon, lat) degrees. That
+is the right error metric here because the surfaces draw an EQUIRECTANGULAR fit of a fixed extent,
+which over 112E-154E / 44S-9S resolves to 5.095 px per degree of longitude against 5.029 px per
+degree of latitude: isotropic to 1.3 per cent, so one tolerance in degrees is one tolerance in
+pixels everywhere on the map. The fine outline keeps every point: the scale of a station map is its
+survey's, so each map simplifies the part it shows to its own pixels.
 
 WHAT THE CONSTANTS BUY. See the headers of the generated files: TOLERANCE_DEG, MIN_ISLAND_AREA_DEG2,
 FINE_MIN_ISLAND_AREA_DEG2 and BORDER_REACH_KM are the measured choices, and each is recorded there
