@@ -1,30 +1,42 @@
 #!/usr/bin/env python3
-"""Derive _au_outline.py and portal/vendor/au-outline.js from Natural Earth.
+"""Derive _au_outline.py, _au_coast_fine.py and portal/vendor/au-outline.js from Natural Earth.
 
-    python3 extract/_au_outline_build.py            # rewrite both generated files
-    python3 extract/_au_outline_build.py --check    # drift gate: exit 1 if either is stale
+    python3 extract/_au_outline_build.py            # rewrite the three generated files
+    python3 extract/_au_outline_build.py --check    # drift gate: exit 1 if any is stale
+
+Both fetch the two source layers. --source and --fine-source name local copies, and a run given both
+uses no network.
 
 WHY THIS EXISTS. A hand-typed outline cannot be checked: a reader has no way to tell a deliberate
 generalisation from a typo, and two surfaces that claim to draw ONE map have no mechanical
 guarantee they agree. Here the geometry is
-DERIVED, so the numbers in both files are reproducible from a named public-domain source rather
+DERIVED, so the numbers in every file are reproducible from a named public-domain source rather
 than trusted, and the Python and the JavaScript are emitted in the same pass from the same rings.
 
-THE SOURCE. Natural Earth 1:50m admin-0 countries, the `Australia` feature. The 1:50m physical
+TWO OUTLINES. The SCHEMATIC one, _au_outline.py and au-outline.js, is what every map of the whole
+continent draws. The FINE one, _au_coast_fine.py, is for a map that shows the stations of one
+survey, where the schematic's straight runs would put the coast kilometres from where it is. A
+continent map drawn from the fine outline would carry thirty times the points for detail under a
+pixel, so the two stay apart.
+
+THE SOURCES. Natural Earth admin-0 countries, the `Australia` feature: the 1:50m layer for the
+schematic outline and the 1:10m layer, the finest there is, for the fine one. The physical
 COASTLINE layer would be the more obvious pick and is deliberately not used: it is a MultiLineString,
 so every ring has to be stitched closed by hand before it can be filled, which is exactly
 the hand step this script exists to remove. The admin-0 country polygon is already closed rings, and
 for Australia specifically it carries no political boundary at all - the country is an island
 continent, so its national outline IS its coastline. Nothing is given up by taking the easier layer.
 
-THE SIMPLIFICATION. Douglas-Peucker on raw (lon, lat) degrees. That is the right error metric here
+THE SIMPLIFICATION, of the schematic outline alone. Douglas-Peucker on raw (lon, lat) degrees. That is the right error metric here
 because the surfaces draw an EQUIRECTANGULAR fit of a fixed extent, which over 112E-154E / 44S-9S
 resolves to 5.095 px per degree of longitude against 5.029 px per degree of latitude: isotropic to
-1.3 per cent, so one tolerance in degrees is one tolerance in pixels everywhere on the map.
+1.3 per cent, so one tolerance in degrees is one tolerance in pixels everywhere on the map. The
+fine outline keeps every point: the scale of a station map is its survey's, so each map simplifies
+the part it shows to its own pixels.
 
-WHAT THE CONSTANTS BUY. See the header of the generated _au_outline.py: TOLERANCE_DEG and
-MIN_ISLAND_AREA_DEG2 are the two measured decisions, and both are recorded there for the reader who
-never opens this script.
+WHAT THE CONSTANTS BUY. See the headers of the generated files: TOLERANCE_DEG, MIN_ISLAND_AREA_DEG2,
+FINE_MIN_ISLAND_AREA_DEG2 and BORDER_REACH_KM are the measured choices, and each is recorded there
+for the reader who never opens this script.
 """
 import argparse
 import hashlib
@@ -33,11 +45,12 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from _mapgeom import _ring_area, _simplify_ring
+from _mapgeom import _meet_coast, _ring_area, _simplify_ring
 
 HERE = Path(__file__).resolve().parent               # engine/extract/
 REPO = HERE.parent.parent                            # the ausmt monorepo root
 PY_OUT = HERE / "_au_outline.py"
+FINE_OUT = HERE / "_au_coast_fine.py"
 JS_OUT = REPO / "portal" / "vendor" / "au-outline.js"
 
 # ==================================================================================================
@@ -48,11 +61,11 @@ JS_OUT = REPO / "portal" / "vendor" / "au-outline.js"
 # Pinned to a COMMIT, not to a branch, so re-running this script years from now reproduces the same
 # bytes rather than whatever master has drifted to. The digest is checked on every fetch.
 NE_COMMIT = "9380cca83db5f9aef52d5e762765100745f84b27"
-NE_LAYER = "ne_50m_admin_0_countries"
 NE_VERSION = "5.1.1"
-NE_SOURCE = (f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{NE_COMMIT}"
-             f"/geojson/{NE_LAYER}.geojson")
+NE_LAYER = "ne_50m_admin_0_countries"
 NE_SHA256 = "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"
+FINE_LAYER = "ne_10m_admin_0_countries"
+FINE_SHA256 = "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255"
 NE_LICENCE = "public domain (Natural Earth terms of use; CC0-equivalent, no attribution required)"
 
 # THE TOLERANCE, MEASURED RATHER THAN GUESSED. Candidates from 0.01 to 0.80 degrees were rendered and
@@ -81,8 +94,19 @@ MIN_ISLAND_AREA_DEG2 = 0.10
 # under the 0.1 px the projection rounds to, so this is lossless as far as any surface can tell.
 PRECISION = 3
 
-# The fixed drawing extent both surfaces project through. Rings outside it are dropped (Macquarie
-# Island, at 158.9E / 54.6S, is the only one).
+# The fine outline's own floor and precision. The floor is about 1 km2: of the 92 rings the 1:10m
+# layer has inside the extent it drops one, of 0.2 km2, and the smallest it keeps is 15 km2.
+# Rounding to 0.0001 degrees moves a point by 8 m at most.
+FINE_MIN_ISLAND_AREA_DEG2 = 0.0001
+FINE_PRECISION = 4
+
+# The furthest a border end may move to meet the fine coast. Measured along each border's own line,
+# the ends that belong at the coast lie within 129 km of it, and the nearest coast ahead of a corner
+# where borders meet inland is 339 km away, so any reach between the two tells them apart.
+BORDER_REACH_KM = 200
+
+# The fixed drawing extent every surface projects through. Rings outside it are dropped: Macquarie
+# Island (158.9E / 54.6S) in both layers, and Lord Howe Island (159.1E / 31.6S) in the fine one.
 EXTENT = {"w": 112, "e": 154, "s": -44, "n": -9}
 
 # The inter-state borders are NOT derived. They are the legislated meridian and parallel segments -
@@ -109,18 +133,20 @@ BORDER_NOTES = (
 # ------------------------------------------------------------------------------ derivation
 
 
-def fetch(source: str | None) -> bytes:
-    """The pinned GeoJSON bytes, from a local path when given one, else the pinned URL. The digest
-    is verified either way: a source that is not the pinned bytes is refused rather than silently
-    producing a different coastline."""
+def fetch(layer: str, sha256: str, source: str | None) -> bytes:
+    """The pinned GeoJSON bytes of one layer, from a local path when given one, else the pinned URL.
+    The digest is verified either way: a source that is not the pinned bytes is refused rather than
+    silently producing a different coastline."""
     if source:
         raw = Path(source).read_bytes()
     else:
-        with urllib.request.urlopen(NE_SOURCE, timeout=120) as r:   # noqa: S310 (pinned https URL)
+        url = (f"https://raw.githubusercontent.com/nvkelso/natural-earth-vector/{NE_COMMIT}"
+               f"/geojson/{layer}.geojson")
+        with urllib.request.urlopen(url, timeout=120) as r:   # noqa: S310 (pinned https URL)
             raw = r.read()
     got = hashlib.sha256(raw).hexdigest()
-    if got != NE_SHA256:
-        raise SystemExit(f"ERROR: source digest {got} is not the pinned {NE_SHA256}")
+    if got != sha256:
+        raise SystemExit(f"ERROR: the digest {got} of {layer} is not the pinned {sha256}")
     return raw
 
 
@@ -131,11 +157,9 @@ def _within_extent(ring) -> bool:
             and min(lats) >= EXTENT["s"] and max(lats) <= EXTENT["n"])
 
 
-def derive(raw: bytes):
-    """The rings for the mainland, Tasmania and every island above the cut, largest first.
-
-    The order is load-bearing: COAST[0] is the mainland and COAST[1] is Tasmania, and both
-    portal/tools/gen_brand.py and the brand pin name them by that position."""
+def _source_rings(raw: bytes, min_area: float) -> list:
+    """The outer rings of the Australia feature inside the extent, largest first: the two largest,
+    the mainland and Tasmania, and every island of at least `min_area` square degrees."""
     doc = json.loads(raw)
     feats = [f for f in doc["features"] if f["properties"].get("ADMIN") == "Australia"]
     if len(feats) != 1:
@@ -143,19 +167,29 @@ def derive(raw: bytes):
     rings = [[(c[0], c[1]) for c in poly[0]] for poly in feats[0]["geometry"]["coordinates"]]
     rings = [r for r in rings if _within_extent(r)]
     ranked = sorted(((r, _ring_area(r)) for r in rings), key=lambda t: t[1], reverse=True)
-    kept = [t for i, t in enumerate(ranked) if i < 2 or t[1] >= MIN_ISLAND_AREA_DEG2]
+    return [r for i, (r, a) in enumerate(ranked) if i < 2 or a >= min_area]
+
+
+def _rounded(ring, precision: int) -> list:
+    """A closed ring at the emitted precision. Rounding can collide adjacent vertices; the
+    duplicates go and the closing repeat stays."""
     out = []
-    for ring, a in kept:
-        simp = [(round(x, PRECISION), round(y, PRECISION))
-                for x, y in _simplify_ring(ring, TOLERANCE_DEG)]
-        # Rounding can collide adjacent vertices; drop the duplicates but keep the closing repeat.
-        dedup = [simp[0]]
-        for p in simp[1:]:
-            if p != dedup[-1]:
-                dedup.append(p)
-        if dedup[-1] != dedup[0]:
-            dedup.append(dedup[0])
-        out.append(dedup)
+    for x, y in ring:
+        pt = (round(x, precision), round(y, precision))
+        if not out or pt != out[-1]:
+            out.append(pt)
+    if out[-1] != out[0]:
+        out.append(out[0])
+    return out
+
+
+def derive(raw: bytes) -> list:
+    """The schematic rings for the mainland, Tasmania and every island above the cut, largest first.
+
+    The order is load-bearing: COAST[0] is the mainland and COAST[1] is Tasmania, and both
+    portal/tools/gen_brand.py and the brand pin name them by that position."""
+    out = [_rounded(_simplify_ring(ring, TOLERANCE_DEG), PRECISION)
+           for ring in _source_rings(raw, MIN_ISLAND_AREA_DEG2)]
     # Ranked by SOURCE area above (selection is a fact about the island, not about how coarsely we
     # drew it), then re-ranked by the area actually emitted so "largest first" is true of the
     # committed file itself and can be checked there. Simplification moves the small rings by a few
@@ -163,13 +197,27 @@ def derive(raw: bytes):
     return sorted(out, key=_ring_area, reverse=True)
 
 
+def derive_fine(raw: bytes):
+    """The fine rings, every point of the source kept, and the state borders brought to them.
+
+    Returns:
+        (rings, borders): the rings largest first, by the area emitted; the borders in the order and
+        direction of BORDERS."""
+    rings = sorted((_rounded(ring, FINE_PRECISION)
+                    for ring in _source_rings(raw, FINE_MIN_ISLAND_AREA_DEG2)),
+                   key=_ring_area, reverse=True)
+    borders = [[(round(x, FINE_PRECISION), round(y, FINE_PRECISION))
+                for x, y in _meet_coast(seg, rings, BORDER_REACH_KM)] for seg in BORDERS]
+    return rings, borders
+
+
 # ------------------------------------------------------------------------------ emission
 
 
 def _num(v) -> str:
-    """A coordinate as the shortest exact decimal: 129.0 prints as 129, not 129.0."""
-    r = round(float(v), PRECISION)
-    return str(int(r)) if r == int(r) else f"{r:g}"
+    """A coordinate, already rounded, as its shortest exact decimal: 129.0 prints as 129, not
+    129.0."""
+    return str(int(v)) if v == int(v) else repr(float(v))
 
 
 def _provenance_lines():
@@ -220,6 +268,45 @@ def render_py(rings) -> str:
     return "\n".join(body)
 
 
+def render_fine_py(rings, borders) -> str:
+    body = ['#!/usr/bin/env python3',
+            '"""The fine coastline of Australia, for STATION MAPS ONLY: the maps that show the stations',
+            'of one survey, where the coast has to stand where it is. Every map of the whole continent',
+            'draws the schematic outline in _au_outline.py instead.',
+            '',
+            'GENERATED by _au_outline_build.py, in the same pass as the schematic outline: edit the',
+            'build script, not this file.',
+            '',
+            'PROVENANCE',
+            f'  Natural Earth {NE_VERSION}, layer {FINE_LAYER} (the ADMIN=Australia feature),',
+            f'  commit {NE_COMMIT},',
+            f'  sha256 {FINE_SHA256};',
+            f'  {NE_LICENCE};',
+            f'  every point of the source, rounded to {FINE_PRECISION} decimal places; islands from',
+            f'  {FINE_MIN_ISLAND_AREA_DEG2} square degrees.',
+            '',
+            'A BACKDROP for placing stations, never a survey-grade or legal boundary. Coordinates are',
+            '(longitude, latitude), WGS84. COAST_FINE is closed rings, largest first: the mainland,',
+            f'Tasmania, then {len(rings) - 2} islands. BORDERS_FINE is the state borders of the schematic',
+            'outline as open polylines, each end that belongs at the coast run on or cut back along its',
+            f'own last segment to meet it, within {BORDER_REACH_KM} km. They are approximate, and so is the',
+            'place where each one meets the coast.',
+            '"""',
+            '',
+            'COAST_FINE = (']
+    for ring in rings:
+        body.append("    [")
+        for i in range(0, len(ring), 12):
+            body.append("     " + ", ".join(f"({_num(x)}, {_num(y)})" for x, y in ring[i:i + 12]) + ",")
+        body[-1] = body[-1][:-1] + "],"
+    body += [')', '', 'BORDERS_FINE = (']
+    for seg, note in zip(borders, BORDER_NOTES):
+        body.append("    [" + ", ".join(f"({_num(x)}, {_num(y)})" for x, y in seg)
+                    + f"],  # {note}")
+    body += [')', '']
+    return "\n".join(body)
+
+
 def render_js(rings) -> str:
     prov = _provenance_lines()
     labels = ["Mainland.", "Tasmania."] + ["Island." for _ in rings[2:]]
@@ -264,13 +351,21 @@ def render_js(rings) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true",
-                    help="exit 1 if either generated file differs from what this script produces")
-    ap.add_argument("--source", help="local copy of the pinned GeoJSON (skips the network)")
+                    help="exit 1 if any generated file differs from what this script produces")
+    ap.add_argument("--source", help=f"local copy of the pinned {NE_LAYER} GeoJSON (not fetched)")
+    ap.add_argument("--fine-source",
+                    help=f"local copy of the pinned {FINE_LAYER} GeoJSON (not fetched)")
     a = ap.parse_args(argv)
 
-    rings = derive(fetch(a.source))
-    want = {PY_OUT: render_py(rings), JS_OUT: render_js(rings)}
-    counts = ", ".join(str(len(r)) for r in rings)
+    # Both layers are read and checked before anything is written.
+    raw, fine_raw = fetch(NE_LAYER, NE_SHA256, a.source), fetch(FINE_LAYER, FINE_SHA256, a.fine_source)
+    rings = derive(raw)
+    fine, borders = derive_fine(fine_raw)
+    want = {PY_OUT: render_py(rings), JS_OUT: render_js(rings),
+            FINE_OUT: render_fine_py(fine, borders)}
+    counts = (f"schematic: {len(rings)} rings, {sum(map(len, rings))} points "
+              f"({', '.join(str(len(r)) for r in rings)}) at tolerance {TOLERANCE_DEG} deg; "
+              f"fine: {len(fine)} rings, {sum(map(len, fine))} points")
 
     if a.check:
         stale = [p for p, text in want.items()
@@ -278,16 +373,15 @@ def main(argv=None) -> int:
         for p in stale:
             print(f"STALE: {p.relative_to(REPO)}")
         if stale:
-            print(f"re-run: python3 {Path(__file__).relative_to(REPO)}")
+            print("re-run: python3 engine/extract/_au_outline_build.py")
             return 1
-        print(f"up to date; {len(rings)} rings, {sum(map(len, rings))} points ({counts})")
+        print(f"up to date; {counts}")
         return 0
 
     for p, text in want.items():
         p.write_text(text, encoding="utf-8")
         print(f"wrote {p.relative_to(REPO)}")
-    print(f"{len(rings)} rings, {sum(map(len, rings))} points ({counts}) "
-          f"at tolerance {TOLERANCE_DEG} deg")
+    print(counts)
     return 0
 
 

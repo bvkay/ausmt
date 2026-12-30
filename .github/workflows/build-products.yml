@@ -205,8 +205,10 @@ jobs:
       #                                       card the build did not write. Reads engine/ and
       #                                       contract/; the portal-tree pins skip in the image.
       #   tests/test_map_coast.py            the coastline of the station maps on the pages and the
-      #                                       cards: the geometry that cuts and simplifies it. Reads
-      #                                       only engine/
+      #                                       cards: the geometry that cuts and simplifies it, the
+      #                                       script that derives it, run on made-up layers with no
+      #                                       network, and the committed fine coast. Reads only
+      #                                       engine/
       # (the 50 enumerated above, plus tests/test_ci_check_skips.py which gates the
       #  skip tripwire itself; the counts move with the suite.)
       # The last three are named by what they ASSERT ABOUT rather than by what they are called, and
