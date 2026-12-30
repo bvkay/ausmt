@@ -4,7 +4,7 @@ exclude node_modules/*
 exclude */node_modules/*
 exclude portal/vendor/*
 exclude */fixtures/*
-file 2233 engine/extract/_pages.py
+file 2228 engine/extract/_pages.py
 file 4254 engine/extract/build_portal.py
 file 2332 gateway/app.py
 file 5677 gateway/curatorpage.py

@@ -8,7 +8,7 @@ membership rule and the link-preview cards.
 
 | | |
 |---|---|
-| Normative artifact | `engine/extract/_pages.py` and the sitemap block of `engine/extract/build_portal.py` |
+| Normative artifact | `engine/extract/_pages.py`, `engine/extract/_mapgeom.py` for the geometry of its station maps, and the sitemap block of `engine/extract/build_portal.py` |
 | Static pages | `portal/*.html`, which the engine does not write |
 | Version | none declared; every surface here is additive |
 

@@ -1542,7 +1542,8 @@ def test_the_zoom_takes_its_kilometres_from_the_wgs84_ellipsoid():
     East to west, a parallel's radius is the semi-major axis times the cosine of the reduced
     latitude. North to south, the degrees from the equator to the pole add up to the ellipsoid's
     quarter meridian, 10001.9657 km."""
-    km_per_degree = _pages_module()._km_per_degree
+    sys.path.insert(0, str(REPO / "extract"))
+    from _mapgeom import _km_per_degree as km_per_degree
     axis_ratio = 1 - 1 / 298.257223563
     for lat in (0.0, -12.0, -30.0, -44.0, -60.0):
         reduced = math.atan(axis_ratio * math.tan(math.radians(lat)))
