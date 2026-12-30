@@ -1,9 +1,9 @@
-"""The coastline behind the station maps: the geometry helpers that cut and simplify it, the script
-that derives it, and the committed fine coast itself.
+"""The coastline and the state borders behind the station maps: the geometry helpers that cut and
+simplify them, the script that derives them, and the committed fine coast and borders themselves.
 
 The helpers take numbers and give numbers back (engine/extract/_mapgeom.py), so they are held here on
 shapes small enough to work out by hand. The script (engine/extract/_au_outline_build.py) is run on
-made-up country layers, because the two real ones are not in the repository. Everything this module
+made-up layers, because the three real ones are not in the repository. Everything this module
 reads is under engine/.
 """
 import hashlib
@@ -228,22 +228,43 @@ def _layer(*extra):
         feature("Australia", rings), feature("Elsewhere", [_wavy(120, -10, 121, -9.5)])]}).encode()
 
 
+# Corners of the made-up mainland's coast, the crossing of the lines between them, and the edge of
+# the land on each side of it.
+_NORTH, _SOUTH, _WEST = (133.5, -14.0), (133.5, -38.123456), (114.0, -26.061728)
+_MIDDLE = (133.5, -26.061728)
+
+
+def _border_layer(*features):
+    """A made-up layer of state borders. Each feature is its pieces, and its properties where they
+    differ from those of a named Australian border."""
+    def feature(pieces, **properties):
+        lines = [[list(pt) for pt in piece] for piece in pieces]
+        return {"type": "Feature",
+                "properties": {"ADM0_A3": "AUS", "FEATURECLA": "Admin-1 boundary", "NAME": "East - West",
+                               **properties},
+                "geometry": {"type": "MultiLineString", "coordinates": lines} if len(lines) > 1 else
+                            {"type": "LineString", "coordinates": lines[0]}}
+    return json.dumps({"type": "FeatureCollection", "features": [
+        feature(pieces, **properties) for pieces, properties in features]}).encode()
+
+
 @pytest.fixture
 def builder(tmp_path, monkeypatch):
     """The build script, writing under a folder of its own and pinned to made-up source files.
 
-    Returns the module and a function that writes the two layers, pins their digests and gives the
-    arguments that name them."""
+    Returns the module and a function that writes the three layers, pins their digests and gives the
+    arguments that name them. A run that is not about the borders is given one, from coast to coast."""
     import _au_outline_build as build
     monkeypatch.setattr(build, "REPO", tmp_path)
     for name in ("PY_OUT", "JS_OUT", "FINE_OUT"):
         monkeypatch.setattr(build, name, tmp_path / getattr(build, name).name)
     monkeypatch.setattr(build.urllib.request, "urlopen", lambda *a, **k: pytest.fail("no network"))
 
-    def pin(schematic, fine):
+    def pin(schematic, fine, borders=_border_layer(([[_NORTH, _SOUTH]], {}))):
         args = []
         for option, digest, raw in (("--source", "NE_SHA256", schematic),
-                                    ("--fine-source", "FINE_SHA256", fine)):
+                                    ("--fine-source", "FINE_SHA256", fine),
+                                    ("--borders-source", "BORDERS_SHA256", borders)):
             path = tmp_path / f"{digest}.geojson"
             path.write_bytes(raw)
             monkeypatch.setattr(build, digest, hashlib.sha256(raw).hexdigest())
@@ -259,7 +280,7 @@ def _module(path):
 
 
 def test_one_run_writes_the_schematic_pair_and_the_fine_coast(builder):
-    """The two layers give three files, and the schematic pair does not depend on the fine layer."""
+    """The layers give three files, and the schematic pair does not depend on the fine layer."""
     build, pin = builder
     assert build.main(pin(_layer(), _layer())) == 0
     pair = [build.PY_OUT.read_bytes(), build.JS_OUT.read_bytes()]
@@ -284,22 +305,101 @@ def test_the_fine_rings_are_the_source_rings_at_four_decimals_largest_first(buil
         "a longitude above 100 keeps its fourth decimal in the written file"
 
 
-def test_the_fine_borders_meet_the_fine_coast_and_the_schematic_ones_do_not_move(builder):
+def _written_borders(builder, *features):
+    """What the script writes for a made-up layer of borders."""
     build, pin = builder
-    build.main(pin(_layer(), _layer()))
+    assert build.main(pin(_layer(), _layer(), _border_layer(*features))) == 0
+    return list(_module(build.FINE_OUT)["BORDERS_FINE"])
+
+
+def _at(*points):
+    """The points at the precision of the written file."""
+    return [(round(x, 4), round(y, 4)) for x, y in points]
+
+
+def test_the_fine_borders_are_the_named_state_borders_and_the_schematic_ones_do_not_move(builder):
+    """Every other line of the layer is left out: another country's, one with no name, which is a stub
+    or a boundary at sea, and one of another class.
+
+    FAILS IF any of the three is written, or the borders of the schematic pair follow the layer."""
+    other = [[_WEST, _MIDDLE]]
+    lines = _written_borders(builder, ([[_NORTH, _SOUTH]], {}), (other, {"ADM0_A3": "NZL"}),
+                             (other, {"NAME": None}), (other, {"NAME": ""}),
+                             (other, {"FEATURECLA": "Admin-1 statistical boundary"}))
+    assert lines == [_at(_NORTH, _SOUTH)] or lines == [_at(_SOUTH, _NORTH)]
+    build, _pin = builder
     assert [list(seg) for seg in _module(build.PY_OUT)["BORDERS"]] == [list(b) for b in build.BORDERS]
-    fine = _module(build.FINE_OUT)["BORDERS_FINE"]
-    assert len(fine) == len(build.BORDERS)
-    # 26 S from 129 E to 141 E joins two borders and has no end at the coast.
-    assert fine[1] == build.BORDERS[1]
-    # The made-up mainland reaches 14 S, with a side that wanders by 0.02 degrees.
-    assert fine[0][0] != build.BORDERS[0][0]
-    assert fine[0][0] == pytest.approx((129, -14), abs=0.03)
 
 
-@pytest.mark.parametrize("digest", ["NE_SHA256", "FINE_SHA256"])
+def test_a_border_keeps_every_point_of_the_source_at_four_decimals(builder):
+    """A corner on a straight run stays, and a point that rounds to the one before it goes."""
+    line = [_NORTH, (133.5, -20.0), (133.512345, -21.0), (133.512349, -21.00001), _SOUTH]
+    assert _written_borders(builder, ([line], {})) in (
+        [_at(*line[:3], line[4])], [_at(*line[:3], line[4])[::-1]])
+
+
+def test_two_pieces_that_share_an_end_become_one_line(builder):
+    """Whichever way each piece runs, and whichever feature it is in."""
+    turn = (134.0, -20.0)
+    for pieces in ([[_NORTH, turn], [turn, _SOUTH]], [[_NORTH, turn], [_SOUTH, turn]],
+                   [[turn, _NORTH], [turn, _SOUTH]]):
+        for features in ([(pieces, {})], [([piece], {}) for piece in pieces]):
+            lines = _written_borders(builder, *features)
+            assert lines in ([_at(_NORTH, turn, _SOUTH)], [_at(_SOUTH, turn, _NORTH)])
+
+
+def test_ends_are_compared_as_the_source_gives_them(builder):
+    """Two ends that only round to one place are two ends."""
+    near = (_NORTH[0] + 0.00001, _NORTH[1])
+    lines = _written_borders(builder, ([[_NORTH, _WEST], [near, _SOUTH]], {}))
+    assert len(lines) == 2
+
+
+def test_a_point_where_three_pieces_meet_ends_all_three(builder):
+    lines = _written_borders(builder, ([[_NORTH, _MIDDLE], [_MIDDLE, _SOUTH], [_WEST, _MIDDLE]], {}))
+    assert sorted(sorted(line) for line in lines) == sorted(
+        sorted(_at(end, _MIDDLE)) for end in (_NORTH, _SOUTH, _WEST))
+
+
+def test_a_chain_that_closes_on_itself_is_one_closed_line(builder):
+    """A territory inside a state has no end at the coast. Its line starts and ends at one point."""
+    a, b, c, d = (140.0, -30.0), (141.0, -30.0), (141.0, -31.0), (140.0, -31.0)
+    (line,) = _written_borders(builder, ([[a, b, c], [a, d, c]], {}))
+    assert len(line) == 5 and line[0] == line[-1] and set(line) == {a, b, c, d}
+
+
+def test_the_borders_run_from_the_longest_and_do_not_depend_on_the_order_of_the_source(builder):
+    """The same pieces in another order, some the other way about, give the same lines."""
+    ring = [(140.0, -30.0), (141.0, -30.0), (141.0, -31.0), (140.0, -31.0), (140.0, -30.0)]
+    pieces = [[_NORTH, (136.0, -20.0)], [(136.0, -20.0), _MIDDLE], [_MIDDLE, _SOUTH], [_WEST, _MIDDLE],
+              ring[:3], ring[2:]]
+    lines = _written_borders(builder, *[([piece], {}) for piece in pieces])
+    assert [len(line) for line in lines] == [2, 3, 2, 5], "west, north, south and the ring, in km"
+    assert set(lines[0]) == set(_at(_WEST, _MIDDLE)) and lines[3][0] == lines[3][-1]
+    rng = random.Random(5)
+    for _ in range(6):
+        rng.shuffle(pieces)
+        turned = [piece[::-1] if rng.random() < 0.5 else piece for piece in pieces]
+        assert _written_borders(builder, *[([piece], {}) for piece in turned]) == lines
+
+
+def test_a_free_end_away_from_the_coast_is_refused(builder):
+    """The end is 0.33 km inland of the coast in the first layer and 1.1 km in the second.
+
+    FAILS IF a border that stops short of the coast is written, or a refusal leaves a file."""
+    build, pin = builder
+    outs = (build.PY_OUT, build.JS_OUT, build.FINE_OUT)
+    far = (133.5, -14.01)
+    with pytest.raises(SystemExit, match=r"133\.5, -14\.01\b.* km from the coast"):
+        build.main(pin(_layer(), _layer(), _border_layer(([[far, _SOUTH]], {}))))
+    assert not any(path.exists() for path in outs)
+    _written_borders(builder, ([[(133.5, -14.003), _SOUTH]], {}))
+    assert all(path.exists() for path in outs)
+
+
+@pytest.mark.parametrize("digest", ["NE_SHA256", "FINE_SHA256", "BORDERS_SHA256"])
 def test_a_source_that_is_not_the_pinned_bytes_is_refused(builder, monkeypatch, digest):
-    """FAILS IF either layer is read without its digest, or a refusal leaves a file written."""
+    """FAILS IF any layer is read without its digest, or a refusal leaves a file written."""
     build, pin = builder
     args = pin(_layer(), _layer())
     monkeypatch.setattr(build, digest, "0" * 64)
@@ -324,6 +424,17 @@ def test_check_names_each_stale_file(builder, capsys):
         path.write_bytes(kept)
     build.FINE_OUT.unlink()
     assert build.main([*args, "--check"]) == 1
+
+
+def test_check_sees_a_change_of_the_border_layer_alone(builder, capsys):
+    build, pin = builder
+    build.main(pin(_layer(), _layer()))
+    capsys.readouterr()
+    moved = pin(_layer(), _layer(), _border_layer(([[_WEST, _SOUTH]], {})))
+    assert build.main([*moved, "--check"]) == 1
+    out = capsys.readouterr().out
+    assert [line for line in out.splitlines() if line.startswith("STALE")] == [
+        f"STALE: {build.FINE_OUT.name}"]
 
 
 # ------------------------------------------------------------------ the committed fine coast
@@ -375,28 +486,40 @@ def test_every_schematic_vertex_lies_within_six_kilometres_of_the_fine_coast():
     assert far[0] < 6, far
 
 
-def test_the_fine_borders_are_the_schematic_ones_with_their_coastal_ends_on_the_fine_coast():
-    """Every corner stays, every inland end stays, and the six ends at the sea stand on the coast."""
-    assert len(fine.BORDERS_FINE) == len(au.BORDERS)
-    met = 0
-    for ours, theirs in zip(fine.BORDERS_FINE, au.BORDERS):
-        assert ours[1:-1] == theirs[1:-1]
-        for end, was in ((ours[0], theirs[0]), (ours[-1], theirs[-1])):
-            if end != was:
-                met += 1
-                assert _km_to_coast(end, fine.COAST_FINE) < 0.02, end
-    assert met == 6
-    corners = {(129, -26), (141, -26), (138, -26), (141, -29), (141, -34.1)}
-    ends = {tuple(end) for seg in fine.BORDERS_FINE for end in (seg[0], seg[-1])}
-    assert corners <= ends
+def _free_ends():
+    """The ends of the fine borders that no other end shares."""
+    ends = [end for line in fine.BORDERS_FINE for end in (line[0], line[-1])]
+    return [end for end in ends if ends.count(end) == 1]
+
+
+def test_the_fine_borders_are_as_many_lines_as_the_header_counts():
+    stated = re.search(r"BORDERS_FINE is (\d+) lines", " ".join(fine.__doc__.split()))
+    assert len(fine.BORDERS_FINE) == int(stated.group(1))
+    for n, line in enumerate(fine.BORDERS_FINE):
+        assert len(line) >= 2 and all(a != b for a, b in zip(line, line[1:])), f"line {n}"
+
+
+def test_every_free_end_of_the_fine_borders_is_at_the_coast():
+    """A border that ends inland ends where another border meets it."""
+    ends = _free_ends()
+    assert ends, "sensitivity: the borders of the mainland reach the sea"
+    for end in ends:
+        assert _km_to_coast(end, fine.COAST_FINE) < 0.5, end
+
+
+def test_the_queensland_border_meets_the_sea_at_point_danger():
+    """The easternmost end is the one between Queensland and New South Wales, near 28.16 S."""
+    lon, lat = max(_free_ends())
+    assert lon > 153.4 and -28.2 < lat < -28.1, (lon, lat)
 
 
 def test_the_fine_coast_records_where_it_came_from_and_what_it_is_for():
-    """FAILS IF the header stops naming the layer, the commit, the digest, the terms, the island
+    """FAILS IF the header stops naming either layer or its digest, the commit, the terms, the island
     floor, the script or the one use the file has."""
     import _au_outline_build as build
     head = " ".join(fine.__doc__.split())
     for needle in ("Natural Earth", build.FINE_LAYER, build.NE_COMMIT, build.FINE_SHA256,
                    "public domain", f"islands from {build.FINE_MIN_ISLAND_AREA_DEG2} square degrees",
-                   f"within {build.BORDER_REACH_KM} km", "_au_outline_build.py", "STATION MAPS ONLY"):
+                   build.BORDERS_LAYER, build.BORDERS_SHA256, "legal boundary",
+                   "_au_outline_build.py", "STATION MAPS ONLY"):
         assert needle in head, needle

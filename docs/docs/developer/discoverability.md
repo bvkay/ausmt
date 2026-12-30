@@ -186,6 +186,11 @@ station map of the survey card, which is described under
 at 0.3 of a drawn unit and draws it as lines, with no fill and no state borders. A test holds the
 coast of a Tasmanian survey to 12,000 bytes of its page.
 
+Each outline has state borders of its own. The schematic one's are a few straight lines stated in the
+script. The fine one's come from Natural Earth's 1:10m layer of state and province lines, every point
+kept, with the pieces of each border joined into one line. Every border that reaches the sea ends at
+the fine coast, and the script writes nothing when one does not. Only the survey card draws them.
+
 The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
 the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
 Away from it the east to west scale drifts: the error is at most 9 per cent, largest at the bottom
@@ -350,8 +355,8 @@ the state borders as dashes. The coast is cut to the panel, projected with the s
 at half a pixel, then drawn at twice its size, resampled down and pasted through the panel's rounded
 frame, so nothing of it shows outside. A survey with no coast near it stands on land alone. The
 stations go on top, each in its data type's colour, with a thin `--dot-edge` outline where the dot's
-radius is 3 pixels or more. The state borders are the schematic outline's, so they are approximate at
-this scale: a station near one can be drawn on the wrong side of it.
+radius is 3 pixels or more. The state borders are the fine outline's, at the same 1:10m scale as the
+coast ([Maps](#maps)). They are a backdrop for placing stations and never a legal boundary.
 
 The inset sits in the corner of that map that covers the fewest stations; equal corners go to the
 bottom right, then the bottom left, the top right and the top left. It is composited at 92 per cent, so

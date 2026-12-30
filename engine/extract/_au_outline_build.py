@@ -4,8 +4,8 @@
     python3 extract/_au_outline_build.py            # rewrite the three generated files
     python3 extract/_au_outline_build.py --check    # drift gate: exit 1 if any is stale
 
-Both fetch the two source layers. --source and --fine-source name local copies, and a run given both
-uses no network.
+Both fetch the three source layers. --source, --fine-source and --borders-source name local copies,
+and a run given all three uses no network.
 
 WHY THIS EXISTS. A hand-typed outline cannot be checked: a reader has no way to tell a deliberate
 generalisation from a typo, and two surfaces that claim to draw ONE map have no mechanical
@@ -19,7 +19,7 @@ survey, where the schematic's straight runs would put the coast kilometres from 
 continent map drawn from the fine outline would carry thirty times the points for detail under a
 pixel, so the two stay apart.
 
-THE SOURCES. Natural Earth admin-0 countries, the `Australia` feature: the 1:50m layer for the
+THE COASTS. Natural Earth admin-0 countries, the `Australia` feature: the 1:50m layer for the
 schematic outline and the 1:10m layer, the finest there is, for the fine one. The physical
 COASTLINE layer would be the more obvious pick and is deliberately not used: it is a MultiLineString,
 so every ring has to be stitched closed by hand before it can be filled, which is exactly
@@ -27,25 +27,35 @@ the hand step this script exists to remove. The admin-0 country polygon is alrea
 for Australia specifically it carries no political boundary at all - the country is an island
 continent, so its national outline IS its coastline. Nothing is given up by taking the easier layer.
 
+THE STATE BORDERS. The schematic outline's are stated below as constants. The fine outline's are the
+named Australian features of the 1:10m layer of state and province lines. That layer cuts a border
+into many pieces, so the pieces are joined end to end wherever exactly two of them share an end, and
+a dash pattern then runs along each border unbroken. Where three or more meet, each line ends. The
+features with no name are left out: two stubs a few metres long at the east coast, and two lines at
+sea in Bass Strait. A line that ends anywhere but at another line has to end at the fine coast, and
+the script writes nothing when one does not.
+
 THE SIMPLIFICATION, of the schematic outline alone. Douglas-Peucker on raw (lon, lat) degrees. That
 is the right error metric here because the surfaces draw an EQUIRECTANGULAR fit of a fixed extent,
 which over 112E-154E / 44S-9S resolves to 5.095 px per degree of longitude against 5.029 px per
 degree of latitude: isotropic to 1.3 per cent, so one tolerance in degrees is one tolerance in
-pixels everywhere on the map. The fine outline keeps every point: the scale of a station map is its
-survey's, so each map simplifies the part it shows to its own pixels.
+pixels everywhere on the map. The fine outline keeps every point of its coast and of its borders: the
+scale of a station map is its survey's, so each map simplifies the part it shows to its own pixels.
 
 WHAT THE CONSTANTS BUY. See the headers of the generated files: TOLERANCE_DEG, MIN_ISLAND_AREA_DEG2,
-FINE_MIN_ISLAND_AREA_DEG2 and BORDER_REACH_KM are the measured choices, and each is recorded there
-for the reader who never opens this script.
+and FINE_MIN_ISLAND_AREA_DEG2 are the measured choices, and each is recorded there for the reader who
+never opens this script.
 """
 import argparse
 import hashlib
 import json
+import math
 import sys
 import urllib.request
+from collections import Counter
 from pathlib import Path
 
-from _mapgeom import _meet_coast, _ring_area, _simplify_ring
+from _mapgeom import _km_per_degree, _ring_area, _simplify_ring
 
 HERE = Path(__file__).resolve().parent               # engine/extract/
 REPO = HERE.parent.parent                            # the ausmt monorepo root
@@ -66,6 +76,8 @@ NE_LAYER = "ne_50m_admin_0_countries"
 NE_SHA256 = "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"
 FINE_LAYER = "ne_10m_admin_0_countries"
 FINE_SHA256 = "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255"
+BORDERS_LAYER = "ne_10m_admin_1_states_provinces_lines"
+BORDERS_SHA256 = "1a1f30ccaaf4cc9c4bde34266f0b8cbb955d3a4cf254b756912255f2ec7c75b6"
 NE_LICENCE = "public domain (Natural Earth terms of use; CC0-equivalent, no attribution required)"
 
 # THE TOLERANCE, MEASURED RATHER THAN GUESSED. Candidates from 0.01 to 0.80 degrees were rendered and
@@ -100,18 +112,17 @@ PRECISION = 3
 FINE_MIN_ISLAND_AREA_DEG2 = 0.0001
 FINE_PRECISION = 4
 
-# The furthest a border end may move to meet the fine coast. Measured along each border's own line,
-# the ends that belong at the coast lie within 129 km of it, and the nearest coast ahead of a corner
-# where borders meet inland is 339 km away, so any reach between the two tells them apart.
-BORDER_REACH_KM = 200
+# The furthest a border may end from the fine coast. The two 1:10m layers agree to within a metre
+# there and rounding adds a few more, so an end past this comes from layers that do not match.
+BORDER_END_KM = 0.5
 
 # The fixed drawing extent every surface projects through. Rings outside it are dropped: Macquarie
 # Island (158.9E / 54.6S) in both layers, and Lord Howe Island (159.1E / 31.6S) in the fine one.
 EXTENT = {"w": 112, "e": 154, "s": -44, "n": -9}
 
-# The inter-state borders are NOT derived. They are the legislated meridian and parallel segments -
-# geographic facts, not a simplification of anything - so they are carried through verbatim and a
-# change to Natural Earth must never move them.
+# The SCHEMATIC outline's inter-state borders are NOT derived. They are the legislated meridian and
+# parallel segments - geographic facts, not a simplification of anything - so they are carried through
+# verbatim and a change to Natural Earth must never move them.
 BORDERS = (
     [(129, -14.8), (129, -31.9)],
     [(129, -26), (141, -26)],
@@ -170,16 +181,14 @@ def _source_rings(raw: bytes, min_area: float) -> list:
     return [r for i, (r, a) in enumerate(ranked) if i < 2 or a >= min_area]
 
 
-def _rounded(ring, precision: int) -> list:
-    """A closed ring at the emitted precision. Rounding can collide adjacent vertices; the
-    duplicates go and the closing repeat stays."""
+def _rounded(line, precision: int) -> list:
+    """A line at the emitted precision. Rounding can collide adjacent vertices; the duplicates go. A
+    closed ring stays closed."""
     out = []
-    for x, y in ring:
+    for x, y in line:
         pt = (round(x, precision), round(y, precision))
         if not out or pt != out[-1]:
             out.append(pt)
-    if out[-1] != out[0]:
-        out.append(out[0])
     return out
 
 
@@ -197,18 +206,94 @@ def derive(raw: bytes) -> list:
     return sorted(out, key=_ring_area, reverse=True)
 
 
-def derive_fine(raw: bytes):
-    """The fine rings, every point of the source kept, and the state borders brought to them.
+def derive_fine(raw: bytes) -> list:
+    """The fine rings, every point of the source kept, largest first by the area emitted."""
+    return sorted((_rounded(ring, FINE_PRECISION)
+                   for ring in _source_rings(raw, FINE_MIN_ISLAND_AREA_DEG2)),
+                  key=_ring_area, reverse=True)
 
-    Returns:
-        (rings, borders): the rings largest first, by the area emitted; the borders in the order and
-        direction of BORDERS."""
-    rings = sorted((_rounded(ring, FINE_PRECISION)
-                    for ring in _source_rings(raw, FINE_MIN_ISLAND_AREA_DEG2)),
-                   key=_ring_area, reverse=True)
-    borders = [[(round(x, FINE_PRECISION), round(y, FINE_PRECISION))
-                for x, y in _meet_coast(seg, rings, BORDER_REACH_KM)] for seg in BORDERS]
-    return rings, borders
+
+def _border_pieces(raw: bytes) -> list:
+    """The pieces of the named Australian state borders, in the source's own numbers and order."""
+    pieces = []
+    for feature in json.loads(raw)["features"]:
+        about, shape = feature["properties"], feature["geometry"]
+        if (about.get("ADM0_A3") == "AUS" and about.get("FEATURECLA") == "Admin-1 boundary"
+                and about.get("NAME")):
+            lines = shape["coordinates"]
+            pieces += [lines] if shape["type"] == "LineString" else lines
+    return [[(c[0], c[1]) for c in piece] for piece in pieces]
+
+
+def _ends(lines) -> Counter:
+    """How many of the lines' ends stand at each place."""
+    return Counter(end for line in lines for end in (line[0], line[-1]))
+
+
+def _least(line, loop: bool) -> list:
+    """The one list, of those that draw this line, that sorts first: the lesser of its two directions,
+    and for a loop also the least point to start from."""
+    if not loop:
+        return min(line, line[::-1])
+    start = min(line)
+    return min(way[i:] + way[:i + 1] for way in (line[:-1], line[-2::-1])
+               for i, pt in enumerate(way) if pt == start)
+
+
+def _joined(pieces) -> list:
+    """The pieces joined end to end wherever exactly two ends share a place, so a chain that closes on
+    itself is one closed line. Three or more ends at a place stay ends.
+
+    The direction of a line, and where a loop starts, do not depend on the pieces' order or
+    direction."""
+    ends = _ends(pieces)
+    lines = list(pieces)
+    for place in (end for end, n in ends.items() if n == 2):
+        here = [line for line in lines if place in (line[0], line[-1])]
+        if len(here) == 1:
+            continue                                  # its own two ends: the line is closed
+        a, b = here
+        lines = [line for line in lines if line is not a and line is not b]
+        lines.append((a if a[-1] == place else a[::-1]) + (b if b[0] == place else b[::-1])[1:])
+    return [_least(line, line[0] == line[-1] and ends[line[0]] == 2) for line in lines]
+
+
+def _length_km(line) -> float:
+    total = 0.0
+    for (x1, y1), (x2, y2) in zip(line, line[1:]):
+        kx, ky = _km_per_degree((y1 + y2) / 2)
+        total += math.hypot((x2 - x1) * kx, (y2 - y1) * ky)
+    return total
+
+
+def _km_to_coast(place, rings) -> float:
+    """Kilometres from a place to the nearest point of any ring, on a plane scaled at the place."""
+    kx, ky = _km_per_degree(place[1])
+    nearest = math.inf
+    for ring in rings:
+        near = [((x - place[0]) * kx, (y - place[1]) * ky) for x, y in ring]
+        for (ax, ay), (bx, by) in zip(near, near[1:]):
+            dx, dy = bx - ax, by - ay
+            along = min(max(-(ax * dx + ay * dy) / (dx * dx + dy * dy), 0), 1)
+            nearest = min(nearest, math.hypot(ax + along * dx, ay + along * dy))
+    return nearest
+
+
+def derive_borders(raw: bytes, rings) -> list:
+    """The fine borders, every point of the source kept, longest first and then by first point.
+
+    Args:
+        rings: The fine rings as emitted. A border end that no other border shares has to stand within
+            BORDER_END_KM of one."""
+    lines = _joined(_border_pieces(raw))
+    for end, n in _ends(lines).items():
+        [place] = _rounded([end], FINE_PRECISION)
+        away = _km_to_coast(place, rings) if n == 1 else 0
+        if away > BORDER_END_KM:
+            raise SystemExit(f"ERROR: the border end {place[0]}, {place[1]} is {away:.2f} km from the "
+                             f"coast, more than {BORDER_END_KM} km")
+    return sorted((_rounded(line, FINE_PRECISION) for line in lines),
+                  key=lambda line: (-_length_km(line), line))
 
 
 # ------------------------------------------------------------------------------ emission
@@ -268,6 +353,17 @@ def render_py(rings) -> str:
     return "\n".join(body)
 
 
+def _wrapped(lines) -> list:
+    """The source text of a tuple's lists of points, twelve points to a row."""
+    body = []
+    for line in lines:
+        body.append("    [")
+        for i in range(0, len(line), 12):
+            body.append("     " + ", ".join(f"({_num(x)}, {_num(y)})" for x, y in line[i:i + 12]) + ",")
+        body[-1] = body[-1][:-1] + "],"
+    return body
+
+
 def render_fine_py(rings, borders) -> str:
     body = ['#!/usr/bin/env python3',
             '"""The fine coastline of Australia, for STATION MAPS ONLY: the maps that show the stations',
@@ -284,26 +380,23 @@ def render_fine_py(rings, borders) -> str:
             f'  {NE_LICENCE};',
             f'  every point of the source, rounded to {FINE_PRECISION} decimal places; islands from',
             f'  {FINE_MIN_ISLAND_AREA_DEG2} square degrees.',
+            f'  The borders: layer {BORDERS_LAYER} of the same version, commit',
+            '  and terms (the ADM0_A3=AUS features of class Admin-1 boundary that carry a name),',
+            f'  sha256 {BORDERS_SHA256};',
+            f'  every point of the source, rounded to {FINE_PRECISION} decimal places.',
             '',
             'A BACKDROP for placing stations, never a survey-grade or legal boundary. Coordinates are',
             '(longitude, latitude), WGS84. COAST_FINE is closed rings, largest first: the mainland,',
-            f'Tasmania, then {len(rings) - 2} islands. BORDERS_FINE is the state borders of the schematic',
-            'outline as open polylines, each end that belongs at the coast run on or cut back along its',
-            f'own last segment to meet it, within {BORDER_REACH_KM} km. They are approximate, and so is the',
-            'place where each one meets the coast.',
+            f'Tasmania, then {len(rings) - 2} islands. BORDERS_FINE is {len(borders)} lines, longest first: '
+            'the borders of the',
+            'states and territories, each joined from the pieces the source cuts it into. A line ends at',
+            f'the coast, to within {BORDER_END_KM} km, or where three or more pieces meet. One that repeats '
+            'its first',
+            'point last is closed.',
             '"""',
             '',
             'COAST_FINE = (']
-    for ring in rings:
-        body.append("    [")
-        for i in range(0, len(ring), 12):
-            body.append("     " + ", ".join(f"({_num(x)}, {_num(y)})" for x, y in ring[i:i + 12]) + ",")
-        body[-1] = body[-1][:-1] + "],"
-    body += [')', '', 'BORDERS_FINE = (']
-    for seg, note in zip(borders, BORDER_NOTES):
-        body.append("    [" + ", ".join(f"({_num(x)}, {_num(y)})" for x, y in seg)
-                    + f"],  # {note}")
-    body += [')', '']
+    body += _wrapped(rings) + [')', '', 'BORDERS_FINE = (', *_wrapped(borders), ')', '']
     return "\n".join(body)
 
 
@@ -355,17 +448,21 @@ def main(argv=None) -> int:
     ap.add_argument("--source", help=f"local copy of the pinned {NE_LAYER} GeoJSON (not fetched)")
     ap.add_argument("--fine-source",
                     help=f"local copy of the pinned {FINE_LAYER} GeoJSON (not fetched)")
+    ap.add_argument("--borders-source",
+                    help=f"local copy of the pinned {BORDERS_LAYER} GeoJSON (not fetched)")
     a = ap.parse_args(argv)
 
-    # Both layers are read and checked before anything is written.
+    # Every layer is read and checked before anything is written.
     raw, fine_raw = fetch(NE_LAYER, NE_SHA256, a.source), fetch(FINE_LAYER, FINE_SHA256, a.fine_source)
-    rings = derive(raw)
-    fine, borders = derive_fine(fine_raw)
+    borders_raw = fetch(BORDERS_LAYER, BORDERS_SHA256, a.borders_source)
+    rings, fine = derive(raw), derive_fine(fine_raw)
+    borders = derive_borders(borders_raw, fine)
     want = {PY_OUT: render_py(rings), JS_OUT: render_js(rings),
             FINE_OUT: render_fine_py(fine, borders)}
     counts = (f"schematic: {len(rings)} rings, {sum(map(len, rings))} points "
               f"({', '.join(str(len(r)) for r in rings)}) at tolerance {TOLERANCE_DEG} deg; "
-              f"fine: {len(fine)} rings, {sum(map(len, fine))} points")
+              f"fine: {len(fine)} rings, {sum(map(len, fine))} points; "
+              f"borders: {len(borders)} lines, {sum(map(len, borders))} points")
 
     if a.check:
         stale = [p for p, text in want.items()
