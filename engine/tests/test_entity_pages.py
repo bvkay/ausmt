@@ -1765,8 +1765,8 @@ _TASMANIA = [(144.7, -40.7, "LPMT"), (148.3, -43.6, "LPMT")]
 
 
 def test_the_zoom_of_a_tasmanian_survey_draws_the_island_within_a_byte_ceiling():
-    """A survey page may spend 12,000 bytes on its coast, on the footprint that asks for the most
-    of it.
+    """A survey over the whole of Tasmania may spend 12,000 bytes on its coast. A footprint as large
+    on a more broken coast can need more.
 
     FAILS IF the coast stops being simplified to the panel, or if the zoom goes back to an outline
     too coarse to carry Tasmania's bays."""

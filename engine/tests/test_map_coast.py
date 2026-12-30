@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import sys
 from pathlib import Path
 
@@ -134,6 +135,12 @@ def test_a_simplified_ring_does_not_depend_on_where_its_list_starts():
         assert geom._simplify_ring(turned + turned[:1], 0.1) == first
 
 
+def test_a_ring_with_nothing_in_the_window_simplifies_to_nothing():
+    """The cut for filling gives an empty list there, and the simplification takes it as it is."""
+    far = [(20, 20), (30, 20), (30, 30), (20, 20)]
+    assert geom._simplify_ring(geom._clip_ring(far, WINDOW), 0.5) == []
+
+
 # ------------------------------------------------------------------ borders and the coast
 
 
@@ -167,6 +174,12 @@ def test_a_border_end_with_no_coast_within_reach_is_left_alone():
     assert north_only[0] == line[0] and north_only[-1] == pytest.approx((130.5, -20.0))
     past = [(130.5, -20.5), (130.5, -19.5)]
     assert geom._meet_coast(past, [_LAND], 20) == past
+
+
+def test_a_border_end_given_twice_has_no_direction_and_is_left_alone():
+    line = [(130.5, -20.8), (130.5, -20.3), (130.5, -20.3)]
+    out = geom._meet_coast(line, [_LAND], 50)
+    assert out[1:] == line[1:] and out[0] == pytest.approx((130.5, -21.0))
 
 
 # ------------------------------------------------------------------ the emptiest box
@@ -324,6 +337,13 @@ def test_every_fine_ring_is_a_closed_polygon_inside_the_extent():
         assert ring[0] == ring[-1] and len(ring) >= 4 and geom._ring_area(ring) > 0, n
         assert all(a != b for a, b in zip(ring, ring[1:])), f"ring {n} repeats a point"
         assert all(ext["w"] <= x <= ext["e"] and ext["s"] <= y <= ext["n"] for x, y in ring), n
+
+
+def test_the_fine_coast_holds_every_ring_its_header_counts():
+    """The mainland, Tasmania and the islands the header states. The full comparison is the script's
+    --check, which needs source files that are not in the repository."""
+    stated = re.search(r"Tasmania, then (\d+) islands", " ".join(fine.__doc__.split()))
+    assert len(fine.COAST_FINE) == 2 + int(stated.group(1))
 
 
 def test_the_fine_rings_run_from_the_largest_with_the_mainland_and_tasmania_first():

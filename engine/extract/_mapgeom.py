@@ -216,10 +216,12 @@ def _simplify_line(points, tolerance) -> list:
 
 
 def _simplify_ring(ring, tolerance) -> list:
-    """Douglas-Peucker on a CLOSED ring, which is returned closed.
+    """Douglas-Peucker on a CLOSED ring, which is returned closed. An empty ring stays empty.
 
     The ring is first turned to start at its western-most vertex: the routine keeps the two ends it
     is given, so a seam wherever the source starts the ring would make the output depend on it."""
+    if not ring:
+        return []
     body = ring[:-1] if ring[0] == ring[-1] else list(ring)
     k = min(range(len(body)), key=lambda i: body[i])
     return _simplify_line(body[k:] + body[:k + 1], tolerance)
@@ -248,13 +250,16 @@ def _meet_coast(line, rings, reach_km) -> list:
 
     An end on land is run on along its own last segment to the first coast it crosses, and an end at
     sea is cut back along that segment to the first coast behind it. An end with no such crossing
-    within reach stays where it is, as a corner where borders meet inland must.
+    within reach stays where it is, as a corner where borders meet inland must, and so does an end
+    given twice, which has no direction to run on in.
 
     Args:
         line: The border, as (lon, lat).
         rings: The closed rings of the coast, as (lon, lat).
         reach_km: The furthest an end may move, in km."""
     def met(end, before):
+        if end == before:
+            return end
         dx, dy = end[0] - before[0], end[1] - before[1]
         kx, ky = _km_per_degree(end[1])
         limit = reach_km / math.hypot(dx * kx, dy * ky)
