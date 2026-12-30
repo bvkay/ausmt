@@ -79,8 +79,8 @@ a fresh render. Regenerate them after any change to `auscope-mark.svg`; never ed
 colour lock-up PNG is drawn at the right of every footer on the pages without the big map, in the map
 page's corner and in About's body. No page draws the white lock-up.
 `auscope-icon-colour.png` is drawn by nothing on the site. `auscope-icon-white.png` is drawn by the
-documentation sidebar's copy of it and composited by `tools/gen_social_card.py`; the engine's
-link-preview cards draw a crop of the colour lock-up, pinned against its file.
+documentation sidebar's copy of it; the engine's link-preview cards draw a crop of the colour lock-up,
+pinned against its file.
 
 ## auscope-ncris-colour.png and auscope-ncris-white.png
 

@@ -2180,7 +2180,6 @@ SHIPPED_HTML_CAPS = {
     "about.html": 6_300,
     "add-survey.html": 20_100,
     "releases.html": 4_800,
-    "brand.html": 2_400,
     "404.html": 900,
 }
 SHIPPED_JS_CAP = 122_000

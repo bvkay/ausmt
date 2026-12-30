@@ -54,8 +54,8 @@ FINE_OUT = HERE / "_au_coast_fine.py"
 JS_OUT = REPO / "portal" / "vendor" / "au-outline.js"
 
 # ==================================================================================================
-# THE DECLARED CONSTANTS. A change here is a coastline change: regenerate, re-measure the page
-# budgets, and regenerate the brand mark (portal/tools/gen_brand.py), which rasterises these rings.
+# THE DECLARED CONSTANTS. A change here is a coastline change: regenerate, then re-measure the page
+# budgets.
 # ==================================================================================================
 
 # Pinned to a COMMIT, not to a branch, so re-running this script years from now reproduces the same
@@ -186,8 +186,8 @@ def _rounded(ring, precision: int) -> list:
 def derive(raw: bytes) -> list:
     """The schematic rings for the mainland, Tasmania and every island above the cut, largest first.
 
-    The order is load-bearing: COAST[0] is the mainland and COAST[1] is Tasmania, and both
-    portal/tools/gen_brand.py and the brand pin name them by that position."""
+    The order is held by a test: COAST[0] is the mainland and COAST[1] is Tasmania, so a reader may
+    name either by its position."""
     out = [_rounded(_simplify_ring(ring, TOLERANCE_DEG), PRECISION)
            for ring in _source_rings(raw, MIN_ISLAND_AREA_DEG2)]
     # Ranked by SOURCE area above (selection is a fact about the island, not about how coarsely we

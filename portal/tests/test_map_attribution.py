@@ -14,7 +14,7 @@ credit is the same on all four.
 WHY THE CONTROL AND NOT A LINE IN THE FOOTER. Two reasons stand behind that, and this module holds
 the second:
 
-  * the footer is the same box on seven surfaces, and a line only the SPA carried made it a
+  * the footer is the same box on six surfaces, and a line only the SPA carried made it a
     different box there. tests/test_footer_regions.py holds that half;
   * a fixed line of prose cannot follow the tile source. src/map.js keeps a CARTO fallback for the
     case where the pmtiles files are absent or the renderer fails to load, so a footer naming
@@ -257,7 +257,7 @@ def test_add_surveys_three_maps_all_wear_the_control_and_keep_their_own_credit()
 def test_both_map_documents_declare_the_one_control_rule_set():
     """ONE RULE SET on both documents that draw maps, character for character. The SPA's map and
     add-survey's three are the same control and must look and behave the same; two copies that
-    drift are how the footer's seven surfaces drifted before the rule that this module exists to
+    drift are how the footer's surfaces drifted before the rule that this module exists to
     carry out.
 
     THE COLLAPSED STATE IS THE DEFAULT, asserted rather than assumed: the credit is hidden by the

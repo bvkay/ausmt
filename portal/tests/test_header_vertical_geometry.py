@@ -44,7 +44,7 @@ floor, so from 901px up the header is the tabs' floor plus its padding and borde
 
     header  = 2 x 8px + 1px + max(36px, 24.5px, line-box(tagline), 40px)  =  57px
 
-Measured in headless Chrome at a device scale factor of 1 on about.html, brand.html and
+Measured in headless Chrome at a device scale factor of 1 on about.html and
 index.html: 57px from 901px up. At 900px and under the phone row is a declared 52px box, measured
 52px at 320, 340, 360, 375, 390, 414, 768 and 900px; its tabs are 44px floors in a row that may not
 wrap, so nothing in it can make it taller.

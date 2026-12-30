@@ -5,7 +5,7 @@
 #
 # ZERO-CDN CLAIM (verified by grep against the committed tree, not assumed; re-run this grep if
 # portal/*.html changes and this comment starts to drift):
-#   grep -n "http" portal/index.html portal/about.html portal/add-survey.html portal/brand.html \
+#   grep -n "http" portal/index.html portal/about.html portal/add-survey.html \
 #                  portal/releases.html portal/404.html
 # results, and why each is fine to serve behind the CSP in deploy/docker/caddy/Caddyfile:
 #   - No page carries an external analytics <script> tag: analytics is off and the shim in
@@ -31,11 +31,10 @@
 #     without the big map, by index.html's map corner and by about.html's body. Their white twins
 #     ship and no page fetches them. The kit's icon PNGs (vendor/auscope-icon-colour.png,
 #     auscope-icon-white.png) are fetched by no page here and still ship: the docs site's sidebar
-#     copy and tools/gen_social_card.py are made from the white icon.
+#     copy is made from the white icon.
 #   - the auscope.org.au METADATA, which loads nothing: the JSON-LD publisher URL and the WebSite
 #     node's own url on index.html, every page's rel=canonical, and og:url plus og:image on
-#     index.html, about.html, releases.html and add-survey.html (brand.html is noindex and
-#     carries canonical alone). An og:image URL is fetched by a link-preview crawler out of band,
+#     index.html, about.html, releases.html and add-survey.html. An og:image URL is fetched by a link-preview crawler out of band,
 #     never by the browser rendering the page, so no CSP directive governs it. Nothing here
 #     changes a CSP rule: outbound anchors only, and no new host is fetched from.
 # All other assets (leaflet, leaflet.draw, markercluster, jszip) are vendored under portal/vendor/

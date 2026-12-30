@@ -74,7 +74,7 @@ RETIRED_CLASS = "mapmark"
 
 # Every portal document that is not index.html. The watermark is index-only, and a new page copying
 # the map block is exactly how it would spread.
-OTHER_PAGES = ("about.html", "add-survey.html", "brand.html", "releases.html", "404.html")
+OTHER_PAGES = ("about.html", "add-survey.html", "releases.html", "404.html")
 
 
 def _text(p):

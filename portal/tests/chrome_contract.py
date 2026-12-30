@@ -85,7 +85,7 @@ LOCKUP_RULES = (".orglockup{display:inline-block;line-height:0;margin:-5.625px 0
                 ".orglockup img{height:30px;width:auto;max-width:100%;object-fit:contain}")
 # The surfaces whose footer carries the lock-up, by the path a failure message names: every page
 # without the big map. index.html's footer right zone is its live counts alone.
-LOCKUP_FOOTERS = ("404.html", "about.html", "add-survey.html", "brand.html", "releases.html",
+LOCKUP_FOOTERS = ("404.html", "about.html", "add-survey.html", "releases.html",
                   "engine/extract/_pages.py")
 
 # The map's corner on index.html: the same file, unlinked, 44px tall and inset by its own height.

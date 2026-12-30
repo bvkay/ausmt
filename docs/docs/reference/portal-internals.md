@@ -47,9 +47,9 @@ tests/test_header_geometry_parity.py.
 ```
 
 At 900px and narrower every surface that wears the chrome (this page, about.html, add-survey.html,
-brand.html, releases.html and the pages `engine/extract/_pages.py` emits) replaces the three zones
+releases.html and the pages `engine/extract/_pages.py` emits) replaces the three zones
 with one phone row: one rule block, `PHONE_HEADER` in `portal/tests/chrome_contract.py`, carried
-verbatim by all six and placed after the base rules it overrides. The row is 52px tall plus the top
+verbatim by all five and placed after the base rules it overrides. The row is 52px tall plus the top
 safe-area inset, with the AuScope mark and AusMT's name at left and the tabs at right as 44px
 targets; the tagline zone and the About control are hidden. The map page's Map tab is a button,
 and the block hides that button only while it carries `.active`, which `setView` in `main.js` gives it
@@ -783,7 +783,7 @@ was drawn there and no About link could be reached. `tests/test_footer_regions.p
 form; every other surface keeps the constant footer.
 
 **About in the static footers.** The phone header hides About on every surface, so each footer
-whose page carries About in its header (`add-survey.html`, `brand.html`, `releases.html`, every
+whose page carries About in its header (`add-survey.html`, `releases.html`, every
 page `engine/extract/_pages.py` emits and, for its Surveys and Collections views, `index.html`) ends its left zone with `<a class="fabout">` to the header
 link's own address. `.fabout{display:none}` hides it above 900px, and inside `@media
 (max-width:900px)` it is drawn inline, 18px after the MTCAT link (the footer's own column gap). The
@@ -791,7 +791,7 @@ About page marks its header link active and is the page the link would open, so 
 none; neither does the not-found page, whose header has no About. `FOOTER_ABOUT_RULES` in
 `portal/tests/chrome_contract.py` holds the rule pair, and `tests/test_footer_regions.py` and
 `engine/tests/test_index_pages.py` hold the markup. Measured in the same pane at 375 x 812, with the
-pages in a 375px frame: on `releases.html`, `brand.html`, `add-survey.html` and a page built from the
+pages in a 375px frame: on `releases.html`, `add-survey.html` and a page built from the
 engine's own header, footer and stylesheet, the link showed beside MTCAT JSON and hit-tested to
 itself, and the document stayed 375px wide; at 901px and 1024px it was not drawn, and the two-row
 footer stayed 57px tall at 800px, 900px, 901px and 1024px.
@@ -992,7 +992,7 @@ and each chip also carries its level as a word, so a level is never carried by c
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set is index.html's, character for character, where the zone geometry
-and the two container states are stated once; tests/test_footer_regions.py holds all seven surfaces
+and the two container states are stated once; tests/test_footer_regions.py holds all six surfaces
 identical. The two .orglockup rules are shared with every surface whose footer draws the lock-up:
 30px tall with the width following the artwork, and a negative block margin of 5.625px that makes
 the anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never sets
@@ -2382,59 +2382,6 @@ the footer carries no control, so the right zone is the AuScope and NCRIS lock-u
 kit's colour PNG linking AuScope in a new tab, at the bottom right of the page.
 ```
 
-## portal/brand.html
-
-#### Out of the search index and out of the sitemap: this page is an asset ...
-
-```text
-Out of the search index and out of the sitemap: this page is an asset shelf reached from About,
-and a brand page ranking beside the survey and collection pages would spend the site's own
-discovery surface on it. It stays crawlable on purpose, because a robots.txt Disallow would stop
-the crawler ever reading the noindex below.
-```
-
-#### flex-wrap is a term of the header's HEIGHT
-
-```text
-flex-wrap is a term of the header's HEIGHT: three 112px tabs must be free to stack on a narrow
-viewport. Character-identical on every surface wearing the chrome.
-```
-
-#### One footer, three regions: the MTCAT link LEFT, the AuScope ...
-
-```text
-One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
-NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
-surfaces identical, so an edit here that is not an edit there fails. The two .orglockup rules are
-shared with every surface whose footer draws the lock-up: 30px tall with the width following the
-artwork, and a negative block margin of 5.625px that makes the anchor's margin box one footer text
-line (12.5px at line-height 1.5), so the lock-up never sets a row's height and the sticky footer
-keeps the height its text gives it, 33.75px on one row and 56.5px on two. STICKY, not fixed: it
-keeps its own box in flow, so the last line of the page is never hidden under it, which is why body
-is a viewport-tall column and main takes its free space. Below 560px of viewport it would cover most
-of a phone screen, so it returns to flow, where the lock-up's stacked row adds one text line.
-```
-
-#### The AuScope mark, then AusMT's name set at the AuScope logo's proportions
-
-```text
-The AuScope mark, then AusMT's name set at the AuScope logo's proportions, the name linking the
-portal root; the tagline is the right zone's. The AusMT symbol this page offers for download is
-AusMT's product mark, carried by the documentation sidebar and the social card; the site's favicon
-and app icons carry the AuScope mark, and the page says so in its Mark section; every header opens
-with the same mark.
-```
-
-#### LEFT the MTCAT link, CENTRE the acknowledgement, RIGHT the lock-up
-
-```text
-LEFT the MTCAT link, CENTRE the acknowledgement, RIGHT the lock-up. The organisation's name is the
-acknowledgement's one link, and the line carries no copyright clause. The page has no status and
-the footer carries no control, so the right zone is the AuScope and NCRIS lock-up alone, the brand
-kit's colour PNG linking AuScope in a new tab, at the bottom right of the page.
-```
-
 ## portal/404.html
 
 #### One footer, three regions: the MTCAT link LEFT, the AuScope ...
@@ -2447,7 +2394,7 @@ too. The two .orglockup rules are shared with every surface whose footer draws t
 tall with the width following the artwork, and a negative block margin of 5.625px that makes the
 anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never sets a
 row's height and the sticky footer keeps the height its text gives it, 33.75px on one row and 56.5px
-on two. tests/test_footer_regions.py holds all seven surfaces identical.
+on two. tests/test_footer_regions.py holds all six surfaces identical.
 STICKY, not fixed: it keeps its own box in flow, so body is a viewport-tall column and the last line
 is never hidden under it; below 560px of viewport it returns to ordinary flow.
 ```

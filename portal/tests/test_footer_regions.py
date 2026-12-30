@@ -1,4 +1,4 @@
-"""One footer, three regions, the same on the SPA, on the five static pages and on the pages the engine
+"""One footer, three regions, the same on the SPA, on the four static pages and on the pages the engine
 emits.
 
 The rule is one footer: LEFT the machine-readable catalogue, CENTRE the AuScope acknowledgement with
@@ -6,7 +6,7 @@ the licence note, RIGHT the page's status and, on every page without the big map
 NCRIS lock-up after it, so the lock-up sits at the bottom right of every such page. The SPA's status
 is its live station counts and its right zone holds nothing else, because its map's corner carries
 the lock-up; a generated page's right zone is its contextual status markup, then the lock-up; the
-other five static pages have no status, so theirs is the lock-up alone. On those six surfaces the
+other four static pages have no status, so theirs is the lock-up alone. On those five surfaces the
 footer fetches the lock-up and nothing else and carries two anchors to AuScope, the centre's name
 and the lock-up; the SPA's fetches nothing and carries one. The copyright clause left the
 acknowledgement. The footer holds no control.
@@ -34,7 +34,7 @@ Each assertion states its failure criterion:
     ROOT-RELATIVE form of both against each other.
   * THE ONE EXTERNAL TARGET - FAILS if a footer reaches any external host other than the single
     allow-listed AuScope navigation address, and FAILS if a footer FETCHES anything but the lock-up
-    pair, same-origin, on the six surfaces that draw it: no other image, no stylesheet, no script
+    pair, same-origin, on the five surfaces that draw it: no other image, no stylesheet, no script
     and no url(), and nothing at all on index.html.
   * THE RIGHT ZONE - FAILS if a surface's right zone is anything but its contents: exactly the live
     counts on index.html, exactly the status then the lock-up on the engine's pages, exactly the
@@ -53,7 +53,7 @@ Each assertion states its failure criterion:
     screen while the map is the active view, or its contents stop riding the bottom sheet as the footer
     writes them. Every other surface, the map page's Surveys and Collections views, and the map page
     above 900px keep the constant footer.
-  * ONE FOOTER RULE SET, ON ALL SEVEN SURFACES - FAILS if any surface's footer rule set drifts from
+  * ONE FOOTER RULE SET, ON ALL SIX SURFACES - FAILS if any surface's footer rule set drifts from
     portal/index.html's by a character, or reaches for a literal colour instead of a token.
   * THE RETIRED CONTENT STAYS RETIRED - FAILS if Releases, About this build, the disclosure popover,
     the copyright clause, the retired footer logo or the retired appearance control comes back to
@@ -115,7 +115,7 @@ _NO_CREDIT_MARKS = ("mapcredit", "https://www.openstreetmap.org/copyright", "htt
 # HOW THE EXTERNAL ANCHOR OPENS. It leaves the site, so it opens in a new tab and hands the opened
 # page no handle on this one: target="_blank" alone gives the opened document window.opener, and the
 # referrer would leak the reader's path through the catalogue to a third party. Asserted as ONE
-# literal string in ONE order so seven surfaces cannot each spell it differently.
+# literal string in ONE order so six surfaces cannot each spell it differently.
 _NEW_TAB = 'target="_blank" rel="noopener noreferrer"'
 
 # The SPA's status: the live station counts, painted by src/filters.js into #countSlot, and nothing
@@ -147,8 +147,7 @@ RETIRED_CLASSES = ("aboutbuild", "orglogo", "themectl", "themesep", "data-theme-
 
 _ZONE_CLASSES = {"left": "fzone fleft", "centre": "fzone fcenter", "right": "fzone fright"}
 
-_PORTAL_PAGES = ("404.html", "about.html", "add-survey.html", "brand.html", "index.html",
-                 "releases.html")
+_PORTAL_PAGES = ("404.html", "about.html", "add-survey.html", "index.html", "releases.html")
 
 
 def _index_text():
@@ -312,7 +311,7 @@ def _text(where):
 
 def _expected_right(where):
     """The whole right zone: the live counts on the SPA, the probe status then the lock-up on the
-    engine's footer, the lock-up alone on the other five pages."""
+    engine's footer, the lock-up alone on the other four pages."""
     if where == "index.html":
         return INDEX_STATUS
     if where.startswith("engine/"):
@@ -333,7 +332,7 @@ def test_the_pin_enumerates_every_page_the_portal_ships():
         f"carries the one footer too, so add it to _PORTAL_PAGES")
 
 
-# The left link as each surface writes it. The six portal pages style it by class="apilink" and explain
+# The left link as each surface writes it. The five portal pages style it by class="apilink" and explain
 # it with a title, both required; the engine's footer is the one surface that need not carry them.
 _LEFT_LINK = r'<a class="apilink" href="([^"]+)" title="[^"]*">(.*)</a>'
 _ENGINE_LEFT_LINK = r'<a (?:class="apilink" )?href="([^"]+)"(?: title="[^"]*")?>(.*)</a>'
@@ -373,7 +372,7 @@ def _left_without_about(where, left):
 
 @pytest.mark.parametrize("where", SURFACES)
 def test_every_surface_carries_the_same_three_regions_with_the_contract_strings(where):
-    """REGIONS and STRINGS, on all seven surfaces. FAILS if a region is missing, out of order or holds
+    """REGIONS and STRINGS, on all six surfaces. FAILS if a region is missing, out of order or holds
     another's content, if a portal page's left link loses class="apilink" or its title, if the left
     label or the centre line drifts, or if the right region is anything but the surface's contents:
     its status, then the lock-up on every surface without the big map.
@@ -415,7 +414,7 @@ def test_every_surface_carries_the_same_three_regions_with_the_contract_strings(
 def test_a_generated_page_without_status_keeps_the_lockup_alone():
     """The engine's status is contextual and may be empty. FAILS IF an empty status leaves a
     placeholder behind or takes the lock-up with it: the right zone is then the lock-up alone, exactly
-    as on the five static pages without a status."""
+    as on the four static pages without a status."""
     right = _regions("engine/extract/_pages.py", _engine_footer(""))["right"]
     assert flat(right) == LOCKUP, f"an empty status must leave the lock-up alone: {right!r}"
 
@@ -510,7 +509,7 @@ class _Tags(HTMLParser):
 
 @pytest.mark.parametrize("where", SURFACES)
 def test_no_footer_carries_a_control(where):
-    """NO CONTROL, on all seven surfaces. FAILS if a footer carries a button, an input or any other
+    """NO CONTROL, on all six surfaces. FAILS if a footer carries a button, an input or any other
     form control, a control group or a pressed state, or an inline handler, which the deployed CSP
     would block. Non-vacuous: a labelled group of two buttons carrying aria-pressed, the shape a
     footer appearance control takes, fails it on every surface by tag, by role and by pressed
@@ -535,7 +534,7 @@ def test_every_footer_is_a_wrapping_flex_row_whose_side_zones_take_equal_zero_ba
 
     THE SIDE ZONES TAKE EQUAL ZERO BASIS, which is what page-centres the acknowledgement: zones that
     size to their own content leave the centre centred in the LEFTOVER space. flex:1 1 0 on both sides
-    makes them the same width whatever they hold, the lock-up on six surfaces and the live counts on
+    makes them the same width whatever they hold, the lock-up on five surfaces and the live counts on
     the map page included; min-width:0 lets a side zone go under its own content rather than force a
     wrap. The right zone is a row of its own, so what it holds sits against the right edge.
 
@@ -621,7 +620,6 @@ _GROWS = {
     "404.html": ("main", "flex:1 0 auto"),
     "about.html": ("main", "flex:1 0 auto"),
     "add-survey.html": ("main", "flex:1 0 auto"),
-    "brand.html": ("main", "flex:1 0 auto"),
     "index.html": ("main", "flex:1"),
     "releases.html": ("main", "flex:1 0 auto"),
 }
@@ -810,11 +808,11 @@ def test_the_map_pages_phone_footer_leaves_the_viewport_and_its_contents_ride_th
 
 def test_the_footers_owing_about_are_the_static_surfaces_whose_header_carries_it():
     """FAILS if the set of footers carrying About drifts from the surfaces whose header carries it,
-    five today: the map page, the three portal pages with the header link and every page the engine
+    four today: the map page, the two portal pages with the header link and every page the engine
     emits. The About page marks its own header link active and is where the link would go, so
     it owes none. Non-vacuous: a header that drops About, or a page that gains it, moves this set."""
     owing = sorted(w for w in SURFACES if _footer_about_href(w))
-    assert owing == sorted(("add-survey.html", "brand.html", "index.html", "releases.html", ENGINE)), owing
+    assert owing == sorted(("add-survey.html", "index.html", "releases.html", ENGINE)), owing
 
 
 @pytest.mark.parametrize("where", SURFACES)
@@ -873,7 +871,7 @@ def _anchors(where, footer_html):
 def test_the_auscope_anchors_open_in_a_new_tab_on_every_surface(where):
     """THE EXTERNAL ANCHORS LEAVE THE TAB, and hand the opened page nothing. The organisation's name
     in the centre sentence links the AuScope address on every surface, and the lock-up links it
-    again on the six surfaces that draw it; each carries target="_blank" rel="noopener noreferrer"
+    again on the five surfaces that draw it; each carries target="_blank" rel="noopener noreferrer"
     in that one spelling.
 
     FAILS if a surface loses either attribute on either anchor, spells the pair differently, links
@@ -917,7 +915,7 @@ def test_every_portal_page_declares_one_footer_rule_in_tokens():
 
 @pytest.mark.parametrize("where", SURFACES)
 def test_every_surface_declares_the_one_footer_rule_set(where):
-    """ONE FOOTER MEANS ONE RULE SET, on ALL SEVEN surfaces. portal/index.html is the master; every
+    """ONE FOOTER MEANS ONE RULE SET, on ALL SIX surfaces. portal/index.html is the master; every
     other document and the engine's _CSS carry the same rules, character for character, plus the same
     two @container states and the same return-to-flow rule. Every colour in the set is a token, so the
     one set reads the same tokens on every surface.
@@ -925,7 +923,7 @@ def test_every_surface_declares_the_one_footer_rule_set(where):
     FAILS if any surface's footer rule set drifts by a character, if a surface declares one of the
     rules twice, if a rule goes missing, if a rule writes a literal colour, or if either query or the
     flow rule drifts."""
-    assert len(SURFACES) == 7, f"seven surfaces wear this footer, found {len(SURFACES)}"
+    assert len(SURFACES) == 6, f"six surfaces wear this footer, found {len(SURFACES)}"
     master = _rule_set("portal/index.html", _index_text())
     for sel, body in master.items():
         assert not re.search(r"#[0-9A-Fa-f]{3,6}\b", body), (
@@ -938,7 +936,7 @@ def test_every_surface_declares_the_one_footer_rule_set(where):
 
 
 def test_no_footer_on_any_surface_carries_a_map_credit():
-    """NO FOOTER CREDITS A BASEMAP, on any of the seven surfaces. The obligation is met where the map
+    """NO FOOTER CREDITS A BASEMAP, on any of the six surfaces. The obligation is met where the map
     is, in its own attribution control (tests/test_map_attribution.py holds that half). FAILS if any
     portal document or the engine's emitter reintroduces the credit, by class or by either link."""
     for name in _portal_pages():
@@ -946,7 +944,7 @@ def test_no_footer_on_any_surface_carries_a_map_credit():
         for mark in _NO_CREDIT_MARKS:
             assert mark not in text, (
                 f"{name}: the basemap credit belongs to the map's own attribution control, not to a "
-                f"footer that seven surfaces share; found {mark!r}")
+                f"footer that six surfaces share; found {mark!r}")
     eng = _pages_text()
     for mark in _NO_CREDIT_MARKS:
         assert mark not in eng, (
@@ -959,7 +957,7 @@ def test_the_centre_zone_holds_the_same_markup_on_every_surface(where):
     """ONE FOOTER MEANS ONE BOX, and a box is its rules AND its contents. The rule set is held
     identical above; this holds the acknowledgement's own markup identical, separator spellings
     resolved. The centre zone sets the footer's height and baseline below the one-row breakpoint, so
-    with the rule set and this markup identical the seven footers are the same box by construction.
+    with the rule set and this markup identical the six footers are the same box by construction.
 
     FAILS if any surface adds, drops or reorders anything inside the acknowledgement: a second line,
     a span, a wrapper, a stray nbsp."""

@@ -1295,8 +1295,8 @@ def test_every_page_kind_opens_its_identity_zone_with_the_mark_and_the_name(buil
         css = _css(page)
         mark_rule = ".brandmark{height:36px;width:36px;display:block;flex:none}"
         assert css.count(mark_rule) == 1, f"{rel}: the mark's sizing rule is declared once"
-        assert "/vendor/brand/ausmt-mark.svg" not in page, \
-            f"{rel}: the AusMT mark is not chrome on this tier"
+        assert "/vendor/brand/" not in page, \
+            f"{rel}: the portal ships no such directory, so a file named in it is a broken image"
 
 
 # The parent-organisation mark that closed a header's right zone as an icon, WITHDRAWN on every

@@ -6223,7 +6223,7 @@ async function bootFreshWindow(dataMap, url, preBoot, src) {
       "map-chrome: a tap, which brings no hover, must leave the control open");
     _glyph.dispatchEvent(new win.Event("focusout", { bubbles: true }));
 
-    // THE FOOTER CREDITS NO BASEMAP. It is the same box on seven surfaces, and a line only this one
+    // THE FOOTER CREDITS NO BASEMAP. It is the same box on six surfaces, and a line only this one
     // carried made it a taller box here (90.80px against 74.30px at 1280, measured in Chrome); and a
     // fixed line of prose cannot follow the tile source, because map.js keeps a CARTO fallback that a
     // Protomaps credit would name wrongly. Asserted against the DRIVEN document, which is where a

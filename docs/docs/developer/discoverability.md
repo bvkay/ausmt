@@ -285,12 +285,8 @@ its survey, so it is carried whole.
 * one URL per survey page and one per collection page,
 * the static portal pages `about.html`, `releases.html` and `add-survey.html`.
 
-Two exclusions are deliberate. Station pages are `noindex`, so they are reconciled from the served
-station documents instead of from the sitemap. `brand.html` is an asset shelf reached from About by
-anyone who needs a logo file; it declares its own `robots noindex`, and a sitemap entry for a page
-that refuses indexing asks the crawler for work it must then discard. `brand.html` is deliberately
-NOT disallowed in `robots.txt`, because blocking the crawl would stop the crawler ever reading the
-noindex.
+Station pages are left out on purpose: they are `noindex`, so they are reconciled from the served
+station documents instead of from the sitemap.
 
 Every non-root sitemap URL is reconciled against a document this build actually wrote
 (`_reconcile_pages_with_sitemap`), and any mismatch fails the build. An advertised 404 is a build
@@ -493,8 +489,7 @@ image.
 `portal/*.html` are shipped, not generated, and all of them that preview name the home card, by its
 absolute address `https://ausmt.auscope.org.au/data/pages/og/home.png`; `index.html` names it as its
 `twitter:image` too. `index.html`, `about.html`, `releases.html` and `add-survey.html` each carry a
-canonical, a meta description and the Open Graph set; `brand.html` carries a canonical, a description
-and `robots noindex`.
+canonical, a meta description and the Open Graph set.
 
 Descriptions are the page's own lede, word for word, and `og:title` is the page's own `<title>`. An
 invented summary is a second wording of the page that nobody maintains and that drifts the first time
@@ -517,7 +512,7 @@ home page, so a change to an icon replaces the bytes at the same path. No web ma
 pinned-tab mask icon ship. `portal/tests/test_favicon_and_app_icons.py` holds the block on every
 static page and in the engine's page shell.
 
-The icons are the AuScope mark, Royal Blue with its lighter swoosh, not the AusMT mark
+The icons are the AuScope mark, Royal Blue with its lighter swoosh
 (Owner ruling 2026-10-12). `portal/tools/gen_auscope_icons.py` renders all five files from
 `portal/vendor/auscope/auscope-mark.svg` and from nothing else. That file is derived from the
 AuScope brand kit's own vector icon, with the fills the kit states, `#272472` and `#A7A2C5`
@@ -546,8 +541,6 @@ bytes (`@iconAssets` in `deploy/docker/caddy/Caddyfile`, which names `/vendor/fa
 `/vendor/auscope/icon-*.png` and excludes them from the thirty-day `vendor/` cache). A replaced mark
 reaches a home screen on its next fetch instead of a month later.
 
-The AusMT mark stays the product mark. `portal/tools/gen_brand.py` writes every AusMT export
-under `portal/vendor/brand/`, held by `gen_brand.py --check` in CI, and the brand page offers
-them. Its three app icons (`ausmt-icon-180.png`, `-192.png` and
-`-512.png`, the mark on a navy disc) remain brand-kit files for anyone placing the AusMT mark on a
-tile, and no page links them.
+AusMT has no drawn mark of its own. On the pages, the documentation site and the link-preview cards
+its name is set as type, and `portal/tests/test_retired_brand.py` holds the earlier logo files, their
+page and their generators out of the tree.

@@ -29,7 +29,7 @@ MAIN_JS = ROOT / "src" / "main.js"
 H1_TEXT = "AusMT: Magnetotelluric Data Discovery & Access"
 WORDMARK = '<span class="wordmark"><b>Aus</b>MT</span>'
 HIDDEN_REST = ": Magnetotelluric Data Discovery &amp; Access"
-OTHER_PAGES = ("about.html", "add-survey.html", "brand.html", "releases.html", "404.html")
+OTHER_PAGES = ("about.html", "add-survey.html", "releases.html", "404.html")
 
 _VOID = {"img", "br", "hr", "input", "meta", "link", "source", "area", "base", "col", "embed",
          "param", "track", "wbr"}

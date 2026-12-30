@@ -155,11 +155,11 @@ def test_every_chrome_surface_carries_one_nav_container_rule():
     widths, which is exactly the 47.5px tab-group offset the review measured between the SPA and
     the pages at 1280px.
 
-    It compares all five surfaces rather than the SPA-and-pages pair this pin started as, because
+    It compares every surface rather than the SPA-and-pages pair this pin started as, because
     the pair is precisely what let the defect through: releases.html and about.html each keep their
     OWN hand-maintained copy of the chrome, no pin ever read either one's nav rule, and both sat on
     a bare `display:flex;gap:6px`. With no flex-wrap the three 112px tabs cannot stack, so at 375px
-    those two rendered a 174px header where the SPA, the generated pages and brand.html rendered
+    those two rendered a 174px header where the SPA and the generated pages rendered
     220px, and the nav overran its own zone by 9px (right edge 366 against a 357px content edge)."""
     prints = [(where, _nav_container(text, where)) for where, text in _chrome_surfaces()]
     assert len(prints) >= 2, (
@@ -236,15 +236,14 @@ def test_the_two_headers_measure_text_in_one_font_stack():
 #
 # The identity zone is the AuScope mark and AusMT's name, and nothing else, on EVERY surface: the
 # mark 36px square, then the name set at the AuScope logo's own proportions scaled to it. The tagline
-# is the right zone's, and the AusMT product mark is the documentation sidebar's and the social card's,
-# not the site header's.
+# is the right zone's. AusMT has no drawn mark of its own: on the site it is type.
 #
 # The identity block sits in the zero-basis .hleft zone, so it cannot move the centre tabs: a
 # flex:1 1 0 side hands its leftover space out evenly whatever it holds, so the identity block changes
 # the SIDE's content, never the centre group's x. The pins above hold that geometry; these hold the
 # identity itself, on every surface, for the same reason the zone rules are held on every surface: an
 # edit to one must not leave another carrying a mark or a name the rest have changed.
-PRODUCT_MARK = "ausmt-mark.svg"
+RETIRED_MARK = "ausmt-mark"
 
 # Every way an image can be drawn into a zone besides the mark's one img element: an element
 # that fetches or paints one, or a rule that paints one behind the text.
@@ -424,15 +423,15 @@ def test_no_surface_names_the_retired_style_guide_cuts():
             assert name not in text, f"{where}: names the retired cut {name}"
 
 
-def test_no_header_carries_the_ausmt_product_mark():
+def test_no_header_carries_a_retired_ausmt_mark():
     """The rule that moved the identity slot, pinned as one. FAILS IF any header on any surface names
-    the AusMT product mark: it is the documentation sidebar's and the social card's mark, and a
-    header copied from a page that predates the AuScope identity is exactly how it would come back."""
+    a mark of AusMT's own: no such file ships, so it would draw as a broken image, and a header copied
+    from a page that predates the AuScope identity is exactly how it would come back."""
     for p in _chrome_pages():
         header = header_inner(p.read_text(encoding="utf-8")) or ""
-        assert PRODUCT_MARK not in header, f"portal/{p.name}: the header names the AusMT product mark"
-    assert PRODUCT_MARK not in site_header("navMap"), (
-        "engine/extract/_pages.py: the generated header names the AusMT product mark")
+        assert RETIRED_MARK not in header, f"portal/{p.name}: the header names a retired AusMT mark"
+    assert RETIRED_MARK not in site_header("navMap"), (
+        "engine/extract/_pages.py: the generated header names a retired AusMT mark")
 
 
 def _chrome_pages():
@@ -458,7 +457,7 @@ def test_every_header_is_the_contract_header_character_for_character():
     tagline."""
     expected = {"index.html": ("index", None), "about.html": ("page", "about")}
     pages = _chrome_pages()
-    assert {p.name for p in pages} == {"index.html", "about.html", "add-survey.html", "brand.html",
+    assert {p.name for p in pages} == {"index.html", "about.html", "add-survey.html",
                                        "releases.html"}, [p.name for p in pages]
     for p in pages:
         surface, active = expected.get(p.name, ("page", None))
@@ -580,10 +579,10 @@ ORG_IMG_RULE = ".orgmark img{height:30px;width:auto;display:block}"
 
 def test_no_chrome_page_is_exempt_from_the_identity_zone_pins():
     """The guard over the per-surface identity pins above: they may not be hollowed out by skipping a
-    page. FAILS IF the discovered chrome pages stop being the five that ship a header, or if any of
+    page. FAILS IF the discovered chrome pages stop being the four that ship a header, or if any of
     them carries anything but the mark's one image in its header's identity zone."""
     pages = _chrome_pages()
-    assert {p.name for p in pages} == {"index.html", "about.html", "add-survey.html", "brand.html",
+    assert {p.name for p in pages} == {"index.html", "about.html", "add-survey.html",
                                        "releases.html"}, [p.name for p in pages]
     covered = {where for where, _zone, _text in _identity_zones()}
     for page in pages:
@@ -627,8 +626,7 @@ def test_no_chrome_page_names_the_auscope_image_at_all():
 def test_the_withdrawn_asset_is_still_the_real_committed_file_its_other_consumers_need():
     """The file STAYS committed, and this holds it to being the artefact it was. FAILS IF it is
     deleted, replaced by a placeholder or re-encoded without its alpha channel. The documentation
-    site's sidebar copy is made from these bytes (tests/test_docs_branding.py) and
-    tools/gen_social_card.py composites it into the social card."""
+    site's sidebar copy is made from these bytes (tests/test_docs_branding.py)."""
     asset = ROOT / ORG_SRC.lstrip("/")
     assert asset.is_file(), f"{ORG_SRC} still has consumers outside the site chrome and must ship"
     data = asset.read_bytes()
@@ -644,7 +642,7 @@ def test_every_chrome_surface_carries_the_one_phone_header_after_its_base_rules(
     rules it overrides (the selectors tie on specificity, so source order alone decides), or keeps
     the retired 760px full-width stacking, which would wrap the zones back onto three rows."""
     surfaces = _chrome_surfaces()
-    assert len(surfaces) == 6, f"six surfaces wear the chrome, found {[w for w, _t in surfaces]}"
+    assert len(surfaces) == 5, f"five surfaces wear the chrome, found {[w for w, _t in surfaces]}"
     for where, text in surfaces:
         assert text.count(PHONE_HEADER) == 1, f"{where}: expected exactly one phone header block"
         at = text.index(PHONE_HEADER)
@@ -693,12 +691,12 @@ def test_the_phone_header_hides_about_the_tagline_and_only_the_map_pages_own_map
 # font-size x line-height. The font sizes are declared, and identical on every surface. The
 # LINE-HEIGHT was not declared at all: the header inherited it from whatever the host document had
 # set on body, and the documents carrying this header set three different things. The SPA leaves body
-# at normal; the static pages' sheet sets font:16px/1.55; releases, about and brand set
-# line-height:1.6. So one header rule rendered three different heights at 1280px:
+# at normal; the static pages' sheet sets font:16px/1.55; releases and about set line-height:1.6.
+# So one header rule rendered three different heights at 1280px:
 #
 #     portal/index.html          74.00px   line-height normal
 #     engine/extract/_pages.py   82.47px   1.55, inherited from body
-#     portal/brand.html          84.19px   1.6, inherited from body
+#     a page with body at 1.6   84.19px   1.6, inherited from body
 #
 # A global component must not take its vertical rhythm from the prose of whichever page it is dropped
 # into. The header declares its own, and line-height is pinned on every surface that wears the chrome
@@ -745,7 +743,7 @@ def test_every_chrome_surface_carries_the_same_zone_geometry():
     specified; releases.html and about.html each carry their OWN copy of the chrome, and both kept
     the auto-basis sides the zone rule replaced. An auto basis sizes each side zone from its own content,
     so on those two pages the identity block set the width of its own zone and shoved the tab group
-    out to x=525.63 and x=525.27 at 1280px, while the SPA, the generated pages and brand.html all
+    out to x=525.63 and x=525.27 at 1280px, while the SPA and the generated pages
     sat at x=350.83. A reader following the header's own Releases or About link watched the nav jump
     roughly 175px sideways and jump back on the way out. FAILS IF any surface's zone rules drift from
     the SPA's in any way at all."""

@@ -136,10 +136,7 @@ def test_the_sitemap_advertises_the_hubs_and_the_static_pages(tmp_path):
         assert "<lastmod>" not in _row(f"{BASE}/{rel}"), (
             f"{BASE}/{rel} ships with the portal image; this build cannot date it, so it must "
             "carry no lastmod")
-    # brand.html is the one static page deliberately held out: it declares its own robots noindex,
-    # and a sitemap entry for a page that refuses indexing spends crawl budget on nothing.
-    assert f"{BASE}/brand.html" not in sitemap, \
-        "brand.html declares noindex and must not be advertised in the sitemap"
+    assert f"{BASE}/brand.html" not in sitemap, "the portal ships no brand page to advertise"
 
 
 def test_the_build_report_records_the_page_count(tmp_path):

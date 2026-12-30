@@ -2,7 +2,7 @@
 
 A second, dark appearance was chosen in the map's welcome dialog or on About and remembered in the
 browser under the "ausmt_theme" key by a script of its own. That appearance, its chooser and its
-script are retired, and these pins keep them out of every surface: the six static pages, the engine's
+script are retired, and these pins keep them out of every surface: the five static pages, the engine's
 page shell (engine/extract/_pages.py) and the SPA's scripts.
 
 A browser that stored the old preference is unaffected because nothing reads the key: no script names
@@ -29,7 +29,7 @@ import pytest
 from engine_chrome import PAGES_PY
 
 ROOT = Path(__file__).resolve().parent.parent   # portal/
-PAGES = ("index.html", "about.html", "add-survey.html", "brand.html", "releases.html", "404.html")
+PAGES = ("index.html", "about.html", "add-survey.html", "releases.html", "404.html")
 SURFACES = PAGES + ("engine/extract/_pages.py",)
 
 # What a second appearance needs in a stylesheet or its markup, by spelling.

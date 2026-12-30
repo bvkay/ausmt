@@ -558,7 +558,7 @@ def test_section_two_states_who_enables_ausmt():
 
 
 # HOW EVERY OUTBOUND ANCHOR TO AuScope OPENS, as ONE literal in ONE order. It is the spelling
-# tests/test_footer_regions.py holds on the footer anchors across six documents and the engine's
+# tests/test_footer_regions.py holds on the footer anchors across five documents and the engine's
 # emitter, the centre's name and the lock-up; section 2's link is About's third, and two spellings of
 # the same rule is how one of them silently loses half of it.
 NEW_TAB = 'target="_blank" rel="noopener noreferrer"'
@@ -729,7 +729,7 @@ def test_the_disabled_analytics_template_is_gone_from_every_shipped_page():
     """The block that carried these facts also carried a domain placeholder and a live script tag
     inside a comment. Both are gone, and neither may come back on any page the portal ships."""
     back = []
-    for name in ("index.html", "about.html", "add-survey.html", "releases.html", "brand.html", "404.html"):
+    for name in ("index.html", "about.html", "add-survey.html", "releases.html", "404.html"):
         text = (ABOUT.parent / name).read_text(encoding="utf-8")
         for marker in ("YOUR-DOMAIN", "YOUR-PLAUSIBLE-HOST", "plausible.io"):
             if marker in text:

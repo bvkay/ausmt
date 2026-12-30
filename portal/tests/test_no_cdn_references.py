@@ -39,8 +39,8 @@ def test_leaflet_and_jszip_assets_are_vendored():
 
 
 def test_vendor_files_present_and_nonempty():
-    # The libraries, then the AuScope brand kit's own PNGs: the white icon (the docs sidebar copy and
-    # the social card are made from it), the AuScope and NCRIS lock-up in colour, which every footer
+    # The libraries, then the AuScope brand kit's own PNGs: the white icon (the docs sidebar copy
+    # is made from it), the AuScope and NCRIS lock-up in colour, which every footer
     # without the big map draws and the link-preview cards crop, and in white, and the colour icon,
     # neither of which any surface draws. Their bytes are held in tests/test_header_geometry_parity.py, tests/test_footer_regions.py and
     # tests/test_map_watermark.py; what this inventory says is that the portal ships them at all.
