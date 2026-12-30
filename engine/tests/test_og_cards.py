@@ -1141,6 +1141,28 @@ def test_the_survey_map_draws_the_state_borders_as_dashes(tmp_path):
     assert 25 <= runs <= 35, f"490 px of a line dashed 9 on and 7 off holds about 31 dashes, not {runs}"
 
 
+def test_the_survey_map_draws_the_borders_brought_to_the_fine_coast(tmp_path, monkeypatch):
+    """Each outline module is handed a border of its own, on its own meridian, so the one drawn says
+    which module the card read, whatever either holds.
+
+    FAILS IF the card draws the schematic outline's borders, which stop short of the fine coast or
+    run past it."""
+    import _au_coast_fine as fine
+    import _au_outline as schematic
+    cardmod = _cards_module()
+    monkeypatch.setattr(fine, "BORDERS_FINE", (((133.0, -20.0), (133.0, -30.0)),))
+    monkeypatch.setattr(schematic, "BORDERS", (((135.0, -20.0), (135.0, -30.0)),))
+    pts = [(132.0, -25.0, "LPMT"), (136.0, -25.0, "LPMT")]
+    card = _survey_card(cardmod, tmp_path / "borders.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    # The rows above the inset, whose own outline is drawn in the borders' colour.
+    drawn = {}
+    for name, lon in (("fine", 133.0), ("schematic", 135.0)):
+        x = round(project(lon, -25.0)[0])
+        drawn[name] = _count(card, (x - 3, 70, x + 4, 370), (_COLOURS.line,))[_COLOURS.line]
+    assert drawn["fine"] > 100 and not drawn["schematic"], f"border pixels by module: {drawn}"
+
+
 @pytest.mark.parametrize("points", [
     [(144.7 + 0.2 * i, -40.8 - 0.18 * i, "LPMT") for i in range(16)],
     [(137.0, -34.0, "BBMT")],
@@ -1183,6 +1205,34 @@ def test_every_station_is_drawn_over_the_coast_in_its_data_types_colour(tmp_path
     assert _count(card, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
     dense = _survey_card(cardmod, tmp_path / "dense.png", pts * 6)
     assert not _count(dense, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
+
+
+@pytest.mark.parametrize("stations, radius, edged", [(60, 4, True), (200, 3, True), (201, 2.2, False)])
+def test_a_survey_dot_takes_an_edge_from_a_radius_of_three_pixels(tmp_path, monkeypatch, stations,
+                                                                  radius, edged):
+    """Every dot is read on its own, on a grid that keeps them apart: one of 3 pixels or more has the
+    edge colour around its own, and a smaller one is all its own colour.
+
+    FAILS IF the edge starts at another radius. The inset is left off, because it covers stations."""
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    assert cardmod._dot_radius(stations) == radius, "the counts here no longer stand either side of 3"
+    pts = [(132.0 + 0.25 * (i % 15), -23.0 - 0.25 * (i // 15), "GDS") for i in range(stations)]
+    card = _survey_card(cardmod, tmp_path / "dots.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    edges = []
+    for lon, lat, _ty in pts:
+        x, y = (round(v) for v in project(lon, lat))
+        assert px[x, y] == _type_ink("GDS"), f"the station at {(x, y)} is {px[x, y]}"
+        edges.append(sum(px[i, j] == _COLOURS.dot_edge
+                         for i in range(x - 6, x + 7) for j in range(y - 6, y + 7)))
+    if edged:
+        assert min(edges) >= 12, f"{edges.count(0)} of {stations} dots of radius {radius} have no edge"
+    else:
+        assert not any(edges), f"{stations - edges.count(0)} dots of radius {radius} have an edge"
 
 
 def _inset_corner(card):
