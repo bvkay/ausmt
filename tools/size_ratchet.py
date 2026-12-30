@@ -26,8 +26,10 @@ The baseline lists every item over its limit with its length. It holds one item 
 when it does, --update records the shorter length.
 
 --update never raises a number and never adds an item, except one that takes the place of a listed
-item at least as long (a rename or a move). To let an item grow, raise its number in the baseline
-by hand: the change then shows in the diff of the pull request, where it is a decision to review.
+item at least as long that is no longer in the tree (a rename or a move). A listed item that is
+still in the tree makes no room, however short it is now. To let an item grow, raise its number in
+the baseline by hand: the change then shows in the diff of the pull request, where it is a decision
+to review.
 
 Exit status: 0 clean, 1 a rule is broken, 2 a usage error or a file that cannot be measured.
 """
@@ -41,6 +43,7 @@ HERE = Path(__file__).resolve().parent
 
 LAYOUT = {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER}
 
+SH_NAME = re.compile(r"\s*(?:function\s+)?([\w:.-]+)")
 SH_START = re.compile(r"^\s*(?:function\s+[\w:.-]+|[\w:.-]+\s*\(\s*\))")
 SH_HEADER = re.compile(
     r"^(\s*)(?:function\s+([\w:.-]+)\s*(?:\(\s*\))?|([\w:.-]+)\s*\(\s*\))\s*([{(])?\s*(?:#.*)?$")
@@ -163,9 +166,9 @@ def measure_shell(text) -> tuple:
     """The filled lines of a shell script, and (name, code lines) for each function.
 
     A function closes at the first line that opens with its bracket at the indent of its header.
-    One written on a single line is within any limit and is left out. A quoted program or an inner
-    group can hold such a line too, and then the bracket that ends the function is left over. A
-    bracket that closes nothing is refused, because a function before it may be measured short.
+    A quoted program or an inner group can hold such a line too, and then the bracket that ends the
+    function is left over. A bracket that closes nothing is refused, because a function before it
+    may be measured short.
 
     Raises:
         Unmeasurable: The end of a function or of a here-document cannot be told.
@@ -188,7 +191,9 @@ def measure_shell(text) -> tuple:
                 if current["subshell"]:
                     subshells.append(current["closes"])
                 current = None
-        elif SH_START.match(line) and not (SH_ONE_LINE.match(line) and _open_braces(line) == 0):
+        elif SH_ONE_LINE.match(line) and _open_braces(line) == 0:
+            functions.append((SH_NAME.match(line)[1], 1))
+        elif SH_START.match(line):
             header = SH_HEADER.match(line)
             if not header:
                 raise Unmeasurable(f"line {number}: function header not understood")
@@ -239,11 +244,17 @@ def source_names(root) -> list:
     return sorted(n for n in names if Path(n).suffix in SUFFIXES)
 
 
-def measure_tree(root, excludes) -> tuple:
-    """Every item over its limit as {(kind, key): length}, the number of files read, and the faults."""
-    oversized, faults, read = {}, [], 0
+def measure_tree(root, excludes, listed) -> tuple:
+    """Every item over its limit, the listed items that are gone, the number of files read, and the faults.
+
+    The items are {(kind, key): length}. A listed item in an excluded file counts as still there,
+    because the file is not read.
+    """
+    oversized, gone, faults, read = {}, set(listed), [], 0
     for name in source_names(root):
+        gone.discard(("file", name))
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in excludes):
+            gone -= {item for item in gone if item[1].startswith(f"{name}::")}
             continue
         read += 1
         measure = {".py": measure_python, ".sh": measure_shell}.get(Path(name).suffix, measure_other)
@@ -257,12 +268,14 @@ def measure_tree(root, excludes) -> tuple:
         seen = {}
         for function, lines in functions:
             seen[function] = seen.get(function, 0) + 1
+            repeat = f"#{seen[function]}" if seen[function] > 1 else ""
+            item = "func", f"{name}::{function}{repeat}"
+            gone.discard(item)
             if lines > LIMITS["func"]:
-                repeat = f"#{seen[function]}" if seen[function] > 1 else ""
-                oversized["func", f"{name}::{function}{repeat}"] = lines
+                oversized[item] = lines
     if not read:
         faults.append(f"{root}: no source file found")
-    return oversized, read, faults
+    return oversized, gone, read, faults
 
 
 def read_baseline(path) -> tuple:
@@ -283,11 +296,11 @@ def read_baseline(path) -> tuple:
     return notes, excludes, items
 
 
-def compare(listed, actual) -> tuple:
+def compare(listed, actual, gone) -> tuple:
     """What --update must refuse, and what it settles, as one message an item.
 
-    A new item is a move when a listed item of its kind has gone and was at least as long. Longest
-    is matched with longest, so each departure accounts for one arrival at most.
+    A new item is a move when a listed item of its kind is gone from the tree and was at least as
+    long. Longest is matched with longest, so each departure accounts for one arrival at most.
     """
     refused, settled = [], []
     for (kind, key), length in actual.items():
@@ -297,19 +310,19 @@ def compare(listed, actual) -> tuple:
         elif length < recorded:
             settled.append(f"{kind} {key}: recorded {recorded}, measured {length}: it shrank; run --update")
     for kind, limit in LIMITS.items():
-        gone = sorted((n for item, n in listed.items() if item[0] == kind and item not in actual), reverse=True)
+        room = sorted((listed[item] for item in gone if item[0] == kind), reverse=True)
         new = sorted(((n, item[1]) for item, n in actual.items() if item[0] == kind and item not in listed),
                      reverse=True)
         for length, key in new:
             text = f"{kind} {key}: not recorded, measured {length}"
-            if gone and gone[0] >= length:
-                gone.pop(0)
+            if room and room[0] >= length:
+                room.pop(0)
                 settled.append(f"{text}: it takes the place of an item that has gone; run --update")
             else:
                 refused.append(f"{text}: over the limit of {limit}; shorten it or list it by hand")
-    for kind, key in set(listed) - set(actual):
-        settled.append(f"{kind} {key}: recorded {listed[kind, key]}, measured within the limit of "
-                       f"{LIMITS[kind]} or gone; run --update")
+    for item in set(listed) - set(actual):
+        state = "no longer in the tree" if item in gone else f"now within the limit of {LIMITS[item[0]]} or excluded"
+        settled.append(f"{item[0]} {item[1]}: recorded {listed[item]}, {state}; run --update")
     return sorted(refused), sorted(settled)
 
 
@@ -330,14 +343,14 @@ def main(argv=None) -> int:
 
     try:
         notes, excludes, listed = read_baseline(args.baseline)
-        actual, read, faults = measure_tree(args.root, excludes)
+        actual, gone, read, faults = measure_tree(args.root, excludes, listed)
     except (OSError, UnicodeDecodeError, Unmeasurable) as err:
         faults = [str(err)]
     if faults:
         print("\n".join(f"size ratchet: {fault}" for fault in faults), file=sys.stderr)
         return 2
 
-    refused, settled = compare(listed, actual)
+    refused, settled = compare(listed, actual, gone)
     problems = refused if args.update else refused + settled
     if problems:
         print("\n".join(f"size ratchet: {problem}" for problem in problems), file=sys.stderr)

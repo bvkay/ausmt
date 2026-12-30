@@ -135,6 +135,32 @@ class TheRule(SizeRatchetCase):
         self.list_items("func 120 a.py::old")
         self.assert_update_refused("a.py::new", "measured 101")
 
+    def test_a_listed_function_cut_to_within_its_limit_makes_no_room_for_a_new_one(self):
+        self.put("a.py", function(80, "old") + function(150, "new"))
+        self.list_items("func 160 a.py::old")
+        self.assert_run(1, says=["a.py::new: not recorded, measured 150: over the limit", "a.py::old: recorded 160"])
+        self.assert_update_refused("a.py::new", "measured 150")
+        self.put("a.py", function(80, "old"))
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), [])
+
+    def test_a_listed_shell_function_cut_to_one_line_makes_no_room_for_a_new_one(self):
+        self.put("a.sh", "old() { echo x; }\n" + shell_function(150, "new"))
+        self.list_items("func 160 a.sh::old")
+        self.assert_update_refused("a.sh::new", "measured 150")
+
+    def test_a_listed_file_cut_to_within_its_limit_makes_no_room_for_a_new_one(self):
+        self.put("old.js", "x();\n" * 1400)
+        self.put("new.js", "x();\n" * 1550)
+        self.list_items("file 1600 old.js")
+        self.assert_update_refused("new.js", "measured 1550")
+
+    def test_a_listed_item_in_an_excluded_file_makes_no_room_for_a_new_one(self):
+        self.put("vendor/a.py", function(120, "old"))
+        self.put("b.py", function(110, "new"))
+        self.list_items("func 120 vendor/a.py::old")
+        self.assert_update_refused("b.py::new", "measured 110")
+
     def test_a_file_that_has_gone_does_not_make_room_for_a_function(self):
         self.put("a.py", function(101))
         self.list_items("file 1600 old.js")

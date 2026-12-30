@@ -68,10 +68,11 @@ mkdocs build --strict -f docs/mkdocs.yml -d /tmp/docs-site  # needs docs/require
 The size check holds functions to 100 lines of code and files to 1,500 (test files have no file
 limit). Items already over a limit are listed in `tools/size-baseline.txt` at their recorded length
 and may only shrink. When one shrinks, moves or goes away the check fails until you run
-`python tools/size_ratchet.py --update` and commit the baseline. `--update` never raises a number: to
-let an item grow, edit its number in the baseline by hand. A raised number is a decision, and the diff
-of the pull request shows it to the reviewer. `python tools/size_ratchet.py --help` states what counts
-as a line.
+`python tools/size_ratchet.py --update` and commit the baseline. `--update` never raises a number,
+and it lists a new item only in place of one at least as long that is no longer in the tree (a rename
+or a move): cutting a listed item makes no room for another. To let an item grow, edit its number in
+the baseline by hand. A raised number is a decision, and the diff of the pull request shows it to the
+reviewer. `python tools/size_ratchet.py --help` states what counts as a line.
 
 Generated-file drift guards: `python contract/generate.py --check` and
 `python portal/tools/gen_config.py --check`.
