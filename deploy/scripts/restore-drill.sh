@@ -51,7 +51,7 @@ SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 record_verdict() {
   _v="$1"
   # A signal from here on must not separate the verdict from its record.
-  trap '' HUP INT TERM
+  trap '' HUP INT QUIT TERM
   _record="$BACKUPS_DIR/latest-drill.json"
   _tmp="$BACKUPS_DIR/.latest-drill.$$"
   case "$IS_LATEST" in
@@ -143,18 +143,22 @@ command -v "$sqlite_bin" >/dev/null 2>&1 || \
 # The copy holds submitter personal data, so every way out removes it. A signal must END the run: a
 # script that carried on would find its copy gone and record a failure for a snapshot nobody finished
 # checking. The signal traps are set before the copy exists, and `exit` in them runs the EXIT trap.
+# A trap runs under the redirections of the command it interrupts, so the line for the operator goes to
+# descriptor 3, a copy of the error output the run started with.
+exec 3>&2
 WORK=""
 cleanup() {
   [ -z "$WORK" ] || rm -rf "$WORK"
 }
 interrupted() {
-  trap '' HUP INT TERM
-  printf 'restore-drill: interrupted by a signal; no verdict was reached and none was recorded.\n' >&2
+  trap '' HUP INT QUIT TERM
+  printf 'restore-drill: interrupted by a signal; no verdict was reached and none was recorded.\n' >&3
   exit "$1"
 }
 trap cleanup EXIT
 trap 'interrupted 129' HUP
 trap 'interrupted 130' INT
+trap 'interrupted 131' QUIT
 trap 'interrupted 143' TERM
 # copy_failed: end the run for a copy that could not be made. Reading the whole database settles whose
 # fault it was, because a disk can refuse a file whose permissions allow the read.

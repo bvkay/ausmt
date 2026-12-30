@@ -1000,7 +1000,7 @@ restore would lose curator keys from). A zero exit + a sane eyeball report is th
 writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. The record is about the
 snapshot that `latest` names: a drill of any other snapshot prints its verdict and leaves the record
 alone. Two runs exit non-zero and record nothing, because the snapshot was not judged: one stopped by a
-signal, and one that cannot copy the DB into its scratch folder (`$TMPDIR`, else `/tmp`).
+signal (HUP, INT, QUIT or TERM), and one that cannot copy the DB into its scratch folder (`$TMPDIR`, else `/tmp`).
 
 When the drill cannot write the record it says so. The exit status then depends on how you ran it:
 

@@ -257,29 +257,47 @@ def _latest(snapshot: Path) -> None:
     (snapshot.parent / "latest.txt").write_text(snapshot.name + "\n", encoding="utf-8")
 
 
+# dash and bash differ in when a trap runs and what it inherits, and either may be the box's sh.
+_SHELLS = [_SH, *filter(None, [shutil.which("dash")])]
+
+# Each stage stands in for one command of the run that a signal can interrupt. The last one runs with
+# its error output sent to /dev/null by the shell itself.
+_STAGES = {"copy": None, "integrity-check": "integrity_check", "table-list": ".tables"}
+
+
+@pytest.mark.parametrize("shell", _SHELLS, ids=["sh", "dash"][:len(_SHELLS)])
+@pytest.mark.parametrize("stage", list(_STAGES))
 @pytest.mark.parametrize("whole_group", [True, False], ids=["group", "shell-only"])
-@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT],
                          ids=lambda s: s.name)
-def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_group):
+def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_group, stage, shell):
     """A terminal and systemd signal every process of the run; a plain kill reaches the shell alone.
 
-    FAILS IF the run carries on after the signal, exits 0, leaves its copy of the database behind,
-    or records a verdict for a snapshot it did not finish checking."""
+    FAILS IF the run carries on after the signal, exits by another status, does not say that it was
+    interrupted, leaves its copy of the database behind, or records a verdict for a snapshot it did not
+    finish checking."""
     snap = _snapshot(tmp_path, _good_db)
     _latest(snap)
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     started = tmp_path / "started"
+    pause = f': > "{started.as_posix()}"; sleep 1'
     slow = tmp_path / "slow_sqlite.sh"
-    slow.write_text(f'#!/bin/sh\n: > "{started.as_posix()}"\nsleep 1\nexec {_sqlite_shim(tmp_path)} "$@"\n',
-                    encoding="utf-8")
+    slow.write_text(f'#!/bin/sh\ncase "$2" in *"{_STAGES[stage] or "no such query"}"*) {pause} ;; esac\n'
+                    f'exec {_sqlite_shim(tmp_path)} "$@"\n', encoding="utf-8")
     env = dict(os.environ, AUSMT_BACKUP_SQLITE=f"sh {slow.as_posix()}", TMPDIR=str(scratch))
-    proc = subprocess.Popen([_SH, str(_SCRIPT), str(snap)], env=env, text=True,
+    if stage == "copy":
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        (bindir / "cp").write_text(f'#!/bin/sh\n"{shutil.which("cp")}" "$@"\n{pause}\n', encoding="utf-8")
+        (bindir / "cp").chmod(0o755)
+        env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+    proc = subprocess.Popen([shell, str(_SCRIPT), str(snap)], env=env, text=True,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
         deadline = time.monotonic() + 20
         while not started.exists():
-            assert time.monotonic() < deadline, "the drill never reached its first check"
+            assert time.monotonic() < deadline, f"the drill never reached the {stage} stage"
             time.sleep(0.02)
         assert list(scratch.iterdir()), "the drill must be holding its copy when the signal lands"
         if whole_group:
@@ -294,6 +312,7 @@ def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_gro
     assert not (snap.parent / "latest-drill.json").exists(), "an interrupted drill recorded a verdict"
     assert proc.returncode == 128 + signum, f"rc={proc.returncode}\n{out}\n{err}"
     assert "PASS" not in out and "FAIL" not in err, f"{out}\n{err}"
+    assert "interrupted by a signal" in err, f"{out}\n{err}"
     assert list(scratch.iterdir()) == [], "the copy of the database was left behind"
 
 
