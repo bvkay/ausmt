@@ -52,7 +52,7 @@ from chrome_contract import (FOOTER_CENTRE_MARKUP, FOOTER_LEFT, PHONE_BREAKPOINT
 ROOT = Path(__file__).resolve().parent.parent          # portal/
 INDEX = ROOT / "index.html"
 PAGES_PY = ROOT.parent / "engine" / "extract" / "_pages.py"
-PAGES = ("404.html", "about.html", "add-survey.html", "brand.html", "index.html", "releases.html")
+PAGES = ("404.html", "about.html", "add-survey.html", "index.html", "releases.html")
 
 # The controls the coarse-pointer block must lift to a 44px floor, by the selector the block names.
 # .seg button covers the Browse and Select control and the drawer's tabs; the Leaflet bar anchors

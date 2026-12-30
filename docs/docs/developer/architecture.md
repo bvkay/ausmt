@@ -82,6 +82,13 @@ Engine (`engine/extract/`):
 | `_edi_science.py` | per-station diagnostics (`SCI_COLUMNS`) |
 | `_coordaccess.py` | the coordinate-access mask seam and its per-station byte gate |
 | `_conventions.py` | the frame and sign-convention gates run at parse time |
+| `_pages.py` | the static survey, station, collection and hub pages, and which link-preview cards a build writes |
+| `_cards.py` | the link-preview cards: one PNG for each survey, collection and hub page and one for the site itself, drawn with Pillow |
+| `_mapgeom.py` | the geometry of the station maps `_pages.py` and `_cards.py` draw: WGS84 kilometres per degree, the station-grid fit, the fixed-extent projection, a coast cut to a window for stroking and for filling, its simplification, the box that covers the fewest stations |
+| `_au_outline.py` | the schematic outline of Australia every map of the whole continent draws; generated, with its twin `portal/vendor/au-outline.js` |
+| `_au_coast_fine.py` | the fine coastline and the fine state borders, for the maps that show one survey's stations; generated |
+| `_au_outline_build.py` | derives those three files from three pinned Natural Earth layers in one pass, checks that every border which reaches the sea ends at the fine coast, and with `--check` names each file that is stale |
+| `_mapstyle.py` | what those maps share in style: the data type colours, the collection member colours, the collections index map's width |
 | `_license_text.py` | licence primitives and the rights text shared by the build and the bundles |
 | `cache.py` | the incremental build cache (content-addressed, self-verifying entries) |
 | `compare_mth5.py` | a standalone EDI-versus-MTH5 ingestion comparison, run from CI |

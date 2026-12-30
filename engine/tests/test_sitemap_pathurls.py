@@ -107,11 +107,7 @@ def test_sitemap_advertises_surveys_and_collections_never_stations(tmp_path):
     for extra in (f"{BASE}surveys", f"{BASE}collections",
                   f"{BASE}about.html", f"{BASE}releases.html", f"{BASE}add-survey.html"):
         assert extra in locs, f"{extra} must be advertised: {locs}"
-    # brand.html is the one static page held OUT. It is an asset shelf reached from About by anyone
-    # who needs a logo file, and it declares its own robots noindex; advertising a page that tells
-    # the crawler not to index it asks for work the crawler must then throw away.
-    assert f"{BASE}brand.html" not in locs, \
-        f"brand.html declares noindex and must not be advertised: {locs}"
+    assert f"{BASE}brand.html" not in locs, f"the portal ships no brand page to advertise: {locs}"
     # One URL per entity + the base + the two hubs + the three static pages, nothing else silently
     # added (the count is the point: this pin is what catches a URL creeping in unreviewed).
     assert len(locs) == 1 + 2 + 2 + 1 + 3, locs

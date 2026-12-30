@@ -20,6 +20,7 @@ import math
 import os
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 LEVELS = {"PASS": 0, "WARNING": 1, "FAIL": 2}
@@ -91,6 +92,44 @@ RUN_ID_LOCAL_SUFFIX = r"-r\d{2}$"
 # Ids echoed into one report line. A 312-row store must not print itself into a message (the
 # overlong-identifier lesson in _check_station_ids: a report a human cannot read is not a report).
 RUN_IDS_REPORT_SAMPLE = 6
+# SETS OF OTHER PROCESSING: `other-processing.yaml` beside survey.yaml, one `other_processing` list.
+# Each entry names a folder transfer_functions/other_processing/<id>/edi/ of EDIs that are another
+# processing of stations this package already publishes. The build zips those files byte for byte
+# and renames each to the published station id its `stations` row gives, so the row is the only
+# record of which file belongs to which station: a file name and the label inside a file are the
+# processor's, and both repeat across stations. Every rule is fail-closed for that reason.
+OTHER_PROCESSING_FILE = "other-processing.yaml"
+OTHER_PROCESSING_DIR = "other_processing"
+OTHER_PROCESSING_ENTRY_KEYS = ("id", "label", "processed_by", "attribution", "files_written",
+                               "software", "source", "note", "formats", "stations")
+OTHER_PROCESSING_TEXT_KEYS = ("label", "processed_by", "attribution", "software", "note")
+OTHER_PROCESSING_SOURCE_KEYS = ("record", "item", "folder")
+OTHER_PROCESSING_SOURCE_REQUIRED = ("record", "folder")
+OTHER_PROCESSING_ID_RE = re.compile(r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+OTHER_PROCESSING_ID_MAX = 40
+OTHER_PROCESSING_LABEL_MAX = 80
+# The only format the build makes for a set. A set's files carry too little site metadata to be
+# rewritten as EMTF XML or MTH5 without inventing it.
+OTHER_PROCESSING_FORMATS = ("edi",)
+OTHER_PROCESSING_NOT_STATED = "not stated"
+OTHER_PROCESSING_DATE_RE = re.compile(r"\A\d{4}(?:-\d{2}(?:-\d{2})?)?\Z")
+# A set's bundle is named <slug>-processing-<set id>. Neither part may carry the word as one of its
+# hyphen-separated words, or the name would split two ways and two different surveys and sets could
+# name one file ("alpha" with set "processing-x", "alpha-processing" with set "x").
+OTHER_PROCESSING_RESERVED_WORD = "processing"
+# files_written is a date someone wrote files on. Outside these years it is a typing slip.
+OTHER_PROCESSING_EARLIEST_YEAR = 1950
+# A set file must sit at the station it is mapped to. Reprocessing does not move a site, so a file
+# further than this from its mapped station is mapped to the wrong one. Repeat occupations of one
+# site lie inside the limit together; position cannot separate those and the report says so.
+OTHER_PROCESSING_MAX_OFFSET_M = 10.0
+# Another published station this much nearer than the mapped one means the row names a neighbour.
+OTHER_PROCESSING_NEARER_MARGIN_M = 1.0
+# The station of a Phoenix remote-reference label, 'P=<station> R=<remote> (H)', and the characters
+# the build replaces in an id. Byte-identical to the engine's extract/_edi_catalog._PHX_DATAID and
+# extract/build_portal._UNSAFE_ID: see _published_id.
+PHOENIX_DATAID_RE = re.compile(r"\bP\s*=\s*(\S+)\s+R\s*=\s*([^\s()]+)", re.I)
+UNSAFE_ID_CHAR_RE = re.compile(r"[^A-Za-z0-9._-]")
 # The TIME-SERIES REGISTER: `ts-index.yaml` beside survey.yaml, one `ts_index` block mapping a
 # published station id to that station's verified archive files, one row per product level. It is
 # stored rather than derived because a remote urlPath does NOT follow from a station id (a survey's
@@ -968,6 +1007,569 @@ def _check_ts_index(doc, known_ids, r, *, authority_complete: bool) -> None:
                                   f"bytes well-formed")
 
 
+def _metres_between(a, b) -> float:
+    """Ground distance between two (lat, lon) pairs in degrees. Flat-earth with one length for a
+    degree, good to a few centimetres over the tens of metres this is used for."""
+    mid = math.radians((a[0] + b[0]) / 2)
+    return math.hypot((a[1] - b[1]) * math.cos(mid), a[0] - b[0]) * 111_320.0
+
+
+def _safe_id(text: str) -> str:
+    """The build's character rule for an id (engine extract/build_portal.safe_component): each
+    character outside the id charset replaced by '-', every '..' collapsed, leading dots and
+    hyphens dropped, and 'x' where nothing is left."""
+    out = UNSAFE_ID_CHAR_RE.sub("-", text.strip())
+    while ".." in out:
+        out = out.replace("..", "-")
+    return out.lstrip(".-") or "x"
+
+
+def _published_id(label: str) -> str:
+    """The station id the build publishes for a DATAID label: the station of a Phoenix
+    remote-reference label, else the label, under the character rule. Mirrors the build (engine
+    extract/_edi_catalog.parse_dataid, then safe_component), which joins a set row by this id and
+    never by the label as written. A file stem takes the character rule alone."""
+    m = PHOENIX_DATAID_RE.search(label)
+    return _safe_id(m.group(1) if m else label)
+
+
+def _publishable_station_id(value: str) -> bool:
+    """True for an id the build publishes unchanged: the id charset, at most MAX_STATION_ID_LEN
+    characters, no '..', no leading '.' or '-' (engine extract/_stationids.station_id_is_safe)."""
+    return bool(STATION_ID_RE.fullmatch(value)) and ".." not in value \
+        and value[0] not in ".-" and len(value) <= MAX_STATION_ID_LEN
+
+
+DATAID_LABEL_RE = re.compile(r"^DATAID\s*=\s*(.+?)\s*$", re.M | re.I)
+
+
+def _dataid_label(raw: str):
+    """The DATAID label the build names a published file by, from normalised text (engine
+    extract/_edi_catalog.grab): white space of any kind, a line break included, may sit beside
+    the "=", and the value is the rest of the line it starts on with its outer white space and
+    surrounding double quotes dropped. None where that reading finds no label. Kept apart from
+    _grab, which reads a value from its own line only."""
+    m = DATAID_LABEL_RE.search(raw)
+    return (m.group(1).strip().strip('"') if m else None) or None
+
+
+_DECORATION = str.maketrans("", "", "\"'[]")
+
+
+def _has_empty_head_dataid(lines) -> bool:
+    in_head = False
+    for line in lines:
+        if ">" in line and "head" in line.lower():
+            in_head = True
+        elif line.lstrip().startswith(">"):
+            in_head = False
+        elif in_head and "=" in line:
+            key, value = line.split("=", 1)
+            if (key.translate(_DECORATION).strip().lower() == "dataid"
+                    and not value.translate(_DECORATION).strip()):
+                return True
+    return False
+
+
+def _head_dataid_is_empty(raw: str) -> bool:
+    """True when a DATAID line of the >HEAD block of normalised text holds no visible value: nothing
+    but quotes, square brackets and white space after its "=". The build's reader refuses a file it
+    reads that way, and one it does not refuse the build names from the next line's text or as
+    "x", so both fail.
+
+    The test is made wide on purpose, to cover what the reader refuses (mt_metadata
+    Header.get_header_list, after the engine's conditioning of the DATAID line): a block opens at
+    every line holding ">" and "head" and runs to the next line that starts with ">"; quotes and
+    brackets are dropped from the line; and the text is tried as this validator reads an EDI, as
+    UTF-8, and as UTF-8 with a line at every line boundary, as the reader splits it. A value that
+    is white space in any of those readings, or is cut off by a line boundary the reader sees,
+    counts as none. It is not a proof that the reader reads the file: only a build is."""
+    as_utf8 = raw.encode("latin-1").decode("utf-8", "replace")
+    return any(_has_empty_head_dataid(lines)
+               for lines in (raw.split("\n"), as_utf8.split("\n"), as_utf8.splitlines()))
+
+
+def _published_stations(block, edis) -> tuple[set, dict, set, dict]:
+    """(ids, positions, shared, as_written) for the EDIs this package publishes, each named as
+    the build names it: the station_ids map value where one is declared, else _published_id of
+    the file's DATAID label (_dataid_label), else its stem under the character rule (_safe_id).
+
+    ids: every such id, with every station_ids map value. positions: {id: (lat, lon)} where the
+    file states both an id and a position; a file known only by its stem gives none. shared: the
+    ids more than one file resolves to, which name no single station, so the position kept for
+    one is whichever file came last. as_written: {DATAID as written: published id} where the two
+    differ, so a row written from the label can be told what the build calls that station."""
+    declared = _declared_station_ids(block)
+    ids, positions, seen, shared, as_written = set(declared.values()), {}, set(), set(), {}
+    for p in edis:
+        try:
+            raw = _norm(p.read_text(encoding="latin-1", errors="replace"))
+        except OSError:
+            continue
+        sid, from_stem = declared.get(p.name), False
+        if not sid:
+            label = _dataid_label(raw)
+            sid, from_stem = (_published_id(label) if label else _safe_id(p.stem)), not label
+            if label and sid != label:
+                as_written[label] = sid
+        sid = str(sid).strip()
+        ids.add(sid)
+        if sid in seen:
+            shared.add(sid)
+        seen.add(sid)
+        if from_stem:
+            continue
+        lat, lon = edi_coords(raw)
+        if lat is not None and lon is not None:
+            positions[sid] = (lat, lon)
+    return ids, positions, shared, as_written
+
+
+def _other_processing_date_ok(value) -> bool:
+    """A year, a year and month, or a full date, each a real calendar value."""
+    text = str(value).strip()
+    if not OTHER_PROCESSING_DATE_RE.match(text):
+        return False
+    full = text + "-01-01"[len(text) - 4:]
+    if not _iso_date_ok(full):
+        return False
+    from datetime import date as _date  # noqa: PLC0415
+    return OTHER_PROCESSING_EARLIEST_YEAR <= int(text[:4]) and _date.fromisoformat(full) <= _date.today()
+
+
+def _has_reserved_word(text) -> bool:
+    return OTHER_PROCESSING_RESERVED_WORD in str(text).split("-")
+
+
+def _plain_line(value) -> bool:
+    """True for text that prints on one line of a UTF-8 file.
+
+    It holds no control character, no line or paragraph separator and no lone surrogate, which
+    a YAML escape can state and no UTF-8 file can hold."""
+    return isinstance(value, str) and not any(unicodedata.category(c) in ("Cc", "Zl", "Zp", "Cs")
+                                              for c in value)
+
+
+def _named(value, limit: int = 60) -> str:
+    """A value as a message quotes it: short text and short scalars, else its type.
+
+    Printing a number of thousands of digits raises, and a list built from YAML aliases can
+    print as text of any size, so neither is ever turned into text."""
+    if isinstance(value, str):
+        return repr(value if len(value) <= limit else value[:limit] + "...")
+    if isinstance(value, list):
+        shown = ", ".join(_named(v, limit) if isinstance(v, str) else f"a {type(v).__name__}"
+                          for v in value[:5])
+        return f"[{shown}{', ...' if len(value) > 5 else ''}]"
+    kind = type(value).__name__
+    if value is None or isinstance(value, (bool, float)) \
+            or (isinstance(value, int) and value.bit_length() <= 64):
+        return f"{kind} ({value})"
+    return f"a {kind}"
+
+
+def _key_name(key) -> str:
+    """A mapping key as a message lists it: short text bare, else as _named gives it."""
+    return key if isinstance(key, str) and len(key) <= 60 else _named(key)
+
+
+def _load_yaml_refusing_duplicate_keys(path: Path):
+    """Parse a YAML file, raising where a mapping gives one key twice or merges another mapping
+    in. PyYAML keeps the last of two and says nothing, which for a stations map silently picks one
+    station out of two, and a merge key is a second way to state a key that is already there."""
+    import yaml  # noqa: PLC0415
+
+    class _Loader(yaml.SafeLoader):
+        pass
+
+    def _mapping(loader, node, deep=False):
+        seen = set()
+        for key_node, _value in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise yaml.constructor.ConstructorError(
+                    None, None, "a merge key (<<), which is not accepted: write every key out",
+                    key_node.start_mark)
+            key = loader.construct_object(key_node, deep=True)
+            try:
+                repeated = key in seen
+            except TypeError:
+                raise yaml.constructor.ConstructorError(
+                    None, None, "a mapping key that is itself a list or mapping", key_node.start_mark)
+            if repeated:
+                raise yaml.constructor.ConstructorError(
+                    None, None, f"duplicate key {key!r}", key_node.start_mark)
+            seen.add(key)
+        return yaml.SafeLoader.construct_mapping(loader, node, deep)
+
+    _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506
+
+
+def _is_set_member(name: str) -> bool:
+    """A set's file: lower-case .edi, not dot-named. One predicate for the folder listing, the
+    layout rule and the stations keys, so no file can be legal to one and invisible to another."""
+    return name.endswith(".edi") and not name.startswith(".") and len(name) > len(".edi")
+
+
+def _check_other_processing_entry(entry, idx, r) -> str | None:
+    """Shape rules for one entry. Returns its id when the id is usable as a folder name, so the
+    folder checks can still run on an entry with other faults."""
+    check, where = "other_processing", f"{OTHER_PROCESSING_FILE} entry {idx + 1}"
+    if not isinstance(entry, dict):
+        r.add("FAIL", check, f"{where} must be a mapping, got {type(entry).__name__}")
+        return None
+    unknown = sorted(_key_name(k) for k in entry if k not in OTHER_PROCESSING_ENTRY_KEYS)
+    if unknown:
+        r.add("FAIL", check, f"{where} has {len(unknown)} unknown key(s) ({_sample(unknown)}); "
+                             f"the keys are {list(OTHER_PROCESSING_ENTRY_KEYS)}")
+    # An empty formats list is answered by the formats rule, which says what the list must hold.
+    missing = [k for k in OTHER_PROCESSING_ENTRY_KEYS
+               if entry.get(k) in (None, "") or (k != "formats" and entry.get(k) in ([], {}))
+               or (isinstance(entry.get(k), str) and not entry.get(k).strip())]
+    if missing:
+        r.add("FAIL", check, f"{where} is missing required field(s) {missing}. Write "
+                             f"'{OTHER_PROCESSING_NOT_STATED}' where the files do not say, "
+                             f"never a guess and never a blank")
+    set_id = entry.get("id")
+    usable = None
+    if set_id not in (None, ""):
+        sid = set_id
+        if not isinstance(set_id, str):
+            r.add("FAIL", check, f"{where}: id must be quoted text, got {_named(set_id)}. "
+                                 f"Unquoted, YAML can read an id as a number, a date, a truth "
+                                 f"value or a list")
+        elif (not OTHER_PROCESSING_ID_RE.match(sid)
+                or len(sid) > OTHER_PROCESSING_ID_MAX or _has_reserved_word(sid)):
+            r.add("FAIL", check, f"{where}: id {sid[:60]!r} must be lowercase letters, digits and "
+                                 f"single hyphens, at most {OTHER_PROCESSING_ID_MAX} characters, "
+                                 f"and may not have '{OTHER_PROCESSING_RESERVED_WORD}' as one of "
+                                 f"its hyphen-separated words. It names the set's folder and its "
+                                 f"bundle, <slug>-processing-<id>")
+        else:
+            usable = sid
+    for key in OTHER_PROCESSING_TEXT_KEYS:
+        value = entry.get(key)
+        if value not in (None, "") and not isinstance(value, str):
+            r.add("FAIL", check, f"{where}: {key} must be text, got {type(value).__name__}")
+        elif isinstance(value, str) and not _plain_line(value.replace("\n", " ")
+                                                         if key in ("attribution", "note") else value):
+            r.add("FAIL", check, f"{where}: {key} carries a control character (a tab, or a line "
+                                 f"break in a one-line field) or a lone surrogate, which no "
+                                 f"UTF-8 file can hold. The page and the bundle print it as "
+                                 f"written")
+    label = entry.get("label")
+    if isinstance(label, str) and len(label) > OTHER_PROCESSING_LABEL_MAX:
+        r.add("FAIL", check, f"{where}: label is {len(label)} characters; the limit is "
+                             f"{OTHER_PROCESSING_LABEL_MAX}. Put detail in note")
+    written = entry.get("files_written")
+    if written not in (None, "") and not isinstance(written, str):
+        r.add("FAIL", check, f"{where}: files_written must be quoted text, got "
+                             f"{type(written).__name__}. Unquoted, YAML reads 2019 as a number "
+                             f"and 2019-03-20 as a date, and the build takes text only: write "
+                             f"files_written: \"2019-03-20\"")
+    elif isinstance(written, str) and not _plain_line(written):
+        r.add("FAIL", check, f"{where}: files_written carries a control character or a line "
+                             f"or paragraph separator, or a lone surrogate. The build reads the "
+                             f"value as written")
+    elif (isinstance(written, str) and written.strip()
+            and written.strip() != OTHER_PROCESSING_NOT_STATED
+            and not _other_processing_date_ok(written)):
+        r.add("FAIL", check, f"{where}: files_written {_named(written)} must be a real date written "
+                             f"as YYYY, YYYY-MM or YYYY-MM-DD, from "
+                             f"{OTHER_PROCESSING_EARLIEST_YEAR} to today, or "
+                             f"'{OTHER_PROCESSING_NOT_STATED}'")
+    source = entry.get("source")
+    if source not in (None, "", {}):
+        if not isinstance(source, dict):
+            r.add("FAIL", check, f"{where}: source must be a mapping with "
+                                 f"{list(OTHER_PROCESSING_SOURCE_KEYS)}, got {type(source).__name__}")
+        else:
+            bad = sorted(_key_name(k) for k in source if k not in OTHER_PROCESSING_SOURCE_KEYS)
+            if bad:
+                r.add("FAIL", check, f"{where}: source has {len(bad)} unknown key(s) "
+                                     f"({_sample(bad)}); the keys are "
+                                     f"{list(OTHER_PROCESSING_SOURCE_KEYS)}")
+            odd = [k for k in OTHER_PROCESSING_SOURCE_KEYS
+                   if source.get(k) not in (None, "") and not _plain_line(source.get(k))]
+            if odd:
+                r.add("FAIL", check, f"{where}: source {odd} must be one line of text. item is "
+                                     f"optional; leave it out when there is none")
+            if "item" in source and (not isinstance(source["item"], str)
+                                     or not source["item"].strip()):
+                r.add("FAIL", check, f"{where}: source item is given but says nothing. item is "
+                                     f"optional; leave the key out when there is none")
+            lacking = [k for k in OTHER_PROCESSING_SOURCE_REQUIRED
+                       if not isinstance(source.get(k), str) or not source.get(k).strip()]
+            if lacking:
+                r.add("FAIL", check, f"{where}: source is missing {lacking}. A set must say which "
+                                     f"record and which folder its files came from")
+            folder = source.get("folder")
+            if isinstance(folder, str) and folder.strip():
+                parts = folder.split("/")
+                if ("\\" in folder or folder.startswith("/") or ".." in parts or "." in parts
+                        or "" in parts):
+                    r.add("FAIL", check, f"{where}: source folder {_named(folder)} must be a relative "
+                                         f"path with '/' separators and no '.' or '..' segment: it is the folder "
+                                         f"inside the custodian's download, printed beside every "
+                                         f"file")
+    formats = entry.get("formats")
+    if formats is not None and (not isinstance(formats, list) or not formats
+                                or any(f not in OTHER_PROCESSING_FORMATS for f in formats)
+                                or len(set(formats)) != len(formats)):
+        r.add("FAIL", check, f"{where}: formats must be {list(OTHER_PROCESSING_FORMATS)}; a set is "
+                             f"offered as its EDI files only, got {_named(formats)}")
+    return usable
+
+
+def _check_other_processing(folder: Path, doc, positions, known_ids, r, *,
+                            shared_ids=frozenset(), as_written=None) -> None:
+    """Validate other-processing.yaml against the set folders and the stations this package
+    publishes.
+
+    `known_ids`, `positions`, `shared_ids` and `as_written` are _published_stations' four. A row
+    naming an id outside `known_ids` always FAILs: the build refuses the whole set for such a
+    row, so the WARNING run-ids.yaml gives under an incomplete authority would pass a set the
+    build cannot offer. Position is checked because it is the one fact a set file and its
+    station share that the processor did not choose.
+
+    The build refuses a set that breaks the layout or the entry rules, or holds a file its reader
+    cannot read, and then stops the deploy, so nothing the build is known to refuse may pass
+    here. The reader itself is not run: a file it refuses for a reason not checked below is found
+    by building the package."""
+    check = "other_processing"
+    as_written = as_written or {}
+
+    def noted() -> int:
+        return len([i for i in r.items if i["check"] == check and i["level"] != "PASS"])
+    root = folder / "transfer_functions" / OTHER_PROCESSING_DIR
+    if not _pyyaml_available():
+        r.add("FAIL", check, f"{OTHER_PROCESSING_FILE} requires PyYAML, which is not installed. "
+                             f"The fallback parser cannot be trusted with a list of mappings, and "
+                             f"a misread row renames one station's file as another's")
+        return
+    if not isinstance(doc, dict) or not isinstance(doc.get("other_processing"), list) \
+            or not doc.get("other_processing"):
+        r.add("FAIL", check, f"{OTHER_PROCESSING_FILE} must be a mapping carrying a non-empty "
+                             f"'other_processing' list of sets")
+        return
+    unknown_keys = sorted(_key_name(k) for k in doc if k != "other_processing")
+    if unknown_keys:
+        r.add("FAIL", check, f"{OTHER_PROCESSING_FILE} has {len(unknown_keys)} unknown key(s) "
+                             f"({_sample(unknown_keys)}); only 'other_processing' is read")
+    entries = doc["other_processing"]
+    ids, entry_failed = [], []
+    for i, e in enumerate(entries):
+        before = noted()
+        ids.append(_check_other_processing_entry(e, i, r))
+        entry_failed.append(noted() > before)
+    for sid in sorted({i for i in ids if i and ids.count(i) > 1}):
+        r.add("FAIL", check, f"{OTHER_PROCESSING_FILE} declares more than one set with the id "
+                             f"'{sid}'; two sets would write one folder and one bundle")
+    declared = {i for i in ids if i}
+    # A folder named by an entry whose id was refused: that entry's own FAIL names the fault.
+    refused = {e["id"] for e in entries
+               if isinstance(e, dict) and isinstance(e.get("id"), str)} - declared
+    # An id YAML read as another type no longer prints as its folder's name, so no folder can be
+    # told from that entry's own.
+    untyped = any(isinstance(e, dict) and e.get("id") not in (None, "")
+                  and not isinstance(e["id"], str) for e in entries)
+    # The folder holds one folder per declared set, each holding edi/ and nothing else, and edi/
+    # holds plain .edi files and nothing else: no placeholder, no link, no folder. A set whose
+    # folder holds anything else is not reported as passing.
+    faulty = set()
+    top = f"transfer_functions/{OTHER_PROCESSING_DIR}"
+    if root.is_symlink() or (root.exists() and not root.is_dir()):
+        r.add("FAIL", check, f"{top} must be a folder of this package, not a link or a file")
+    elif root.is_dir():
+        for child in sorted(root.iterdir()):
+            if ((child.name in refused or (untyped and child.name not in declared))
+                    and child.is_dir() and not child.is_symlink()):
+                continue
+            if child.is_symlink() or not child.is_dir() or child.name not in declared:
+                faulty.add(child.name)
+                r.add("FAIL", check, f"{top}/{child.name} is not the folder of a declared set. "
+                                     f"The layout is {OTHER_PROCESSING_DIR}/<set id>/edi/<file>.edi "
+                                     f"with one entry in {OTHER_PROCESSING_FILE} per set, and "
+                                     f"nothing else may sit here, a placeholder file or a link "
+                                     f"included")
+                continue
+            for inner in sorted(child.iterdir()):
+                if inner.name != "edi" or inner.is_symlink() or not inner.is_dir():
+                    faulty.add(child.name)
+                    r.add("FAIL", check, f"{top}/{child.name}/{inner.name} may not sit in a "
+                                         f"set's folder, which holds its edi/ folder (a real "
+                                         f"folder, not a link) and nothing else")
+                    continue
+                for f in sorted(inner.iterdir()):
+                    if f.is_symlink():
+                        fault = "is a link. A set's files are held in the package itself"
+                    elif not f.is_file():
+                        fault = "is a folder. A set's edi/ folder holds .edi files only"
+                    elif not _is_set_member(f.name):
+                        fault = ("is not a set file: the name ends in lower-case .edi and does "
+                                 "not start with a dot, and nothing else may sit here")
+                    else:
+                        continue
+                    faulty.add(child.name)
+                    r.add("FAIL", check, f"{top}/{child.name}/edi/{f.name} {fault}")
+    for idx, (entry, sid) in enumerate(zip(entries, ids)):
+        if not sid or ids.count(sid) > 1 or not isinstance(entry, dict):
+            continue
+        before = noted()
+        stations = entry.get("stations")
+        edi_dir = root / sid / "edi"
+        files = ({p.name: p for p in sorted(edi_dir.iterdir())
+                  if p.is_file() and _is_set_member(p.name)} if edi_dir.is_dir() else {})
+        if not files:
+            r.add("FAIL", check, f"set '{sid}' has no EDI under transfer_functions/"
+                                 f"{OTHER_PROCESSING_DIR}/{sid}/edi/")
+        if not isinstance(stations, dict):
+            if stations not in (None, "", [], {}):
+                r.add("FAIL", check, f"set '{sid}': stations must be a mapping of file name to "
+                                     f"published station id, got {type(stations).__name__}")
+            continue
+        rows = {}
+        for key, value in stations.items():
+            name = str(key)
+            if "/" in name or "\\" in name or not _is_set_member(name):
+                r.add("FAIL", check, f"set '{sid}': stations key '{name[:80]}' is not a bare file "
+                                     f"name ending in lower-case .edi. Keys name files directly "
+                                     f"in the set's edi/ folder, and a name may not start with a "
+                                     f"dot")
+                continue
+            if not _plain_line(name):
+                r.add("FAIL", check, f"set '{sid}': stations key {name[:80]!r} carries a control "
+                                     f"character or a line or paragraph separator, or a lone "
+                                     f"surrogate. A set file's name is printed on one line of the "
+                                     f"bundle's file list")
+                continue
+            if not isinstance(value, str) or not value.strip():
+                got = "" if value in (None, "") else f", got {type(value).__name__}"
+                r.add("FAIL", check, f"set '{sid}': stations['{name}'] must be a published "
+                                     f"station id written as text{got}. Quote an id made of "
+                                     f"digits")
+                continue
+            if value != value.strip():
+                r.add("FAIL", check, f"set '{sid}': stations['{name}'] has a space before or "
+                                     f"after the id '{value.strip()}'")
+                continue
+            if not _publishable_station_id(value):
+                made = as_written.get(value)
+                if made is None:
+                    hint = (" Where a published file carries this text as its label, give that "
+                            "file an id a row can name in station_ids")
+                elif made in shared_ids:
+                    hint = (f" A published file carries this text as its label, and more than "
+                            f"one published file resolves to '{made}'. Give each of them its "
+                            f"own id in station_ids")
+                else:
+                    hint = (f" A published file carries this text as its label; the build "
+                            f"publishes that station as '{made}'")
+                r.add("FAIL", check, f"set '{sid}': stations['{name}'] value '{value[:60]}' is "
+                                     f"not an id a set row can name. A row names a published id "
+                                     f"that holds letters, digits, '.', '_' and '-' only, is at "
+                                     f"most {MAX_STATION_ID_LEN} characters, has no '..' and "
+                                     f"starts with neither '.' nor '-'.{hint}")
+                continue
+            rows[name] = value
+        no_row = sorted(set(files) - set(stations if all(isinstance(k, str) for k in stations)
+                                         else map(str, stations)))
+        if no_row:
+            r.add("FAIL", check, f"set '{sid}': {len(no_row)} file(s) in the folder have no "
+                                 f"stations row ({_sample(no_row)}). A file without a row cannot "
+                                 f"be named for a station")
+        no_file = sorted(set(rows) - set(files))
+        if no_file:
+            r.add("FAIL", check, f"set '{sid}': {len(no_file)} stations row(s) name a file the "
+                                 f"folder does not hold ({_sample(no_file)})")
+        by_station = {}
+        for name, station in rows.items():
+            by_station.setdefault(station, []).append(name)
+        for station, names in sorted(by_station.items()):
+            if len(names) > 1:
+                r.add("FAIL", check, f"set '{sid}' maps {len(names)} files ({_sample(sorted(names))}) "
+                                     f"to the one station '{station}'; a set holds at most one "
+                                     f"file per station")
+        unknown = sorted(s for s in by_station if s not in known_ids)
+        near_shared = sorted(i for i in shared_ids
+                             if any(u.startswith(i + ".") for u in unknown))
+        if unknown:
+            r.add("FAIL", check,
+                  f"set '{sid}' names {len(unknown)} station(s) this package does not publish "
+                  f"({_sample(unknown)}). The published ids are the station_ids map values plus, "
+                  f"for each unmapped EDI, the id the build makes from its DATAID"
+                  + (f". More than one published file resolves to {_sample(near_shared)}; "
+                     f"the build publishes those files under variant ids a row cannot name, so "
+                     f"give each its own id in station_ids" if near_shared else ""))
+        shared, furthest = [], 0.0
+        for name in sorted(set(rows) & set(files)):
+            station = rows[name]
+            if station in shared_ids:
+                r.add("FAIL", check, f"set '{sid}': {name} is mapped to '{station}', an id more "
+                                     f"than one published file of this package carries, so the "
+                                     f"row does not name one station. Give each published file "
+                                     f"its own id in station_ids")
+                continue
+            try:
+                raw = _norm(files[name].read_text(encoding="latin-1", errors="replace"))
+            except OSError as e:
+                r.add("FAIL", check, f"set '{sid}': {name} cannot be read: {e}")
+                continue
+            if not re.search(r"^>FREQ", raw, re.M):
+                r.add("FAIL", check, f"set '{sid}': {name} has no >FREQ block, so it holds no "
+                                     f"response for the build to read")
+                continue
+            if _head_dataid_is_empty(raw):
+                r.add("FAIL", check, f"set '{sid}': {name} has a DATAID line with no visible "
+                                     f"value in its >HEAD block, or a value cut off by a control "
+                                     f"or line-separator character. The build's reader refuses a "
+                                     f"file it reads as having no label")
+                continue
+            lat, lon = edi_coords(raw)
+            if lat is None or lon is None:
+                r.add("FAIL", check, f"set '{sid}': {name} has no coordinates (LAT/LONG in HEAD, "
+                                     f"REFLAT/REFLONG in DEFINEMEAS, or LATITUDE/LONGITUDE in "
+                                     f"INFO), so it cannot be checked against station '{station}'")
+                continue
+            if station not in positions:
+                # An unpublished station is already reported above. A published one with no
+                # position leaves the row unchecked, and an unchecked row is not a close one.
+                if station in known_ids:
+                    r.add("FAIL", check, f"set '{sid}': {name} is mapped to '{station}', whose "
+                                         f"position this package's files do not give (no "
+                                         f"coordinates, or an id known only from a file name), "
+                                         f"so the row cannot be checked")
+                continue
+            here = (lat, lon)
+            d_mapped = _metres_between(here, positions[station])
+            others = sorted((_metres_between(here, pos), other) for other, pos in positions.items()
+                            if other != station)
+            if d_mapped > OTHER_PROCESSING_MAX_OFFSET_M:
+                near = f"; the nearest published station is '{others[0][1]}' at " \
+                       f"{others[0][0]:.1f} m" if others else ""
+                r.add("FAIL", check, f"set '{sid}': {name} lies {d_mapped:.1f} m from its mapped "
+                                     f"station '{station}'; the limit is "
+                                     f"{OTHER_PROCESSING_MAX_OFFSET_M:g} m{near}")
+                continue
+            if others and others[0][0] + OTHER_PROCESSING_NEARER_MARGIN_M < d_mapped:
+                r.add("FAIL", check, f"set '{sid}': {name} lies {d_mapped:.1f} m from its mapped "
+                                     f"station '{station}' but {others[0][0]:.1f} m from "
+                                     f"'{others[0][1]}'; the row names a neighbour")
+                continue
+            furthest = max(furthest, d_mapped)
+            if others and others[0][0] <= OTHER_PROCESSING_MAX_OFFSET_M:
+                shared.append(f"{name} near {others[0][1]}")
+        if noted() == before and sid not in faulty and not entry_failed[idx]:
+            r.add("PASS", check, f"set '{sid}': {len(rows)} file(s), each mapped to a published "
+                                 f"station no more than {furthest:.2f} m away (limit "
+                                 f"{OTHER_PROCESSING_MAX_OFFSET_M:g} m)")
+            if shared:
+                r.add("WARNING", check,
+                      f"set '{sid}': at {len(shared)} file(s) another published station also lies "
+                      f"within {OTHER_PROCESSING_MAX_OFFSET_M:g} m ({_sample(shared)}), so "
+                      f"position did not decide those rows. Confirm each against the values.")
+
+
 def _sample(values) -> str:
     """The first RUN_IDS_REPORT_SAMPLE values, comma-joined, with a count when there are more."""
     head = ", ".join(values[:RUN_IDS_REPORT_SAMPLE])
@@ -1427,6 +2029,9 @@ class Report:
         self.manifest = []
 
     def add(self, level, check, msg):
+        # A message can quote text read from a package. A lone surrogate cannot be written as
+        # UTF-8, so it is shown as an escape and the report can always be printed.
+        msg = str(msg).encode("utf-8", "backslashreplace").decode("utf-8")
         self.items.append({"level": level, "check": check, "message": msg})
 
     def worst(self):
@@ -2257,6 +2862,39 @@ def validate(folder: Path, *, allow_large=False, allow_mth5=False) -> Report:
     run_metadata_path = folder / RUN_METADATA_FILE
     if run_metadata_path.exists():
         _check_run_metadata(run_metadata_path, known, r, authority_complete=complete)
+    # Sets of other processing. The published-file checks above and below read
+    # transfer_functions/edi/ only and never see a set's folder.
+    other_path = folder / OTHER_PROCESSING_FILE
+    other_root = folder / "transfer_functions" / OTHER_PROCESSING_DIR
+    if other_root.parent.is_dir():
+        for child in sorted(other_root.parent.iterdir()):
+            if child.name != OTHER_PROCESSING_DIR and child.name.lower() == OTHER_PROCESSING_DIR:
+                r.add("FAIL", "other_processing",
+                      f"transfer_functions/{child.name}/ must be spelt {OTHER_PROCESSING_DIR}, in "
+                      f"lower case. The build reads that exact name, so on a disk that tells "
+                      f"case apart this folder is not read as the sets at all")
+    if other_path.exists():
+        try:
+            other_doc = (_load_yaml_refusing_duplicate_keys(other_path) if _pyyaml_available()
+                         else _load_yaml(other_path)) or {}
+        except Exception as e:
+            r.add("FAIL", "other_processing", f"{OTHER_PROCESSING_FILE} is not valid YAML: {e}")
+        else:
+            op_ids, positions, shared_ids, as_written = _published_stations(
+                meta.get("station_ids"), edis)
+            try:
+                _check_other_processing(folder, other_doc, positions, op_ids, r,
+                                        shared_ids=shared_ids, as_written=as_written)
+            except Exception as e:  # noqa: BLE001
+                # A value the checks cannot handle fails the package; it never ends the report.
+                r.add("FAIL", "other_processing",
+                      f"{OTHER_PROCESSING_FILE} could not be checked ({type(e).__name__})")
+    elif other_root.is_symlink() or (other_root.exists() and (not other_root.is_dir()
+                                                              or any(other_root.iterdir()))):
+        r.add("FAIL", "other_processing",
+              f"transfer_functions/{OTHER_PROCESSING_DIR}/ is not empty but "
+              f"{OTHER_PROCESSING_FILE} is missing. Nothing reads a set without its entry, and "
+              f"the build refuses a folder no entry declares, a placeholder file included")
     # The slug MUST equal the package folder name: the directory IS the slug, and every downstream
     # identifier/URL is au.<slug>.<station>. A divergence silently forks the survey's identity, so
     # this is a FAIL (the _template states the slug must equal the folder name).
@@ -2269,10 +2907,17 @@ def validate(folder: Path, *, allow_large=False, allow_mth5=False) -> Report:
         # Charset gate: the slug becomes `au.<slug>.<station>` in every id/URL. Anything outside
         # [a-z0-9-] would be silently rewritten by the pipeline's safe_component(), forking the survey's
         # identity between what the contributor declared and what the catalogue/portal publish. FAIL it.
-        if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", str(slug_val)):
+        # \Z, because `$` lets a final line feed through, and the build strips it.
+        if not re.match(r"\A[a-z0-9]+(-[a-z0-9]+)*\Z", str(slug_val)):
             r.add("FAIL", "metadata",
                   f"slug '{slug_val}' must be lowercase-hyphenated [a-z0-9-] (no spaces, dots, slashes, "
                   f"underscores or uppercase) — other characters fork the survey identity downstream")
+        if _has_reserved_word(slug_val):
+            r.add("FAIL", "metadata",
+                  f"slug '{slug_val}' has '{OTHER_PROCESSING_RESERVED_WORD}' as one of its "
+                  f"hyphen-separated words, which is reserved: a set of other processing is "
+                  f"bundled as <slug>-processing-<set id>, so this slug could name the same file "
+                  f"as another survey's set")
         # Length gate (see SLUG_MAX_LEN). Reported SEPARATELY from the charset gate: "too long" and
         # "wrong characters" are different mistakes with different fixes, and merging them sends a
         # curator hunting for a bad character that is not there.
@@ -2760,6 +3405,13 @@ def validate(folder: Path, *, allow_large=False, allow_mth5=False) -> Report:
             n_masked_tipper += 1
         if mask_impedance and _edi_impedance_is_real(raw):
             masked_impedance.append(p.name)
+        if _head_dataid_is_empty(raw):
+            n_parse_fail += 1
+            r.add("FAIL", "edi_parse",
+                  f"{p.name}: a DATAID line in the >HEAD block holds no visible value, or a value "
+                  f"cut off by a control or line-separator character, so the build cannot name "
+                  f"the station from it. Write the station's label there as plain text")
+            continue
         (lat, _lat_tier), (lon, _lon_tier) = edi_coords_resolved(raw)
         if lat is None or lon is None:
             n_parse_fail += 1

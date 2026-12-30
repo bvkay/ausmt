@@ -47,9 +47,9 @@ tests/test_header_geometry_parity.py.
 ```
 
 At 900px and narrower every surface that wears the chrome (this page, about.html, add-survey.html,
-brand.html, releases.html and the pages `engine/extract/_pages.py` emits) replaces the three zones
+releases.html and the pages `engine/extract/_pages.py` emits) replaces the three zones
 with one phone row: one rule block, `PHONE_HEADER` in `portal/tests/chrome_contract.py`, carried
-verbatim by all six and placed after the base rules it overrides. The row is 52px tall plus the top
+verbatim by all five and placed after the base rules it overrides. The row is 52px tall plus the top
 safe-area inset, with the AuScope mark and AusMT's name at left and the tabs at right as 44px
 targets; the tagline zone and the About control are hidden. The map page's Map tab is a button,
 and the block hides that button only while it carries `.active`, which `setView` in `main.js` gives it
@@ -783,7 +783,7 @@ was drawn there and no About link could be reached. `tests/test_footer_regions.p
 form; every other surface keeps the constant footer.
 
 **About in the static footers.** The phone header hides About on every surface, so each footer
-whose page carries About in its header (`add-survey.html`, `brand.html`, `releases.html`, every
+whose page carries About in its header (`add-survey.html`, `releases.html`, every
 page `engine/extract/_pages.py` emits and, for its Surveys and Collections views, `index.html`) ends its left zone with `<a class="fabout">` to the header
 link's own address. `.fabout{display:none}` hides it above 900px, and inside `@media
 (max-width:900px)` it is drawn inline, 18px after the MTCAT link (the footer's own column gap). The
@@ -791,7 +791,7 @@ About page marks its header link active and is the page the link would open, so 
 none; neither does the not-found page, whose header has no About. `FOOTER_ABOUT_RULES` in
 `portal/tests/chrome_contract.py` holds the rule pair, and `tests/test_footer_regions.py` and
 `engine/tests/test_index_pages.py` hold the markup. Measured in the same pane at 375 x 812, with the
-pages in a 375px frame: on `releases.html`, `brand.html`, `add-survey.html` and a page built from the
+pages in a 375px frame: on `releases.html`, `add-survey.html` and a page built from the
 engine's own header, footer and stylesheet, the link showed beside MTCAT JSON and hit-tested to
 itself, and the document stayed 375px wide; at 901px and 1024px it was not drawn, and the two-row
 footer stayed 57px tall at 800px, 900px, 901px and 1024px.
@@ -881,7 +881,7 @@ no line box of its own, so no descender gap opens under it.
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
+geometry and the two container states are stated once; tests/test_footer_regions.py holds all six
 surfaces identical, so an edit here that is not an edit there fails. The two .orglockup rules are
 shared with every surface whose footer draws the lock-up: 30px tall with the width following the
 artwork, and a negative block margin of 5.625px that makes the anchor's margin box one footer text
@@ -992,7 +992,7 @@ and each chip also carries its level as a word, so a level is never carried by c
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set is index.html's, character for character, where the zone geometry
-and the two container states are stated once; tests/test_footer_regions.py holds all seven surfaces
+and the two container states are stated once; tests/test_footer_regions.py holds all six surfaces
 identical. The two .orglockup rules are shared with every surface whose footer draws the lock-up:
 30px tall with the width following the artwork, and a negative block margin of 5.625px that makes
 the anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never sets
@@ -1305,13 +1305,19 @@ note). Email/ORCID ride as multipart fields into sqlite only, never into the pac
 #### slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator ...
 
 ```text
-slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator -
-gateway/tests/fixtures/vendored_validation/validate_survey.py:331, which admits lower-case
-alphanumerics in hyphen-separated groups and nothing else.
+slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator, the slug checks of validate() in
+gateway/tests/fixtures/vendored_validation/validate_survey.py (the charset gate, _has_reserved_word and
+SLUG_MAX_LEN), which admit lower-case alphanumerics in hyphen-separated groups, none of them the reserved
+word "processing".
 The slug becomes au.<slug>.<station> in every id/URL, so anything outside [a-z0-9-] (uppercase,
 spaces, underscores, dots, slashes, leading/trailing hyphens) is silently rewritten by the pipeline's
 safe_component() and forks the survey identity, a server-side hard FAIL. Mirroring it here catches
-the most common first-timer mistake before a wasted quarantine cycle. Keep in sync with that line.
+the most common first-timer mistake before a wasted quarantine cycle. Keep in sync with that rule.
+
+SLUG_RESERVED_WORD is refused as a whole word only: "alpha-processing" is refused and "alpha-reprocessing"
+is not. A set of other processing is bundled as <slug>-processing-<set id>, so a slug that carried the
+word could name the same file as another survey's set. The tests run the page and the vendored validator
+over one list of slugs and compare the answers.
 
 SLUG_MAX is the LENGTH half of the same rule. A slug longer than this survives validation and
 publication and then breaks the station-MTH5 tier HOURS later, at build time: the producer passes
@@ -1328,13 +1334,15 @@ mint one; the server-side validator carries the matching check for hand-edited p
 
 ```text
 deriveSlug: the project name -> the auto folder name shown in the slug chip. Capped at SLUG_MAX so
-the AUTO value is always submittable - a long project name ("AusLAMP EFTF Phase 1 - Northern
+the AUTO value never breaks the length rule - a long project name ("AusLAMP EFTF Phase 1 - Northern
 Territory and Queensland (Geoscience Australia)") otherwise derives a 54-character slug that passes
 every gate and then withholds every station MTH5 at build time, which is the case
 this cap exists to prevent. The cut lands on a HYPHEN BOUNDARY when one falls in the last third of
 the budget, so the result reads as whole words ("auslamp-eftf-phase-1-northern-territory") rather
 than a severed one ("auslamp-eftf-phase-1-northern-territor"); trailing hyphens are stripped after
-the cut so the output still satisfies slugValid's charset rule. Pure, and exported for the tests.
+the cut so the output still satisfies slugValid's charset rule. It does not remove the reserved word: a
+project name that holds "processing" derives a slug the field refuses, with the reason, and the submitter
+chooses another word. Pure, and exported for the tests.
 ```
 
 #### emtfxmlLooksReal: the browser-side anti-masquerade check for a ...
@@ -1347,15 +1355,17 @@ transfer function whatever it is named. Reads a bounded prefix only, like ediDat
 pre-submission check, not the authority: validate_survey.py in the pipeline decides.
 ```
 
-#### Slug charset gate, mirrors the authoritative server-side FAIL ...
+#### Slug gate, mirrors the authoritative server-side FAIL ...
 
 ```text
-Slug charset gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a
-malformed slug is caught HERE instead of after a full quarantine cycle. Only when a slug is present
-(the REQUIRED loop above already FAILs an empty slug; we do not double-report it).
-The two halves are reported SEPARATELY: "too long" and "wrong characters" are different mistakes
-with different fixes, and a single merged message sends the submitter hunting for a bad character
-that is not there.
+Slug gate, mirrors the authoritative server-side FAIL (the slug checks of validate() in
+validate_survey.py), so a slug it refuses is caught HERE instead of after a full quarantine cycle.
+Only when a slug is present (the REQUIRED loop above already FAILs an empty slug; we do not
+double-report it).
+The three rules are reported SEPARATELY: "too long", "wrong characters" and "carries the reserved word"
+are different mistakes with different fixes, and a single merged message sends the submitter hunting for
+a bad character that is not there. Length is checked first and hides the character rule; the reserved
+word is always reported.
 ```
 
 #### dates.issued is a PUBLICATION date (interface contract section 6): a ...
@@ -1512,7 +1522,8 @@ INJECTION GUARD: the date line is UNQUOTED, and this is a pure export callable w
 (a browser's <input type=date> constrains values; a scripted DOM does not). Anything that is not
 strictly \d{4}-\d{2}-\d{2} collapses to null, a value with an embedded newline would otherwise
 smuggle an injected YAML key into the generated file. Mirrors the validator's ISO-date rule
-(validate_survey.py:303-308, date.fromisoformat) the same way slugValid mirrors the slug rule.
+(the access.embargo_until check of validate() in validate_survey.py, date.fromisoformat) the
+same way slugValid mirrors the slug rule.
 ```
 
 #### QUOTED ISO string (validated shape / tsUTC-derived)
@@ -1683,15 +1694,15 @@ string are left untouched. wireConditionalDoiBlur only folds when a sibling type
 (a URL-typed identifier row keeps its URL, the URL is the value there).
 ```
 
-#### ----- slug: AUTO-DERIVED from the project name (charset-safe, so it ...
+#### ----- slug: AUTO-DERIVED from the project name (within the length and ...
 
 ```text
------ slug: AUTO-DERIVED from the project name (charset-safe, so it always passes slugValid), shown as
+----- slug: AUTO-DERIVED from the project name (within the length and charset rules of slugValid), shown as
 an editable chip. The derived value is a live convenience; the moment the submitter edits the slug
 themselves it stops tracking the name (slugTouched). Inline validation mirrors the authoritative
 validator FAIL so the most common first-timer mistake is caught at the field, not after a quarantine
 cycle. The blocking gate itself lives in validateSurvey (slugValid), this is just the field-level cue.
-deriveSlug lives in the pure-logic section above (beside slugValid, which it must always satisfy)
+deriveSlug lives in the pure-logic section above (beside slugValid, whose length and charset rules it must satisfy)
 so the node tests can exercise the SLUG_MAX cap directly.
 ```
 
@@ -2195,7 +2206,7 @@ PII-free
 
 URL/Handle/RAiD row: leave as-is
 
------ slug: AUTO-DERIVED from the project name (charset-safe, so it always passes slugValid), shown as an editable chip. The derived value is a live convenience; the moment the submitter edits the slug themselves it stops tracking the name (slugTouched). See docs: portal internals, add-survey.html.
+----- slug: AUTO-DERIVED from the project name (within the length and charset rules of slugValid), shown as an editable chip. The derived value is a live convenience; the moment the submitter edits the slug themselves it stops tracking the name (slugTouched). See docs: portal internals, add-survey.html.
 
 Slug-collision awareness: the derived slug can already match a PUBLISHED survey (e.g. "vulcan 2022" -> vulcan-2022, already served). See docs: portal internals, add-survey.html.
 
@@ -2338,7 +2349,7 @@ viewport. Character-identical on every surface wearing the chrome.
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
+geometry and the two container states are stated once; tests/test_footer_regions.py holds all six
 surfaces identical. The two .orglockup rules are shared with every surface whose footer draws the
 lock-up: 30px tall with the width following the artwork, and a negative block margin of 5.625px that
 makes the anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never
@@ -2371,59 +2382,6 @@ the footer carries no control, so the right zone is the AuScope and NCRIS lock-u
 kit's colour PNG linking AuScope in a new tab, at the bottom right of the page.
 ```
 
-## portal/brand.html
-
-#### Out of the search index and out of the sitemap: this page is an asset ...
-
-```text
-Out of the search index and out of the sitemap: this page is an asset shelf reached from About,
-and a brand page ranking beside the survey and collection pages would spend the site's own
-discovery surface on it. It stays crawlable on purpose, because a robots.txt Disallow would stop
-the crawler ever reading the noindex below.
-```
-
-#### flex-wrap is a term of the header's HEIGHT
-
-```text
-flex-wrap is a term of the header's HEIGHT: three 112px tabs must be free to stack on a narrow
-viewport. Character-identical on every surface wearing the chrome.
-```
-
-#### One footer, three regions: the MTCAT link LEFT, the AuScope ...
-
-```text
-One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
-NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
-surfaces identical, so an edit here that is not an edit there fails. The two .orglockup rules are
-shared with every surface whose footer draws the lock-up: 30px tall with the width following the
-artwork, and a negative block margin of 5.625px that makes the anchor's margin box one footer text
-line (12.5px at line-height 1.5), so the lock-up never sets a row's height and the sticky footer
-keeps the height its text gives it, 33.75px on one row and 56.5px on two. STICKY, not fixed: it
-keeps its own box in flow, so the last line of the page is never hidden under it, which is why body
-is a viewport-tall column and main takes its free space. Below 560px of viewport it would cover most
-of a phone screen, so it returns to flow, where the lock-up's stacked row adds one text line.
-```
-
-#### The AuScope mark, then AusMT's name set at the AuScope logo's proportions
-
-```text
-The AuScope mark, then AusMT's name set at the AuScope logo's proportions, the name linking the
-portal root; the tagline is the right zone's. The AusMT symbol this page offers for download is
-AusMT's product mark, carried by the documentation sidebar and the social card; the site's favicon
-and app icons carry the AuScope mark, and the page says so in its Mark section; every header opens
-with the same mark.
-```
-
-#### LEFT the MTCAT link, CENTRE the acknowledgement, RIGHT the lock-up
-
-```text
-LEFT the MTCAT link, CENTRE the acknowledgement, RIGHT the lock-up. The organisation's name is the
-acknowledgement's one link, and the line carries no copyright clause. The page has no status and
-the footer carries no control, so the right zone is the AuScope and NCRIS lock-up alone, the brand
-kit's colour PNG linking AuScope in a new tab, at the bottom right of the page.
-```
-
 ## portal/404.html
 
 #### One footer, three regions: the MTCAT link LEFT, the AuScope ...
@@ -2436,7 +2394,7 @@ too. The two .orglockup rules are shared with every surface whose footer draws t
 tall with the width following the artwork, and a negative block margin of 5.625px that makes the
 anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never sets a
 row's height and the sticky footer keeps the height its text gives it, 33.75px on one row and 56.5px
-on two. tests/test_footer_regions.py holds all seven surfaces identical.
+on two. tests/test_footer_regions.py holds all six surfaces identical.
 STICKY, not fixed: it keeps its own box in flow, so body is a viewport-tall column and the last line
 is never hidden under it; below 560px of viewport it returns to ordinary flow.
 ```
@@ -6142,7 +6100,7 @@ carry and a survey card cannot. The unit belongs to the caller's slot, not to th
 ---- collection member colours: the same ramp the static collection pages lay ------------------
 A collection is drawn twice, as the static page's scatter and as the SPA's collScatter, and a reader
 moving between them is entitled to find the same survey the same colour. This is the JS twin of
-engine/extract/_pages.py _member_colours; tests/collection_colours.test.js holds the two to the same
+engine/extract/_mapstyle.py _member_colours; tests/collection_colours.test.js holds the two to the same
 lists. The palette leads while it can, so the common case matches exactly.
 ```
 
@@ -6550,7 +6508,10 @@ script-src 'self', and a JS global avoids the async fetch dance.
 
 It is GENERATED by engine/extract/_au_outline_build.py, which emits the SAME GEOMETRY into
 engine/extract/_au_outline.py in the same pass; a test compares the two coordinate for coordinate so
-they cannot drift apart. Edit the build script, never either generated file.
+they cannot drift apart. Edit the build script, never a generated file.
+
+The same pass writes engine/extract/_au_coast_fine.py, a finer coastline for the engine's maps of one
+survey's stations; no page of the portal loads it.
 ```
 
 #### The format the mini-map expects

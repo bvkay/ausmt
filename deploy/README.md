@@ -256,10 +256,12 @@ the public sees then run on ausmt-serve, so the front-door step becomes the serv
 runs BEFORE the box pass: a route the table withdraws leaves the public edge before the data that
 stops naming it is published (the time-series rule above). The serve step pulls the portal and
 caddy images itself; `make up` alone would pull only a missing image. The one exception is a
-release whose portal reads a field the published data does not yet carry: its release note says
-so, and for that release the box pass runs first and the serve step after the publish has landed,
-because an edge that withdraws a route early is harmless and a page that asks for data that is not
-there yet is not.
+release whose portal reads a field, or names a file, that the published data does not yet carry (a
+file the build writes, such as the home card that the static portal pages name as their preview
+image): its release note says so, and for that release the box pass runs first and the serve step
+after the publish has landed, because an edge that withdraws a route early is harmless and a page
+that asks for data that is not there yet is not. The rule is stated under "Deploy order" in
+`docs/docs/developer/discoverability.md`.
 
 ```sh
 # 1. on ausmt-serve: fast-forward, pull both images, restart the portal, reload the front door
@@ -271,6 +273,24 @@ cd "$AUSMT_CODE_DIR" && git pull --ff-only && cd deploy && export AUSMT_DATA_DIR
   && make doctor && make doctor PROFILE=gateway
 # 3. optional, on the box: send the new build now rather than at the next reconcile pass
 make publish
+```
+
+For a release whose portal reads a field, or names a file, that the published data does not yet
+carry, the same commands run in this order, with a check that the public name answers for the file
+(here the home card) before the serve step:
+
+```sh
+# 1. on the box: the usual pass
+cd "$AUSMT_CODE_DIR" && git pull --ff-only && cd deploy && export AUSMT_DATA_DIR=/srv/ausmt \
+  && docker compose --profile jobs --profile gateway pull && docker compose -f compose.yaml up -d \
+  && docker compose -f compose.yaml --profile gateway up -d && make sync-surveys && make rebuild-data \
+  && make doctor && make doctor PROFILE=gateway
+# 2. required, on the box: send the new build, because the serve step waits for it
+make publish
+# 3. from anywhere: the named file answers 200 on the public name; go no further until it does
+curl -sS -o /dev/null -w '%{http_code}\n' -A ausmt-ops/1-manual https://ausmt.auscope.org.au/data/pages/og/home.png
+# 4. on ausmt-serve: fast-forward, pull both images, restart the portal, reload the front door
+sudo sh /srv/ausmt/code/deploy/nectar/provision-serve.sh && sudo ausmt-doctor-serve
 ```
 
 The serve doctor prints the running portal image's RepoDigest; the box's is
@@ -728,7 +748,7 @@ timeout covers "the box is gone".
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
 | Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
-| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is missing, stale, failed or holds no readable verdict. |
+| Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is older than `AUSMT_ALERT_DRILL_MAX_H` h (**192**, 8 days), or is missing, failed or holds no readable verdict. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
 
@@ -983,7 +1003,7 @@ launchctl print gui/$(id -u)/com.ausmt.backup-pull | grep -E 'state|last exit'  
 tail ~/Library/Logs/ausmt-backup-pull.log      # (whatever __LOG__ you set)
 ```
 
-#### Restore drill (run after the first backup, then periodically)
+#### Restore drill (run after the first backup, then weekly on a timer)
 
 `restore-drill.sh` proves a snapshot is restorable **without touching production**: it copies the DB to
 a scratch temp, runs `PRAGMA integrity_check`, asserts the schema-v2 `uploader_keys` table exists, and
@@ -994,10 +1014,45 @@ AUSMT_BACKUP_DIR=/srv/ausmt/backups deploy/scripts/restore-drill.sh          # d
 deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # or a specific snapshot
 ```
 
-**Failure criterion:** the drill **exits non-zero with a loud message** if the DB is missing, fails
-`integrity_check` (corrupt/torn snapshot), or is missing the `uploader_keys` table (a pre-v2 DB a
-restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". Run it
-once right after the first backup, and quarterly thereafter.
+**Failure criterion:** the drill **exits non-zero with a loud message** if the DB is missing, cannot be
+read, fails `integrity_check` (corrupt/torn snapshot), or is missing the `uploader_keys` table (a pre-v2 DB a
+restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". The drill
+writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. The record is about the
+snapshot that `latest` names: a drill of any other snapshot prints its verdict and leaves the record
+alone. The record goes to the backups folder that is configured (`AUSMT_BACKUP_DIR`, else
+`AUSMT_DATA_DIR`) or that holds the snapshot, never to another folder that only has a link called
+`latest`. Two runs exit non-zero and record nothing, because the snapshot was not judged: one stopped by a
+signal (HUP, INT, QUIT or TERM), and one that cannot copy the DB into its scratch folder (`$TMPDIR`, else `/tmp`).
+
+When the drill cannot write the record it says so. The exit status then depends on how you ran it:
+
+- **With no argument** the drill answers for the box, so it exits non-zero, even when every check passed.
+- **Given a snapshot** the drill answers for that snapshot, so it exits by the verdict of the checks
+  alone. The workbench restore below runs it this way: a sound snapshot can be restored on a box where the
+  backups folder cannot be written.
+
+**How often:** weekly, from `ausmt-drill.timer`. The alert wants a pass less than 8 days old
+(`AUSMT_ALERT_DRILL_MAX_H`, default 192 hours), so one drill run by hand quiets it for 8 days only.
+Install the timer once the first backup exists:
+
+```sh
+# 1. Copy both units.
+sudo cp deploy/systemd/ausmt-drill.{service,timer} /etc/systemd/system/
+# 2. Replace the placeholders in BOTH files with YOUR absolute paths, and set User= to the operator
+#    account that runs backup.sh. .env must define AUSMT_DATA_DIR.
+sudo sed -i \
+  -e 's#__DEPLOY_DIR__#/home/YOUR_OPERATOR_USER/ausmt-code/deploy#g' \
+  -e 's#__ENV_FILE__#/home/YOUR_OPERATOR_USER/ausmt-code/deploy/.env#g' \
+  /etc/systemd/system/ausmt-drill.service /etc/systemd/system/ausmt-drill.timer
+sudo sed -i 's#^User=ausmt#User=YOUR_OPERATOR_USER#' /etc/systemd/system/ausmt-drill.service
+sudo systemctl daemon-reload
+# 3. Run one drill now and read its verdict. Go on only when the journal shows PASS.
+sudo systemctl start ausmt-drill.service
+journalctl -u ausmt-drill.service -n 40 --no-pager
+# 4. Enable the TIMER only. Never enable the service: that would run a drill at every boot.
+sudo systemctl enable --now ausmt-drill.timer
+systemctl list-timers ausmt-drill.timer          # confirm the next run
+```
 
 #### Restore from the curator workbench
 

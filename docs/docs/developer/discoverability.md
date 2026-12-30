@@ -8,7 +8,7 @@ membership rule and the link-preview cards.
 
 | | |
 |---|---|
-| Normative artifact | `engine/extract/_pages.py` and the sitemap block of `engine/extract/build_portal.py` |
+| Normative artifact | `engine/extract/_pages.py`, `engine/extract/_cards.py` for the link-preview cards, `engine/extract/_mapgeom.py` and `engine/extract/_mapstyle.py` for the geometry and the data colours of the station maps on both, and the sitemap block of `engine/extract/build_portal.py` |
 | Static pages | `portal/*.html`, which the engine does not write |
 | Version | none declared; every surface here is additive |
 
@@ -176,13 +176,33 @@ colour of their own beyond the data. The panel is a `<rect class="mm-panel mm-ru
 `--coast-line`), the state borders and the zoom's coastline are `mm-line`, and the locator ring and
 the scale bar are `mm-note` and `mm-label` in `--muted`.
 
-The scale bar on the station-grid zoom measures east to west distance at the survey's mid latitude,
-at the same horizontal scale as the dots. It does not measure north to south distance, because the
-panel is fitted to the bounding box in degrees and its height is clamped. A survey too narrow for a
-1 km bar and its label to fit in the panel, about 1 km from east to west, carries no bar.
+Two outlines serve them, both derived from Natural Earth by `engine/extract/_au_outline_build.py`.
+Every map of the whole continent draws the schematic one (`engine/extract/_au_outline.py`, 1:50m,
+simplified): both Australia locators, the hub and collection maps, the collection, hub and home
+cards and the web app's own maps. Only the two maps that show one survey's stations draw the fine
+one (`engine/extract/_au_coast_fine.py`, 1:10m, unsimplified): the station-grid zoom, and the
+station map of the survey card, which is described under
+[What each card shows](#what-each-card-shows). The zoom cuts that coast to its panel, simplifies it
+at 0.3 of a drawn unit and draws it as lines, with no fill and no state borders. A test holds the
+coast of a Tasmanian survey to 12,000 bytes of its page.
+
+Each outline has state borders of its own. The schematic one's are a few straight lines stated in the
+script. The fine one's come from Natural Earth's 1:10m layer of state and province lines, every point
+kept, with the pieces of each border joined into one line. Every border that reaches the sea ends at
+the fine coast, and the script writes nothing when one does not. Only the survey card draws them.
+
+The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
+the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
+Away from it the east to west scale drifts: the error is at most 9 per cent, largest at the bottom
+edge of the panel, for any survey up to 8 degrees each way that ends no further south than 44 degrees.
+The panel is 230 units wide and as tall as the survey needs, from 90 to 320 units, and the
+survey is centred in it. The bar and its label sit on a backing in a bottom band that holds no
+station. A survey too small for a 1 km bar and its label to fit in the panel, under about 1 km east to
+west and 1.6 km north to south, carries no bar.
 
 Station marks keep their literal fills, because the ramp is a data encoding and not chrome: LPMT
-`#3F88C8`, BBMT `#FFC14F`, AMT `#9FCB5A` and GDS `#CE348A` (`_TYPE_COL`, byte for byte the portal's
+`#3F88C8`, BBMT `#FFC14F`, AMT `#9FCB5A` and GDS `#CE348A` (`_TYPE_COL` in
+`engine/extract/_mapstyle.py`, byte for byte the portal's
 `TYPE_COL` and the `--lpmt` to `--gds` tokens), and the collection member palette unchanged. Every
 mark sits in a `.mm-dots` group that strokes it in `--dot-edge`, which keeps the lighter hues
 legible on the light panel.
@@ -190,18 +210,29 @@ legible on the light panel.
 The collection map's corner mark is the AuScope mark, the file every header opens with, placed and
 sized as before.
 
-The link-preview cards are PNGs and read no stylesheet. They keep their navy ground, the one their
-white wordmark and tagline inks are chosen for, and the collection card's map states its own colours
-(`_MAP_PANEL`, `_MAP_PANEL_LINE`, `_COAST_FILL` and `_COAST_LINE`).
+The link-preview cards are PNGs and read no stylesheet, so `_pages.py` reads the tokens out of its own
+`:root` block and hands them to the card functions. `_CARD_TOKENS` in `engine/extract/_cards.py` says
+which token each part of a card is drawn in, and a token it names that the block does not declare
+stops the import. No card states a page colour of its own.
 
 ### Deploy order
 
-`/vendor/*` and `/src/*` are served from the portal image and the pages tree from the data volume,
-so the two can be a deploy apart. A pages tree that names a file the running image does not serve
-shows alt text in place of its images, so the portal image goes out first;
-`/vendor/auscope/auscope-mark.svg` (every header's mark and the collection map's corner mark) and
-`/vendor/auscope-ncris-colour.png` (every footer's lock-up) each answering 200 is the check before
-the pages tree is swapped.
+The portal image serves `/vendor/*`, `/src/*` and the static portal pages; the data volume serves
+the pages tree and the rest of the data build. The two are deployed apart, so one rule gives the
+order: whichever side names a file goes out after the side that serves it.
+
+- **The pages tree names a portal file: the portal image goes out first.** A pages tree that names a
+  `/vendor/*` or `/src/*` file the running image does not serve shows alt text in place of its
+  images. `/vendor/auscope/auscope-mark.svg` (every header's mark and the collection map's corner
+  mark) and `/vendor/auscope-ncris-colour.png` (every footer's lock-up) each answering 200 is the
+  check before the pages tree is swapped.
+- **The portal image names a file the build writes: a build that holds the file is published
+  first.** The static portal pages name `/data/pages/og/home.png`, and the image redirects
+  `/vendor/social-card.png` to it, so a build that holds the home card is published before an image
+  whose pages name it. `/data/pages/og/home.png` answering 200 is the check before the image is
+  deployed.
+- **A change needs both directions at once: it goes out as two releases**, each in the order its own
+  files need.
 
 ## Structured data, by page kind
 
@@ -270,12 +301,8 @@ its survey, so it is carried whole.
 * one URL per survey page and one per collection page,
 * the static portal pages `about.html`, `releases.html` and `add-survey.html`.
 
-Two exclusions are deliberate. Station pages are `noindex`, so they are reconciled from the served
-station documents instead of from the sitemap. `brand.html` is an asset shelf reached from About by
-anyone who needs a logo file; it declares its own `robots noindex`, and a sitemap entry for a page
-that refuses indexing asks the crawler for work it must then discard. `brand.html` is deliberately
-NOT disallowed in `robots.txt`, because blocking the crawl would stop the crawler ever reading the
-noindex.
+Station pages are left out on purpose: they are `noindex`, so they are reconciled from the served
+station documents instead of from the sitemap.
 
 Every non-root sitemap URL is reconciled against a document this build actually wrote
 (`_reconcile_pages_with_sitemap`), and any mismatch fails the build. An advertised 404 is a build
@@ -286,22 +313,21 @@ that the field is emitted only where it is true.
 
 ## Link-preview cards
 
-Four card families, all 1200 by 630 PNGs on one ground, all declared as `og:image` on the page they
-belong to. The ground is the root card artwork's own, so the families a link preview can land on read
-at one brightness rather than as several slightly different dark blues.
+Four card families, all 1200 by 630 PNGs, all drawn by the build on the page's own ground, `--bg`, and
+all declared as `og:image` on the page they belong to.
 
 | Card | Written to | Served at | Drawn by |
 |---|---|---|---|
 | survey | `pages/og/<slug>.png` | `/data/pages/og/<slug>.png` | `_og_card` |
 | collection | `pages/og/collections/<id>.png` | `/data/pages/og/collections/<id>.png` | `_og_collection_card` |
 | hub | `pages/og/surveys.png`, `pages/og/collections.png` | `/data/pages/og/surveys.png`, `/data/pages/og/collections.png` | `_og_hub_card` |
-| root | not generated per build | `/vendor/social-card.png` | `portal/tools/gen_social_card.py`, hand-run |
+| home | `pages/og/home.png` | `/data/pages/og/home.png` | `_og_home_card` |
 
 The collection cards take a subdirectory of their own: `pages/og/` is flat, and a collection id equal
 to a survey slug would otherwise overwrite that survey's card, silently and only for the pair that
-collided. The two hub cards share that flat tree by name, so a survey slugged `surveys` or
-`collections` is refused before the build writes anything: it would replace a hub's card, and the hub
-page would then advertise a survey.
+collided. The two hub cards and the home card share that flat tree by name, so a survey slugged
+`surveys`, `collections` or `home` is refused before the build writes anything: it would replace that
+card, and the pages that name it would then advertise a survey.
 
 The cards live in the data volume, which is served under `/data/*`. The `pages/` tree has no bare
 route of its own, so `{base}/data/pages/og/...` is the only URL at which a card is reachable; a
@@ -310,27 +336,41 @@ route of its own, so `{base}/data/pages/og/...` is the only URL at which a card 
 A page is handed its card URL only after the file is on disk. The survey pages used to derive the URL
 from "is Pillow importable", which is a claim about the environment rather than about the file, so a
 failed write shipped an `og:image` that resolved to nothing. A card that was drawn but not written
-now fails the build; a page with no card falls back to the root card.
+now fails the build. A page with no card of its own names the home card: that is every station page,
+and a collection whose members disclose no position.
 
 Pillow is required wherever the corpus has surveys, and the build refuses without it. Gated on
-importability alone the loss was silent: every card vanished, every page fell back to the root card
-and the build still returned 0, so the whole preview surface could regress into a deployment with
-nothing failing. A corpus with no surveys draws no card and builds without Pillow, which is what a
-machine that only needs the products needs.
+importability alone the loss was silent: every card vanished and the build still returned 0, so the
+whole preview surface could regress into a deployment with nothing failing. A corpus with no surveys
+builds without Pillow, which is what a machine that only needs the products needs. Its pages then leave
+out `og:image` and `twitter:image` and keep every other preview tag.
 
 ### What each card shows
 
 The survey card carries the survey's title, its station count and type, its region and years, its
-period band, a footprint panel of its stations and an Australia locator inset. The inset is
-composited at 70 per cent over the footprint it explains, so the stations it covers still show
-through it; only its centre marker, the one mark that says WHERE, is drawn at full strength. The
+period band, a map of its stations and an Australia locator inset.
+
+The station map draws the country the stations stand in: the sea, the land, the fine coastline and
+the state borders as dashes. The coast is cut to the panel, projected with the stations and simplified
+at half a pixel, then drawn at twice its size, resampled down and pasted through the panel's rounded
+frame, so nothing of it shows outside. A survey with no coast near it stands on land alone. The
+stations go on top, each in its data type's colour, with a thin `--dot-edge` outline where the dot's
+radius is 3 pixels or more. The state borders are the fine outline's, at the same 1:10m scale as the
+coast ([Maps](#maps)). They are a backdrop for placing stations and never a legal boundary.
+
+The inset sits in the corner of that map that covers the fewest stations; equal corners go to the
+bottom right, then the bottom left, the top right and the top left. It is composited at 92 per cent, so
+the stations it covers still show through it faintly; only its centre marker, the one mark that says
+WHERE, is drawn at full strength. A survey centred off the inset's map gets no inset. The
 footprint's kilometres are a number the survey PAGE carries: on a card they crowd out the period
 band a reader can actually use.
 
 The footprint panel is the same box on every survey card, and the station extent is fitted into it:
-one scale on both axes, so a traverse arrives as a traverse rather than stretched to fill the frame;
+one scale on both axes, in pixels per kilometre at the footprint's mid latitude, so a survey keeps its
+shape and a traverse arrives as a traverse rather than stretched to fill the frame;
 ten per cent of the panel kept clear on every side, so no station sits on the rule; and the whole
-extent centred on both axes. A panel fitted to its own data instead would change the card's
+extent centred on both axes. Stations with no extent at all, one of them or several in one place, are
+drawn at one pixel to the kilometre. A panel fitted to its own data instead would change the card's
 composition per survey, and an east-west traverse would collapse it to a strip against the top of
 the card with the rest of the frame left empty. What the fit optimises is the viewport and never the
 data: no station is moved, merged, thinned or dropped to make a footprint read better.
@@ -351,20 +391,22 @@ members has no end year to give, so its coverage runs to the present; a record t
 claim states its start alone, because a closed range needs an end year the record does not hold and
 the date it was last maintained is not one. A record carrying no start year gets no coverage line.
 
-The hub cards preview a catalogue rather than a place, so their artwork is the site's identity and
-not a map of data: the full pixelated Australia, DRAWN from the same coastline the brand mark is
-derived from on a lattice finer than the mark's, with the palette stops, the ramp positions, the
-clear fraction and the dot radius all read from `contract/brand.json` at draw time. Run at the mark's
-own grid the lattice reproduces that file's dot list cell for cell, which is what makes the card the
-same silhouette at a second resolution rather than a second silhouette; the mark stays the simplified
-figure that has to survive a browser tab. No vendored image is read: the engine image ships no portal
-tree, and a card that reached for one would go blank exactly where the corpus is served.
+The hub cards show what the catalogue holds: every published station on the schematic outline of the
+continent, each in its data type's colour, with the land on the card's own ground and no colour for the
+sea. The positions are the ones the hub page's own maps take, so a survey whose documents withhold
+them is drawn from the public discovery rows. A station past the drawing extent is left off rather than
+held to its edge, and one whose type is not among the four takes the fallback colour. The types are
+drawn in one fixed order, long-period and geomagnetic depth sounding stations last, so that the much
+larger audio and broadband sets do not cover them.
 
-A hub card's lines are its title, the tagline the brand file declares, and the counts this build
-computed, summed from the same rows the hub page renders from. A corpus that grows renders its own
-numbers, and the artwork is drawn large and resampled down so the dots are round rather than stepped,
-which is also what makes these the heaviest cards the build writes: they carry a declared byte budget
-for that reason.
+A hub card's lines are its title, two declared lines (`_HUB_CARD_LINES` in
+`engine/extract/_cards.py`: the site's tagline on the surveys hub, what a collection is on the other)
+and the counts this build computed, summed from the same rows the hub page renders from. A corpus
+that grows renders its own numbers.
+
+The map is drawn at twice its size and averaged down, so the dots are round rather than stepped. That
+also makes the hub cards and the home card the heaviest the build writes. They carry a declared budget
+of 300 KB, held by a test that draws each over 16,000 made-up stations.
 
 ### The text column
 
@@ -385,16 +427,11 @@ leaves at the same air it keeps against the card's own edge.
 
 ### The left column
 
-Every generated card carries one column on the text margin, top to bottom: the AusMT lockup, the
-kind label, the title and its facts, the address, the AuScope lockup. The root card carries no
-lockup of its own: its artwork IS the mark, at full size.
+Every card but the home card carries one column on the text margin, top to bottom: the wordmark, the
+kind label, the title and its facts, the address, the AuScope lockup.
 
-The AusMT lockup is the mark with the word beside it. The word's size, its gap from the mark and its
-ink are read from `contract/brand.json` at draw time and scaled by the mark's height, so the lockup
-on a card and the lockup on every other surface are one set of proportions rather than two that
-happen to agree; no number of the lockup's is restated in the emitter. `contract/` is a sibling of
-`engine/` and the engine image ships it, so the read resolves in the image as well as in a source
-tree.
+The wordmark is the site name as type alone, with no mark beside it: "Aus" in Inter Bold and "MT" in
+the library's regular face, on one cap line, in the heading colour.
 
 The kind label names what the reader has landed on before the title does: tracked caps in a muted
 ink, saying SURVEY, COLLECTION, or the plural a hub carries. The card emitters take that word as an
@@ -416,70 +453,60 @@ after the title's whole ladder has run out does the block's type give, which is 
 still fits everything on the card. The title and the block are therefore chosen together, and the
 last step of both ladders holds the most a card can carry, so the walk always has an answer.
 
-The engine draws the mark from a small pinned derivative,
-`portal/vendor/brand/ausmt-mark-168.png`, emitted by `gen_brand.py` from the same lattice as every
-other brand export and gated by `gen_brand.py --check`. It exists because the engine image ships no
-portal tree and so must carry its own copy of whatever it draws with; the 1024 px mark would put a
-third of a megabyte in that image to be shown at a fraction of the size. 168 is a whole multiple of
-the height the card draws at, so the resample is a clean box rather than an arbitrary ratio.
-
 ### The address and the AuScope lockup
 
 The address `ausmt.auscope.org.au` closes the block on a line of its own, on the card's text margin,
-in the coral accent read from `contract/brand.json`. It carries no mark beside it: the column
-already opens with one lockup and closes with another, and a third mark on that line reads as a logo
-with a caption.
+in the heading colour, with no mark beside it.
 
-The AuScope lockup is last, on the same margin, keeping a declared clear space against the card's
-bottom edge so the column ends on one line across every family whatever the block above it does. It
-is the AuScope half of `portal/vendor/auscope-ncris-white.png`, cut at column 1200 of that 1919 by
-325 image and trimmed to its alpha bbox: the columns to the right carry a second organisation's mark
-and a descriptor line that is unreadable at card height, and the site footer already carries the full
-lock-up. It is drawn no taller than the AusMT mark above it, which is how the acknowledgement is kept
-from outweighing the resource identity it acknowledges. The site's chrome draws the colour twin of
-that PNG, `portal/vendor/auscope-ncris-colour.png`, on its light ground; the white file ships for
-the cards alone.
+The AuScope logo with its name is last, in colour, on the same margin, keeping a declared clear space
+against the card's bottom edge so the column ends on one line across every family whatever the block
+above it does. It is the only logo on a card and it appears once. It is the AuScope half of
+`portal/vendor/auscope-ncris-colour.png`, cut at column 1200 of that 1919 by 325 image and trimmed to
+its alpha bbox: the columns to the right carry a second organisation's mark and a descriptor line that
+is unreadable at card height, and the site footer already carries the full lock-up.
 
-The address is set in Inter Bold on all three families. The root card's artwork is set in that face,
-so the generated cards adopting it is what makes the three addresses one line rather than three that
-happen to say the same thing; the rest of a generated card's type stays in Pillow's bundled face,
-which ships with the library and so cannot go missing.
+The address, the kind label and the first part of the wordmark are set in Inter Bold. The rest of a
+generated card's type is in Pillow's bundled face, which ships with the library and so cannot go
+missing.
 
-The engine ships its own copy of everything it draws with, beside the emitter and pinned against the
-portal's copy in tests: `engine/extract/_auscope_lockup.png` against the crop of
-`portal/vendor/auscope-ncris-white.png` described above, `engine/extract/_ausmt_mark.png` against
-`portal/vendor/brand/ausmt-mark-168.png`, and `engine/extract/_inter_bold.ttf` against
-`portal/tools/brand_font/Inter-Bold.ttf`, whose Open Font Licence ships beside it. The lockup's pin
-compares DECODED pixels, because a re-encoded crop's bytes move between Pillow builds while its
-picture does not; the other two are byte pins on files nothing re-encodes. The engine image carries
-no portal tree, so an emitter that reached across to the portal would draw an unsigned card in
-exactly the environment that serves the corpus. These four files are listed under
-`[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the engine
-editable everywhere it runs, so the list declares the intent rather than repairing a live break, but
-a card asset added beside the emitter belongs on it.
+The engine ships everything it draws with beside the emitter. `engine/extract/_auscope_lockup.png` is
+pinned against the crop of `portal/vendor/auscope-ncris-colour.png` described above, by DECODED pixels,
+because a re-encoded crop's bytes move between Pillow builds while its picture does not.
+`engine/extract/_inter_bold.ttf` is the only copy in the repository; its source, digest and licence are
+recorded in `engine/extract/_inter_bold_PROVENANCE.md`, and a test holds the record to the bytes. The
+engine image carries no portal tree, so an emitter that reached across to the portal would draw an
+unsigned card in exactly the environment that serves the corpus. Both, and the font's licence, are
+listed under `[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the
+engine editable everywhere it runs, so the list declares the intent rather than repairing a live
+break, but a card asset added beside the emitter belongs on it.
 
-### The root card is a composite, not a render
+### The home card
 
-`portal/vendor/social-card.png` is hand-made artwork. Nothing in this repository draws its
-dot-Australia, so the signature row could not be changed by re-rendering the card.
-`portal/tools/gen_social_card.py` clears the one band the address occupies, sets the address again
-in the artwork's own face at the size the design asks for, and composites the mark onto the text
-margin beside it; the untouched artwork ships beside the card as
-`portal/vendor/social-card-source.png` and is what `gen_brand.py` records as the palette's source.
+The home card previews the site itself, for the portal's own pages and for every page of the build
+that has no card of its own. Its column is the wordmark set large, the site's tagline on the lines
+the surveys hub card declares, three lines saying what the site is for (`_HOME_CARD_LINES`), the
+address and the AuScope lockup. It has no kind label and no counts. Beside it is the hub cards' map,
+drawn by the same function in a larger box, so the picture follows the catalogue. The column's width
+is declared, and it ends before the west edge of the map's extent, which is where the map can first
+carry ink.
 
-The tool verifies its assumptions before it writes: it refuses if the band it is about to clear
-carries anything but address ink, or if the row it is about to draw would not fit inside that band.
-It is hand-run and deliberately not wired into `gen_brand.py --check`, which compares pixels exactly; a
-resampled paste is the one artefact whose bytes could legitimately move under a Pillow upgrade with
-no brand decision behind it. `portal/tests/test_social_card.py` holds it with the same
-tolerance-based geometry pins the generated cards answer to, and runs
-`gen_social_card.py --check` so the committed card and its generator cannot drift apart in silence.
+The build draws it after the last survey page, because it needs every survey's stations, and before the
+station and collection pages, because they may name it.
+
+Links already shared, and pages still in a cache, name `/vendor/social-card.png` as the site's
+preview image. No file is served there, so both listeners of the portal image answer it with a 301 to
+`/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). That image runs on the box and on the
+serving host, so the public edge answers with the redirect too. The portal image and the data build are
+deployed apart: until a build that holds the home card is published, both addresses end at a 404,
+and a shared link shows its title and description with no picture. [Deploy order](#deploy-order)
+says which of the two goes out first.
 
 ## Static portal pages
 
-`portal/*.html` are shipped, not generated. `index.html`, `about.html`, `releases.html` and
-`add-survey.html` each carry a canonical, a meta description and the Open Graph set; `brand.html`
-carries a canonical, a description and `robots noindex`.
+`portal/*.html` are shipped, not generated, and all of them that preview name the home card, by its
+absolute address `https://ausmt.auscope.org.au/data/pages/og/home.png`; `index.html` names it as its
+`twitter:image` too. `index.html`, `about.html`, `releases.html` and `add-survey.html` each carry a
+canonical, a meta description and the Open Graph set.
 
 Descriptions are the page's own lede, word for word, and `og:title` is the page's own `<title>`. An
 invented summary is a second wording of the page that nobody maintains and that drifts the first time
@@ -502,7 +529,7 @@ home page, so a change to an icon replaces the bytes at the same path. No web ma
 pinned-tab mask icon ship. `portal/tests/test_favicon_and_app_icons.py` holds the block on every
 static page and in the engine's page shell.
 
-The icons are the AuScope mark, Royal Blue with its lighter swoosh, not the AusMT mark
+The icons are the AuScope mark, Royal Blue with its lighter swoosh
 (Owner ruling 2026-10-12). `portal/tools/gen_auscope_icons.py` renders all five files from
 `portal/vendor/auscope/auscope-mark.svg` and from nothing else. That file is derived from the
 AuScope brand kit's own vector icon, with the fills the kit states, `#272472` and `#A7A2C5`
@@ -531,8 +558,6 @@ bytes (`@iconAssets` in `deploy/docker/caddy/Caddyfile`, which names `/vendor/fa
 `/vendor/auscope/icon-*.png` and excludes them from the thirty-day `vendor/` cache). A replaced mark
 reaches a home screen on its next fetch instead of a month later.
 
-The AusMT mark stays the product mark. `portal/tools/gen_brand.py` writes every AusMT export
-under `portal/vendor/brand/`, held by `gen_brand.py --check` in CI; the brand page offers them and
-the link-preview cards carry the mark. Its three app icons (`ausmt-icon-180.png`, `-192.png` and
-`-512.png`, the mark on a navy disc) remain brand-kit files for anyone placing the AusMT mark on a
-tile, and no page links them.
+AusMT has no drawn mark of its own. On the pages, the documentation site and the link-preview cards
+its name is set as type, and `portal/tests/test_retired_brand.py` holds the earlier logo files, their
+page and their generators out of the tree.

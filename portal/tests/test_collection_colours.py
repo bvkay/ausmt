@@ -1,6 +1,6 @@
 """Collection member colours, pinned on BOTH sides of the pair they are supposed to keep together.
 
-A collection is drawn twice - as the static collection page's scatter (engine/extract/_pages.py
+A collection is drawn twice - as the static collection page's scatter (engine/extract/_mapstyle.py
 _member_colours) and as the SPA's collScatter (portal/src/state.js memberColours) - and a reader moving
 between them is entitled to find the same survey the same colour. Past the shared eight-entry palette both
 stop cycling (which gave two surveys one colour and made the legend useless) and lay the same evenly spaced
@@ -8,20 +8,19 @@ hue ramp.
 
 TWO TESTS, ONE PAIR OF VECTORS. The first runs the Node driver, which carries the expected lists as
 literals on the JS side. The second runs the ENGINE's own rule against the SAME literals. Without the
-second, the parity was one-sided: editing _pages.py's ramp constants (the 0.62 / 0.46 lightness bands, the
+second, the parity was one-sided: editing _mapstyle.py's ramp constants (the 0.62 / 0.46 lightness bands, the
 0.58 saturation, the i/n hue step or the rounding) left both suites green while the two surfaces diverged,
 because the engine's own test asserts only that fourteen members get fourteen DISTINCT colours and that the
 result is deterministic - never a hex value. That is the exact defect this parity exists to remove.
 
 WHY THE ENGINE HALF LIVES HERE rather than in engine/tests. Same reason test_type_palette_separability.py
-carries the _TYPE_COL parity: portal-ci runs on portal/** AND on engine/extract/_pages.py (see
+carries the _TYPE_COL parity: portal-ci runs on portal/** AND on engine/extract/_mapstyle.py (see
 .github/workflows/portal-ci.yml), so a change to either half fires this module.
 The engine workflow triggers on engine/** alone and cannot see a state.js edit.
 
-The rule is EXECUTED, not re-implemented: the two definitions are lifted out of _pages.py's source text and
-run, so a constant edited there changes what this test computes. _pages.py cannot simply be imported - it
-sibling-imports _au_outline and _stationcheck, which need the engine's own path set up - and re-typing the
-ramp in this file would only pin a third copy of it.
+The rule is EXECUTED, not re-implemented: the two definitions are lifted out of _mapstyle.py's source text
+and run, so a constant edited there changes what this test computes. Re-typing the ramp in this file would
+only pin a third copy of it.
 
 Skips the Node half if Node is unavailable (CI installs Node - see .github/workflows/portal-ci.yml)."""
 import colorsys
@@ -34,7 +33,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST_JS = Path(__file__).resolve().parent / "collection_colours.test.js"
-PAGES_PY = ROOT.parent / "engine" / "extract" / "_pages.py"
+MAPSTYLE_PY = ROOT.parent / "engine" / "extract" / "_mapstyle.py"
 
 # The three member counts the contract names: 8 is the last count the shared palette covers, 9 is the first
 # that must fall through to the ramp, 14 is a real AusLAMP-scale collection. These are the SAME literals
@@ -49,14 +48,14 @@ EXPECTED = {
 
 
 def _engine_member_colours():
-    """The engine's own _member_colours, executed from _pages.py's source text."""
-    src = PAGES_PY.read_text(encoding="utf-8")
+    """The engine's own _member_colours, executed from _mapstyle.py's source text."""
+    src = MAPSTYLE_PY.read_text(encoding="utf-8")
     pal = re.search(r"^_COLL_PAL\s*=\s*\(.*?\)$", src, re.M)
-    assert pal, "engine/extract/_pages.py must define `_COLL_PAL = (...)` on one line"
+    assert pal, "engine/extract/_mapstyle.py must define `_COLL_PAL = (...)` on one line"
     fn = re.search(r"^def _member_colours\(n\):\n(?:[ \t].*\n|\n)*", src, re.M)
-    assert fn, "engine/extract/_pages.py must define `def _member_colours(n):`"
+    assert fn, "engine/extract/_mapstyle.py must define `def _member_colours(n):`"
     ns = {"colorsys": colorsys}
-    exec(compile(pal.group(0) + "\n\n" + fn.group(0), str(PAGES_PY), "exec"), ns)  # noqa: S102
+    exec(compile(pal.group(0) + "\n\n" + fn.group(0), str(MAPSTYLE_PY), "exec"), ns)  # noqa: S102
     return ns["_member_colours"]
 
 
@@ -73,7 +72,7 @@ def test_collection_colour_parity():
 def test_the_engine_half_of_the_parity_carries_the_same_vectors():
     """The PYTHON side of the pair, held to the lists the Node driver pins on the JS side.
 
-    FAILS IF _pages.py's ramp moves: the palette, the two lightness bands, the saturation, the hue step or
+    FAILS IF _mapstyle.py's ramp moves: the palette, the two lightness bands, the saturation, the hue step or
     the rounding. Before this existed, any of those edits left every suite green and simply made the
     static page and the SPA draw one collection two ways.
     """

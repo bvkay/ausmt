@@ -52,14 +52,37 @@ Lint, exactly as CI runs it:
 ```
 cd engine && ruff check --config pyproject.toml . ../contract ../portal/tools
 ruff check --config engine/pyproject.toml gateway/          # from the repo root
+ruff check --config engine/pyproject.toml deploy/ tools/    # from the repo root
 ```
+
+`guards.yml` runs on every pull request, whatever it touches. Besides the `deploy/ tools/` lint above,
+it runs these, each from the repo root:
+
+```
+python tools/size_ratchet.py                                # the size check
+python -m unittest discover -s tools/tests                  # the size check's own tests
+git ls-files '*.sh' | xargs -n 1 dash -n                    # the syntax of every shell script
+mkdocs build --strict -f docs/mkdocs.yml -d /tmp/docs-site  # needs docs/requirements.txt
+```
+
+The size check holds functions to 100 lines of code and files to 1,500 (test files have no file
+limit). Items already over a limit are listed in `tools/size-baseline.txt` at their recorded length
+and may only shrink. When one shrinks, moves or goes away the check fails until you run
+`python tools/size_ratchet.py --update` and commit the baseline. `--update` never raises a number,
+and it lists a new item only in place of one at least as long that is no longer in the tree (a rename
+or a move): cutting a listed item makes no room for another. To let an item grow, edit its number in
+the baseline by hand. A raised number is a decision, and the diff of the pull request shows it to the
+reviewer. `python tools/size_ratchet.py --help` states what counts as a line and what the check does
+not hold.
 
 Generated-file drift guards: `python contract/generate.py --check` and
 `python portal/tools/gen_config.py --check`.
 
 Quick engine smoke without any data: `python -m extract.build_portal --surveys <empty-dir>
---allow-empty --no-validate --out /tmp/out` (from `engine/`). The docs site has no CI; run
-`mkdocs build --strict` from `docs/` before changing it.
+--allow-empty --no-validate --out /tmp/out` (from `engine/`).
+
+The documentation build in `guards.yml` proves that the pages build without a warning; it does not
+publish them. Read the Docs publishes the site from its own build (`.readthedocs.yaml`).
 
 ## CI repo variables (deploy-images.yml)
 

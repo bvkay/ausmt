@@ -26,7 +26,7 @@
 <meta property="og:title" content="Contribute a survey - AusMT">
 <meta property="og:description" content="Files first. Drop your EDI, EMTF XML or MTH5 transfer functions, watch the stations land on the map, then fill the short required section below.">
 <meta property="og:url" content="https://ausmt.auscope.org.au/add-survey.html">
-<meta property="og:image" content="https://ausmt.auscope.org.au/vendor/social-card.png">
+<meta property="og:image" content="https://ausmt.auscope.org.au/data/pages/og/home.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -810,12 +810,15 @@ function submitFormFields(meta){
   return f;
 }
 function isSemver(s){ return /^\d+\.\d+\.\d+$/.test(String(s||"").trim()); }
-// slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator -
-// gateway/tests/fixtures/vendored_validation/validate_survey.py:331, which admits lower-case alphanumerics
-// in hyphen-separated groups and nothing else. See docs: portal internals, add-survey.html.
+// slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator, the slug checks of validate() in
+// gateway/tests/fixtures/vendored_validation/validate_survey.py, which admit lower-case alphanumerics
+// in hyphen-separated groups, none of them the reserved word. See docs: portal internals, add-survey.html.
 const SLUG_MAX=40;
-function slugValid(s){ const v=String(s==null?"":s).trim();
-  return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(v) && v.length<=SLUG_MAX; }
+const SLUG_RESERVED_WORD="processing";
+function slugCharsetOk(s){ return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(s==null?"":s).trim()); }
+function slugHasReservedWord(s){ return String(s==null?"":s).trim().split("-").includes(SLUG_RESERVED_WORD); }
+function slugValid(s){
+  return slugCharsetOk(s) && !slugHasReservedWord(s) && String(s).trim().length<=SLUG_MAX; }
 function deriveSlug(name){
   const s=String(name==null?"":name).toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-+|-+$/g,"");
   if(s.length<=SLUG_MAX) return s;
@@ -842,16 +845,19 @@ function validateSurvey(meta, edis, mth5s, xmls){
     if(f==="license"&&String(meta.license||"").startsWith("TBD")) add("WARNING","metadata","licence is 'TBD', set a real licence before publication");
     else add(present?"PASS":"FAIL","metadata","required field '"+labels[f]+"' "+(present?"set":"missing"));
   });
-  // Slug charset gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a malformed
-  // slug is caught HERE instead of after a full quarantine cycle. See docs: portal internals,
-  // add-survey.html.
+  // Slug gate, mirrors the authoritative server-side FAIL (the slug checks of validate() in
+  // validate_survey.py), so a slug it refuses is caught HERE instead of after a full quarantine cycle.
+  // See docs: portal internals, add-survey.html.
   if(meta.slug&&String(meta.slug).trim().length>SLUG_MAX)
     add("FAIL","slug","slug '"+meta.slug+"' is "+String(meta.slug).trim().length+" characters; the limit is "
       +SLUG_MAX+". A longer slug publishes, then silently withholds every station MTH5 at build time "
       +"(the HDF5 survey group name truncates at 45). Shorten it, e.g. auslamp-nt-qld-2016-19");
-  else if(meta.slug&&!slugValid(meta.slug))
+  else if(meta.slug&&!slugCharsetOk(meta.slug))
     add("FAIL","slug","slug '"+meta.slug+"' must be lowercase-hyphenated [a-z0-9-] (no spaces, dots, "
       +"slashes, underscores, uppercase, or leading/trailing hyphens), other characters fork the survey identity downstream");
+  if(slugHasReservedWord(meta.slug))
+    add("FAIL","slug","slug '"+meta.slug+"' has '"+SLUG_RESERVED_WORD+"' as one of its hyphen-separated words, "
+      +"which AusMT reserves for the download names of other processing. Use a different word");
   add(meta.uploader_name?"PASS":"FAIL","submitter","uploader name "+(meta.uploader_name?"provided":"missing"));
   add(isEmail(meta.uploader_email)?"PASS":"FAIL","submitter","uploader email "+(isEmail(meta.uploader_email)?"provided (kept private)":"missing or invalid"));
   add(meta.authority_to_submit?"PASS":"FAIL","declaration","authority-to-submit "+(meta.authority_to_submit?"declared":"NOT declared"));
@@ -1210,7 +1216,7 @@ function stationCountsByName(catalogue){
 }
 
 if(typeof module!=="undefined"&&module.exports){
-  module.exports={normEdi,parseAngle,band,parseEdi,ediDataId,safeEdiComponent,packagedEdiName,deriveDataId,effectiveDataId,ediNameGate,emtfxmlLooksReal,relatedIdentifiersEmit,creditRowsEmit,validateSurvey,previewSurvey,buildSurveyYaml,recommendedExtractor,footprintFromStations,isEmail,isOrcid,isOrcidChecksum,slugValid,deriveSlug,SLUG_MAX,normalizeDoi,looksLikeDoi,parseCrossref,parseDatacite,formatCitation,harvestDoi,pubRowsOf,servedSlugMap,stationCountsByName,gatewayPresent,statusUrlSafe,submitResultMessage,submitFormFields,tsUTC,tsUTCDate,licenseSelectIds,rorMatchesFromResponse,IDENTIFIES_LEVELS,IDENTIFIES_DISPLAY,IDENTIFIER_TYPES,NAME_TYPES,CONTRIBUTOR_ROLES,ORG_ROLES_ORDERED,ORG_ROLES_OFFERED,ORG_ROLE_DISPLAY,ACKNOWLEDGEMENT_TYPES,ACKNOWLEDGEMENT_TYPE_DISPLAY,CITATION_TEXT_SOURCE_FORM,organisationsEmit,acknowledgementsEmit,citationIdentifierRow};
+  module.exports={normEdi,parseAngle,band,parseEdi,ediDataId,safeEdiComponent,packagedEdiName,deriveDataId,effectiveDataId,ediNameGate,emtfxmlLooksReal,relatedIdentifiersEmit,creditRowsEmit,validateSurvey,previewSurvey,buildSurveyYaml,recommendedExtractor,footprintFromStations,isEmail,isOrcid,isOrcidChecksum,slugValid,deriveSlug,SLUG_MAX,SLUG_RESERVED_WORD,normalizeDoi,looksLikeDoi,parseCrossref,parseDatacite,formatCitation,harvestDoi,pubRowsOf,servedSlugMap,stationCountsByName,gatewayPresent,statusUrlSafe,submitResultMessage,submitFormFields,tsUTC,tsUTCDate,licenseSelectIds,rorMatchesFromResponse,IDENTIFIES_LEVELS,IDENTIFIES_DISPLAY,IDENTIFIER_TYPES,NAME_TYPES,CONTRIBUTOR_ROLES,ORG_ROLES_ORDERED,ORG_ROLES_OFFERED,ORG_ROLE_DISPLAY,ACKNOWLEDGEMENT_TYPES,ACKNOWLEDGEMENT_TYPE_DISPLAY,CITATION_TEXT_SOURCE_FORM,organisationsEmit,acknowledgementsEmit,citationIdentifierRow};
 }
 
 if(typeof document!=="undefined"&&document.getElementById){
@@ -1547,6 +1553,7 @@ if(typeof document!=="undefined"&&document.getElementById){
     const render=()=>{ const v=inp.value.trim();
       if(!v){ ok.textContent=""; ok.className="orcidok"; return; }
       if(v.length>SLUG_MAX){ ok.textContent="✗ "+v.length+" characters; the limit is "+SLUG_MAX+". A longer folder name withholds every station MTH5 at build time."; ok.className="orcidok bad"; return; }
+      if(slugHasReservedWord(v)){ ok.textContent="✗ the word '"+SLUG_RESERVED_WORD+"' is reserved; use a different word"; ok.className="orcidok bad"; return; }
       if(!slugValid(v)){ ok.textContent="✗ lowercase letters, digits and single hyphens only (no spaces, _ or uppercase)"; ok.className="orcidok bad"; return; }
       const hit=SERVED_SLUGS[v];
       if(hit){ const n=STATION_COUNTS[hit];

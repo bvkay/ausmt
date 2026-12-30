@@ -47,7 +47,7 @@ files follow in a later change; until they are served, a reader who does not hav
 sees the name in the site's own sans-serif, at the same size and weights.
 
 The AuScope and NCRIS lock-up closes the footer at the bottom right of every page without the big
-map: About, Brand, Releases, Add survey, the page-not-found page, and every survey, station and
+map: About, Releases, Add survey, the page-not-found page, and every survey, station and
 collection page (Owner decision 2026-10-13). It links AuScope's home page in a new tab, as the
 footer's line does. It is drawn 30px tall and set so that it does not make the footer any taller on
 a wider window; on a phone-sized window, where the footer scrolls with the page, it takes a line of
@@ -55,15 +55,14 @@ its own, and on the surveys catalogue the counts beside it can wrap to a second 
 page the lock-up is in the map's corner instead, and the footer keeps its live counts.
 About also shows the lock-up in its "Who enables AusMT" section.
 
-The AusMT symbol stays AusMT's product mark: the documentation sidebar and the social card carry it,
-and the brand page offers it for talks and papers. The browser tab and the home-screen icons carry
-the AuScope mark, and so do the collection maps.
+AusMT has no symbol of its own: its name is set as type beside the AuScope mark. The browser tab,
+the home-screen icons, the collection maps and the documentation sidebar carry the AuScope mark too.
 
 The files are the 2025 AuScope brand kit's own (Owner decision 2026-10-13). The kit's mark carries
 Tasmania; the cuts first taken from the style guide's page did not, so they were retired rather than
 corrected by hand. The mark is the kit's vector icon, in the colours the kit file states, and the
-lock-up is the kit's colour PNG, used as published. The kit's white files ship beside them for
-the link-preview cards, which keep their navy ground; no page draws them.
+lock-up is the kit's colour PNG, used as published; the link-preview cards draw its AuScope half. The
+kit's white files ship beside them, and nothing draws them.
 
 The header carries four controls: Map, Surveys, Collections and About. Contributing a survey is
 reached from About, where a contributor reads what a submission involves before starting one.

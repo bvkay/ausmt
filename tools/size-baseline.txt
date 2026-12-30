@@ -1,0 +1,28 @@
+# Items over the limits of size_ratchet.py, each at its recorded length in lines of code.
+# Run `python tools/size_ratchet.py --help` for the rules.
+exclude node_modules/*
+exclude */node_modules/*
+exclude portal/vendor/*
+exclude */fixtures/*
+file 1837 engine/extract/_pages.py
+file 4254 engine/extract/build_portal.py
+file 2332 gateway/app.py
+file 5677 gateway/curatorpage.py
+file 1999 portal/add-survey.html
+file 1604 portal/src/drawer.js
+func 278 deploy/scripts/aggregate_stats.py::aggregate
+func 104 deploy/scripts/aggregate_stats.py::main
+func 307 deploy/scripts/alert.sh::write_ops_status
+func 269 deploy/scripts/reconcile.sh::run_pass
+func 125 engine/ausmt_science/ingest/normalize.py::condition_tf
+func 139 engine/extract/_conventions.py::frame_disposition
+func 130 engine/extract/_pages.py::collection_page
+func 200 engine/extract/_pages.py::emit_pages
+func 347 engine/extract/_pages.py::survey_page
+func 1043 engine/extract/build_portal.py::_main_build
+func 148 engine/extract/build_portal.py::_mini_yaml
+func 127 engine/extract/build_portal.py::mtcat_document
+func 141 engine/extract/build_portal.py::process_edis
+func 256 gateway/app.py::create_app
+func 111 gateway/curatorpage.py::_hub_metadata_body
+func 101 gateway/curatorpage.py::render_collections_index

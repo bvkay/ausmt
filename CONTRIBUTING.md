@@ -20,6 +20,8 @@ request without needing prior contact.
   portal, and the surveys-repo gate), plus `ruff check` on what you touched. If you add behaviour,
   add a test that **fails without your change**. Tests that cannot fail are not tests, and reviews
   here check for that specifically.
+- **No oversized function or file grows**: run `python tools/size_ratchet.py` (limits and rules in
+  `RUNBOOK-DEV.md`).
 - Follow the [code and data conventions](docs/docs/developer/conventions.md).
 - Match the local style of the file you're editing (this repo intentionally has more than one
   style; consistency is judged per-file, not repo-wide).

@@ -3,8 +3,7 @@
 The browser tab and the home-screen icon carry the parent organisation's mark, Royal Blue with its
 lighter swoosh, rendered by portal/tools/gen_auscope_icons.py from vendor/auscope/auscope-mark.svg,
 the AuScope brand kit's vector icon with the two fills the kit file states, #272472 and #A7A2C5.
-The AusMT mark stays the product mark of the brand page and the link-preview cards, and its
-exports are held by tests/test_brand_exports.py. What these pins hold:
+What these pins hold:
 
   * ONE SOURCE. vendor/favicon.svg carries the mark's own path elements character for character, in
     a viewBox cropped to the ink, with a title and nothing else. A redrawn mark would drift from the
@@ -23,7 +22,6 @@ NO WEB MANIFEST: 192 and 512 are rendered so that a manifest can be added later,
 PWA is its own decision.
 """
 import fnmatch
-import json
 import re
 import subprocess
 import sys
@@ -40,8 +38,6 @@ FAVICON = ROOT / "vendor" / "favicon.svg"
 FAVICON_ICO = ROOT / "favicon.ico"
 ICON_DIR = ROOT / "vendor" / "auscope"
 TOOL = ROOT / "tools" / "gen_auscope_icons.py"
-BRAND_TOOL = ROOT / "tools" / "gen_brand.py"
-BRAND_JSON = REPO / "contract" / "brand.json"
 PAGES_PY = REPO / "engine" / "extract" / "_pages.py"
 CADDYFILE = REPO / "deploy" / "docker" / "caddy" / "Caddyfile"
 
@@ -56,14 +52,14 @@ APP_ICONS = {"icon-180.png": 180, "icon-192.png": 192, "icon-512.png": 512}
 APP_ICON_MARK_WIDTH = 0.70
 # Per channel, on 0 to 255: the furthest an ICO frame's mean opaque colour may sit from the blend the
 # vector's areas predict, (53.2, 50.0, 123.2) for a swoosh share of 0.111 of the ink. Anti-aliasing
-# moves it by at most 4.8 at 16 px, 1.5 at 32 px and 0.8 at 48 px; the AusMT mark's lattice averages
-# near (150, 70, 200), and the white mark near (255, 255, 255).
+# moves it by at most 4.8 at 16 px, 1.5 at 32 px and 0.8 at 48 px; the white mark averages near
+# (255, 255, 255).
 BLEND_TOLERANCE = 12
 
 # The static portal documents that carry the site chrome. 404.html is not a chrome page (it has no
 # header), but it is in SHIPPED_PAGES below: it is the document a browser lands on for any unknown
 # path, so it links the icons like every other page.
-CHROME_PAGES = ("index.html", "about.html", "add-survey.html", "brand.html", "releases.html")
+CHROME_PAGES = ("index.html", "about.html", "add-survey.html", "releases.html")
 SHIPPED_PAGES = CHROME_PAGES + ("404.html",)
 
 
@@ -187,7 +183,7 @@ def test_the_favicon_viewbox_frames_the_ink_with_no_padding():
 
 
 def test_the_favicon_is_transparent_well_formed_and_carries_no_retired_art():
-    """FAILS IF the favicon grows a background plate, keeps the AusMT dot lattice or the retired
+    """FAILS IF the favicon grows a background plate, keeps a drawing made of dots or the retired
     placeholder curve, embeds a raster, or stops parsing as XML (a browser shows nothing for an SVG
     icon it cannot parse)."""
     svg = FAVICON.read_text(encoding="utf-8")
@@ -322,19 +318,18 @@ def test_the_icon_rules_are_named_constants_of_the_generator():
 
 
 def test_each_icon_file_has_one_author():
-    """FAILS IF gen_brand.py still declares the favicon or the root icon, or gen_auscope_icons.py
-    stops declaring any of the five files. Two generators writing one path means the second run wins
-    and the drift gates disagree about which file is right."""
+    """FAILS IF gen_auscope_icons.py stops declaring any of the five files, or if another generator
+    names one. Two generators writing one path means the second run wins and the drift gates disagree
+    about which file is right."""
     ns = _tool_namespace()
     ours = {ns["FAVICON_SVG"], ns["FAVICON_ICO"]} | {ns["app_icon_path"](s) for s in APP_ICONS.values()}
     assert ours == {FAVICON, FAVICON_ICO} | {ICON_DIR / n for n in APP_ICONS}
-    brand = _tool_namespace(BRAND_TOOL)
-    declared = {row[0] for row in brand["_OUTPUT_INDEX"]}
-    outputs = {o["path"] for o in json.loads(BRAND_JSON.read_text(encoding="utf-8"))["outputs"]}
-    for path in ours:
-        rel = str(path.relative_to(REPO))
-        assert rel not in declared, f"gen_brand.py must not declare {rel}; gen_auscope_icons.py writes it"
-        assert rel not in outputs, f"contract/brand.json must not list {rel} as an AusMT export"
+    others = [p for p in sorted(TOOL.parent.glob("*.py")) if p != TOOL]
+    assert others, "no other generator was found; the glob has moved"
+    for path in others:
+        text = path.read_text(encoding="utf-8")
+        for name in ("favicon", *APP_ICONS):
+            assert name not in text, f"{path.name} names {name}; gen_auscope_icons.py writes it"
 
 
 # --------------------------------------------------------------------------------------------------

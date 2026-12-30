@@ -618,7 +618,7 @@ def test_the_about_control_is_one_outlined_button_on_every_page():
     FAILS IF any page's .about rule drops the border (the old muted borderless style creeping back) or
     the pages drift apart from each other."""
     rules = {}
-    for name in ("index.html", "about.html", "releases.html", "brand.html", "add-survey.html"):
+    for name in ("index.html", "about.html", "releases.html", "add-survey.html"):
         css = (ROOT / name).read_text(encoding="utf-8")
         m = re.search(r"^\s*\.about\{([^}]*)\}", css, re.M)
         assert m, f"{name} must style the header About link"

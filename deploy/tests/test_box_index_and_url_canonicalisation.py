@@ -1,6 +1,8 @@
-"""The box's serving rules for the two INDEX pages and for URL canonicalisation.
+"""The portal image's serving rules for the two INDEX pages and for URL canonicalisation.
 
-Three defects, all box-side, all proven here against a real Caddy over the SHIPPED directives.
+Four rules, all in the portal image's Caddyfile, all proven here against a real Caddy over the SHIPPED
+directives. The image runs on the box and on the serving host, so the public edge answers by the same
+rules.
 
   * /surveys and /collections had nothing to serve, so the front door 301'd both to the SPA root.
     The engine now emits pages/surveys/index.html and pages/collections/index.html; the box serves
@@ -12,6 +14,8 @@ Three defects, all box-side, all proven here against a real Caddy over the SHIPP
     in test_frontdoor_pathurl_contract.py), which is exactly why the canonicalisation belongs here.
   * `redir /index.html / 301` dropped the query, so about.html's /index.html?tour=1 - the only
     documented entry point to the guided tour outside the intro panel - never started the tour.
+  * /vendor/social-card.png is named as the site's link-preview image by links already shared and by
+    pages still in a cache, and no file is there. It 301s to the home card the data build draws.
 
 The two listeners carry near-duplicate copies of the reader directives by design (the bridge
 pin enforces the no-drift rule), so every source pin below runs against BOTH, and the two
@@ -94,6 +98,14 @@ def test_both_listeners_preserve_the_query_on_the_index_html_redirect():
             f"{opener}: the map must default to empty, never a bare '?'"
 
 
+def test_both_listeners_send_the_old_preview_image_to_the_built_home_card():
+    """FAILS IF either listener loses the redirect: a preview fetcher that holds the old address then
+    gets a 404, and the shared link shows no picture."""
+    for opener, body in _bodies().items():
+        assert "redir /vendor/social-card.png /data/pages/og/home.png{ausmt_qs} 301" in body, \
+            f"{opener}: the old preview image must 301 to the built home card"
+
+
 def test_the_two_listeners_do_not_drift_on_the_new_directives():
     """The no-drift rule applied to this module's own edit: the reader directives are a
     deliberate near-duplicate across the two listeners, so a fix applied to one and not the other
@@ -151,8 +163,11 @@ def reader(tmp_path):
     (data / "pages" / "stations" / "au.vulcan-2022.MBV07.html").write_text("STATION PAGE",
                                                                           encoding="utf-8")
     (data / "sitemap.xml").write_text("<urlset/>", encoding="utf-8")
+    (data / "pages" / "og").mkdir()
+    (data / "pages" / "og" / "home.png").write_text("HOME CARD", encoding="utf-8")
     portal = tmp_path / "portal"
-    portal.mkdir()
+    (portal / "vendor").mkdir(parents=True)
+    (portal / "vendor" / "social-card.png").write_text("OLD CARD", encoding="utf-8")
     (portal / "index.html").write_text("PORTAL ROOT", encoding="utf-8")
     (portal / "404.html").write_text("NOT FOUND", encoding="utf-8")
     (tmp_path / "basemap").mkdir()
@@ -230,6 +245,18 @@ def test_runtime_index_html_redirect_preserves_the_query(reader):
     assert st == 301 and loc == "/?tour=1", f"got {st} {loc!r}"
     st, loc, _ = _get(reader, "/index.html")
     assert st == 301 and loc == "/", f"a bare alias must not gain a '?', got {st} {loc!r}"
+
+
+@pytest.mark.skipif(_CADDY is None, reason="no caddy binary on PATH - runtime pins run in CI (gateway-ci)")
+def test_runtime_the_old_preview_image_lands_on_the_built_home_card(reader):
+    """RUNTIME. One hop to the built card, and it holds even where the portal image still ships a
+    file at the old path."""
+    st, loc, _ = _get(reader, "/vendor/social-card.png")
+    assert st == 301 and loc == "/data/pages/og/home.png", f"got {st} {loc!r}"
+    st, _loc, body = _get(reader, loc)
+    assert st == 200 and body == "HOME CARD", f"the target must serve, got {st} {body!r}"
+    st, loc, _ = _get(reader, "/vendor/social-card.png?v=2")
+    assert st == 301 and loc == "/data/pages/og/home.png?v=2", f"got {st} {loc!r}"
 
 
 @pytest.mark.skipif(_CADDY is None, reason="no caddy binary on PATH - runtime pins run in CI (gateway-ci)")

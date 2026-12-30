@@ -791,10 +791,8 @@ def build_feed_xml(surveys_meta: dict, base_url: str = None):
 
 # The static portal documents the sitemap advertises beside the generated pages. They are
 # substantive, indexable and linked from the root, so the sitemap must carry them.
-# brand.html is deliberately NOT among them: it is an asset shelf, reached from About by anyone who
-# needs a logo file, and it carries its own robots noindex. A sitemap entry for a page that declares
-# itself unindexable asks the crawler for work it must then discard, and the three pages left here
-# are the ones the site actually wants found.
+# A page that declares robots noindex, as 404.html does, stays off this list: its entry would ask the
+# crawler for work it must then discard.
 _SITEMAP_STATIC_PAGES = ("about.html", "releases.html", "add-survey.html")
 
 

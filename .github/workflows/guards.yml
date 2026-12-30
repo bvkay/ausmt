@@ -1,0 +1,64 @@
+name: guards
+
+# The checks that hold for the whole repository and need no engine stack, no container and no secret:
+# the size limits, the lint of the deployment code, the syntax of the shell scripts and the build of
+# the documentation.
+#
+# It has no path filter because every part of the tree is an input to the size check, so a filter
+# would let the change that breaks a limit merge without this run.
+
+on:
+  workflow_dispatch:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer commit on the same ref supersedes the older run, which publishes nothing.
+concurrency:
+  group: guards-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The limits and the way to raise a recorded number are in `python tools/size_ratchet.py --help`.
+      - name: Size check (no oversized function or file may grow)
+        run: python tools/size_ratchet.py
+
+      - name: Tests of the size check
+        run: python -m unittest discover -s tools/tests
+
+      # The same ruff pin and rule set as the engine, gateway and portal workflows.
+      - name: Lint deploy/ and tools/ (ruff)
+        run: |
+          python -m pip install ruff==0.15.17
+          python -m ruff check --config engine/pyproject.toml deploy/ tools/
+
+      # Every script declares /bin/sh, which is dash on Debian and Ubuntu, so a construct that only
+      # bash parses must not merge. The list is tested first, because a loop over no scripts would
+      # pass.
+      - name: Shell syntax (dash -n over every tracked script)
+        run: |
+          git ls-files '*.sh' > "$RUNNER_TEMP/shell-scripts"
+          test -s "$RUNNER_TEMP/shell-scripts"
+          while IFS= read -r script; do
+            echo "$script"
+            dash -n "$script" || exit 1
+          done < "$RUNNER_TEMP/shell-scripts"
+
+      # Read the Docs publishes the site from its own build. This one proves that the pages build.
+      - name: Build the documentation (does not publish it)
+        run: |
+          python -m pip install -r docs/requirements.txt
+          python -m mkdocs build --strict -f docs/mkdocs.yml -d "$RUNNER_TEMP/docs-site"

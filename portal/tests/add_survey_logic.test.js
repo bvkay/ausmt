@@ -792,6 +792,28 @@ ok(!!slugItem && /limit is 40/.test(slugItem.message), "the message names the li
 ok(!!slugItem && !/lowercase-hyphenated/.test(slugItem.message),
    "a too-long but charset-clean slug is NOT misreported as a charset problem");
 
+// ============================ SLUG RESERVED WORD ===========================================================
+// The validator refuses a slug with the reserved word as one of its hyphen-separated words, and admits
+// one that only contains the letters.
+const RESERVED = /^OTHER_PROCESSING_RESERVED_WORD = "([a-z]+)"$/m.exec(validatorSrc)[1];
+ok(M.SLUG_RESERVED_WORD === RESERVED, "the page reserves the validator's own word");
+for (const s of [RESERVED, `alpha-${RESERVED}`, `${RESERVED}-alpha`, `alpha-${RESERVED}-beta`]) {
+  ok(!M.slugValid(s), `'${s}' is refused`);
+  const items = M.validateSurvey({ ...base, slug: s, locations_confirmed: true }, cleanEdis, []).items
+    .filter(i => i.check === "slug");
+  ok(items.length === 1 && items[0].level === "FAIL" && items[0].message.includes(`'${RESERVED}'`)
+     && !/lowercase-hyphenated/.test(items[0].message), `'${s}' is one blocking FAIL that names the word`);
+}
+for (const s of [`re${RESERVED}`, `${RESERVED}s-alpha`, `alpha-pre${RESERVED}-beta`]) {
+  ok(M.slugValid(s), `'${s}' stays valid: the word is part of a longer one`);
+}
+const twoFaults = M.validateSurvey({ ...base, slug: `Bad_Slug-${RESERVED}`, locations_confirmed: true }, cleanEdis, [])
+  .items.filter(i => i.check === "slug").map(i => i.message);
+ok(twoFaults.length === 2, "a slug that breaks two rules is told about both");
+const chip = html.slice(html.indexOf('ok=$("slugOk")'), html.indexOf("valid slug\"; ok.className"));
+ok(chip.includes("slugHasReservedWord(v)") && chip.indexOf("slugHasReservedWord(v)") < chip.indexOf("!slugValid(v)"),
+   "the field itself names the reserved word before it falls back to the character rule");
+
 // Harvest tests are async (harvestDoi returns a Promise); run them, THEN report + exit.
 r3HarvestTests().then(() => {
   console.log(fail ? `\n${fail} FAILED` : "\nALL PASSED (add-survey logic)");

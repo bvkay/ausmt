@@ -41,20 +41,20 @@ include = ["ausmt_science*", "extract*"]
 
 [tool.setuptools.package-data]
 # The link-preview cards draw with assets that ship BESIDE the emitter, because the engine image
-# carries no portal tree (see the asset note in extract/_pages.py). Setuptools installs no non-Python
+# carries no portal tree (see the asset note in extract/_cards.py). Setuptools installs no non-Python
 # file it is not told about, and there is no MANIFEST.in, so without this list a non-editable build
-# would install an emitter whose marks and address face are simply absent. The repo installs this
+# would install an emitter whose logo and address face are simply absent. The repo installs this
 # package editable everywhere it runs, so this declares the intent rather than repairing a live
 # break; a card asset added beside the emitter belongs on this list.
-extract = ["_auscope_lockup.png", "_ausmt_mark.png", "_inter_bold.ttf", "_inter_bold_OFL.txt"]
+extract = ["_auscope_lockup.png", "_inter_bold.ttf", "_inter_bold_OFL.txt"]
 
 [tool.ruff]
 line-length = 120
 # The vendored validator is a byte-for-byte PINNED copy of the sibling ausmt-surveys
 # validate_survey.py (gateway/tests/fixtures/vendored_validation/). It is third-party pinned content,
 # NOT our code, and MUST NOT be edited (an edit would break its PIN sha and defeat the point of
-# vendoring the exact production bytes), so it is excluded from lint. Its own repo lints it under its
-# own config. force-exclude so an explicit `ruff check gateway/` still skips it.
+# vendoring the exact production bytes), so it is excluded from lint. The survey repository lints its
+# Python with a copy of this rule set. force-exclude so an explicit `ruff check gateway/` still skips it.
 extend-exclude = ["gateway/tests/fixtures/vendored_validation"]
 force-exclude = true
 

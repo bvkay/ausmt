@@ -46,7 +46,7 @@ INDEX = ROOT / "index.html"
 # The third consumer, and the reason this file rather than the engine's suite carries the parity
 # pin: portal-ci runs on portal/** and on the engine files portal tests read, so a change to either
 # palette fires it. The engine workflow triggers on engine/** alone and would not see a state.js edit.
-PAGES_PY = ROOT.parent / "engine" / "extract" / "_pages.py"
+MAPSTYLE_PY = ROOT.parent / "engine" / "extract" / "_mapstyle.py"
 
 TYPES = ("LPMT", "BBMT", "AMT", "GDS")
 TOKEN_OF = {"LPMT": "--lpmt", "BBMT": "--bbmt", "AMT": "--amt", "GDS": "--gds"}
@@ -178,10 +178,10 @@ def css_palette():
 
 
 def pages_palette():
-    """_TYPE_COL from the engine's static-page emitter, which draws the same four types on every
-    survey page's locator map, station-grid zoom and open-graph card."""
-    m = re.search(r"_TYPE_COL\s*=\s*\{([^}]*)\}", PAGES_PY.read_text(encoding="utf-8"))
-    assert m, "engine/extract/_pages.py must define `_TYPE_COL = {...}` (the page map palette)"
+    """_TYPE_COL from the engine's map style module, which colours the same four types on every
+    survey page's locator map and station-grid zoom."""
+    m = re.search(r"_TYPE_COL\s*=\s*\{([^}]*)\}", MAPSTYLE_PY.read_text(encoding="utf-8"))
+    assert m, "engine/extract/_mapstyle.py must define `_TYPE_COL = {...}` (the page map palette)"
     return {k: v.upper() for k, v in re.findall(r"\"(\w+)\"\s*:\s*\"(#[0-9A-Fa-f]{6})\"", m.group(1))}
 
 
@@ -216,10 +216,10 @@ def test_the_static_pages_draw_the_same_palette_as_the_portal():
     assert pages, "the engine palette must parse (a rename here is a silently vacuous pin)"
     for ty, hexv in sorted(pages.items()):
         assert ty in js, (
-            f"engine/extract/_pages.py draws data type {ty!r} that portal/src/state.js has no "
+            f"engine/extract/_mapstyle.py colours data type {ty!r} that portal/src/state.js has no "
             f"colour for; one surface would fall back and the two would disagree")
         assert hexv == js[ty], (
-            f"{ty}: engine/extract/_pages.py says {hexv} but portal/src/state.js says {js[ty]}. "
+            f"{ty}: engine/extract/_mapstyle.py says {hexv} but portal/src/state.js says {js[ty]}. "
             f"A survey page's map and the portal's map would render one data type in two colours.")
 
 

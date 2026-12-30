@@ -38,9 +38,13 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_restore_drill_sh import _good_db, _sqlite_shim  # noqa: E402  (house practice: shared harness helpers)
 
 _REPO = Path(__file__).resolve().parents[2]
 _SCRIPT = _REPO / "deploy" / "scripts" / "actions.sh"
@@ -429,6 +433,38 @@ def test_restore_keeps_the_replaced_db(tmp_path, healthy):
     assert _kept(t["state"]) == {"gateway.sqlite": b"LIVE-DB-ORIGINAL", "gateway.sqlite-wal": b"LIVE-WAL"}
     where = next(t["state"].glob("replaced-db/*")).name
     assert any(f"replaced-db/{where}" in ln for ln in _audit_lines(t["state"])), _audit_lines(t["state"])
+
+
+def test_restore_of_a_good_newest_snapshot_does_not_need_the_drill_record(tmp_path):
+    """The restore reads the drill's exit status alone, so a sound snapshot must restore on a box where
+    the drill cannot write its record. The real restore-drill.sh runs here.
+
+    FAILS IF the newest snapshot is refused because the backups folder cannot be written, or a corrupt
+    newest snapshot is accepted there."""
+    for case, sound in (("sound", True), ("corrupt", False)):
+        t = _make_tree(tmp_path / case, snaps=("20260303T000000Z", "20260304T000000Z"))
+        _fake_gateway(t, healthy=True)
+        live = _live_db(t["state"])
+        for snap in ("20260303T000000Z", "20260304T000000Z"):
+            _good_db(t["backups"] / snap / "gateway.sqlite")
+        newest = t["backups"] / "20260304T000000Z" / "gateway.sqlite"
+        if not sound:
+            newest.write_bytes(b"not a database" * 100)
+        (t["backups"] / "latest.txt").write_text("20260304T000000Z\n", encoding="utf-8")
+        t["env"].update(AUSMT_ACTIONS_DRILL=f"sh {(_REPO / 'deploy/scripts/restore-drill.sh').as_posix()}",
+                        AUSMT_BACKUP_SQLITE=_sqlite_shim(tmp_path))
+        _write_intent(t["state"], "restore", requested_by="c1", snapshot_id="20260304T000000Z")
+        t["backups"].chmod(0o555)
+        try:
+            r = _run(t["env"])
+        finally:
+            t["backups"].chmod(0o755)
+        audit = _audit_lines(t["state"])
+        assert r.returncode == (0 if sound else 1), f"{case}: {r.stderr}\n{audit}"
+        assert any("intent=restore" in ln and ("outcome=ok" if sound else "drill FAILED") in ln
+                   for ln in audit), f"{case}: {audit}"
+        assert live.read_bytes() == (newest.read_bytes() if sound else b"LIVE-DB-ORIGINAL"), case
+        assert not (t["backups"] / "latest-drill.json").exists(), "the folder must have refused the record"
 
 
 def test_restore_puts_the_live_db_back_when_the_swap_fails(tmp_path):

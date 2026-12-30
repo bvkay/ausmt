@@ -483,8 +483,8 @@ def test_public_subset_traverses_frontdoor_reader_gateway_end_to_end():
     the four public gateway routes reaches the GATEWAY stub (200, echoed path) with its correct verb, and
     GET /add-survey.html is served by the reader's file_server (200). A general reader path also reaches
     the reader. FAILS IF any public route does not traverse end-to-end, or add-survey.html is not served."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         gw_port, box_port, fd_port = _free_port(), _free_port(), _free_port()
         gw = _run_caddy(_stub_cfg(gw_port, tag="GWSTUB"), td, "gwstub")
         box = _run_caddy(_box_reader_cfg(td, box_port, gw_stub_port=gw_port), td, "box-reader")
@@ -516,8 +516,8 @@ def test_gateway_routes_reach_the_gateway_upstream_and_nothing_else_moves():
     reader and add-survey.html reach the READER stub, and every non-public class and wrong-method hit
     still refuses at wall 1 and reaches neither. FAILS IF a gateway route lands on the reader, a
     reader path lands on the gateway upstream, or the split opens anything wall 1 refused."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         rd_port, gw_port, fd_port = _free_port(), _free_port(), _free_port()
         rd = _run_caddy(_stub_cfg(rd_port, tag="STUB"), td, "reader-stub")
         gw = _run_caddy(_stub_cfg(gw_port, tag="GWUP"), td, "gw-upstream-stub")
@@ -553,8 +553,8 @@ def test_wall1_refuses_nonpublic_independently_at_runtime():
     request that slips past wall 1 REACHES the stub. Every curator/admin class AND every wrong-method
     public route must still refuse at the front door (404, STUB never seen) — wall 1 holds on its own.
     FAILS IF any non-public request reaches the stub."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         stub_port, fd_port = _free_port(), _free_port()
         stub = _run_caddy(_stub_cfg(stub_port), td, "permissive-stub")
         cfg, _log = _frontdoor_cfg(td, fd_port, stub_port)
@@ -584,8 +584,8 @@ def test_wall2_refuses_nonpublic_independently_at_runtime():
     front door in front (wall 1 absent): the four public routes proxy to the gateway stub, but every
     curator/admin class AND every wrong-method public route refuses (404, GWSTUB never seen) — wall 2
     holds on its own. FAILS IF a non-public request reaches the gateway stub, or a public route does not."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         gw_port, box_port = _free_port(), _free_port()
         gw = _run_caddy(_stub_cfg(gw_port, tag="GWSTUB"), td, "gwstub")
         box = _run_caddy(_box_reader_cfg(td, box_port, gw_stub_port=gw_port), td, "box-reader")
@@ -620,8 +620,8 @@ def test_wall1_deny_redproof():
     """(iii) RED-PROOF, wall 1. With the `@nonpublic` deny-by-default REMOVED from the shipped config, a
     curator path falls through the allow handles to the reader catch-all and REACHES the permissive stub
     (200) — proving the deny is load-bearing, not decoration. FAILS IF removing it does NOT leak."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         stub_port, fd_port = _free_port(), _free_port()
         stub = _run_caddy(_stub_cfg(stub_port), td, "permissive-stub")
         cfg, _log = _frontdoor_cfg(td, fd_port, stub_port, drop_gateway_deny=True)
@@ -640,8 +640,8 @@ def test_wall1_method_scope_redproof():
     """(iii) RED-PROOF, wall 1 method scope. With `method POST` dropped from the @public_gw_submit allow,
     a GET /gateway/submit now matches the allow and LEAKS to the stub (200) instead of refusing at the
     deny — proving the method scope is load-bearing. FAILS IF unscoping the verb does NOT leak."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         stub_port, fd_port = _free_port(), _free_port()
         stub = _run_caddy(_stub_cfg(stub_port), td, "permissive-stub")
         cfg, _log = _frontdoor_cfg(td, fd_port, stub_port, unscope_submit_method=True)
@@ -661,8 +661,8 @@ def test_wall2_narrow_scope_redproof():
     subtree (any method), a curator path now matches it and LEAKS to the gateway stub (200) — proving the
     exact-path + method scope is what keeps the workbench off this listener. FAILS IF widening does NOT
     leak (the narrow scope would then prove nothing)."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         gw_port, box_port = _free_port(), _free_port()
         gw = _run_caddy(_stub_cfg(gw_port, tag="GWSTUB"), td, "gwstub")
         box = _run_caddy(_box_reader_cfg(td, box_port, gw_stub_port=gw_port, widen_gateway=True),
@@ -682,8 +682,8 @@ def test_frontdoor_masks_public_traffic_at_runtime():
     203.0.113.7 produces a front-door log line in which the peer is /24-masked (127.0.0.0) and the
     sent XFF appears NOWHERE (deleted). FAILS IF the full peer IP or the sent XFF survives in the log.
     This is the public privacy promise applied to the front-door analytics feed."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         stub_port, fd_port = _free_port(), _free_port()
         stub = _run_caddy(_stub_cfg(stub_port), td, "stub")
         cfg, logpath = _frontdoor_cfg(td, fd_port, stub_port)
@@ -715,8 +715,8 @@ def test_frontdoor_masking_redproof():
     `format json`, the SAME request leaks the full peer IP (127.0.0.1) AND the sent XFF (203.0.113.7)
     into the log — proving the masking filter is what keeps the promise, not the JSON encoder. FAILS IF
     an unfiltered log does NOT leak (which would mean the filter proves nothing)."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         stub_port, fd_port = _free_port(), _free_port()
         stub = _run_caddy(_stub_cfg(stub_port), td, "stub")
         cfg, logpath = _frontdoor_cfg(td, fd_port, stub_port, unfiltered_log=True)
@@ -755,8 +755,8 @@ def test_reader_data_carries_cors_but_gateway_does_not_at_runtime():
     header is SCOPED to the /data handler only — a /gateway/* request (refused 404) and a non-/data
     reader page do NOT carry it. FAILS IF /data lacks ACAO, or ACAO leaks onto /gateway or a reader
     page (which would prove the header is not scoped to the /data handler)."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         rp = _free_port()
         proc = _run_caddy(_box_reader_cfg(td, rp), td, "reader-cors")
         try:
@@ -782,8 +782,8 @@ def test_reader_data_cors_redproof():
     Caddyfile), /data/catalogue.json does not carry Access-Control-Allow-Origin, proving the added
     header is what makes the data world-readable, not incidental. FAILS IF the pre-change config still
     carries ACAO (which would mean the pin proves nothing)."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         rp = _free_port()
         proc = _run_caddy(_box_reader_cfg(td, rp, strip_acao=True), td, "reader-nocors")
         try:
@@ -802,8 +802,8 @@ def test_data_cors_rides_through_the_frontdoor_at_runtime():
     proxying to the SHIPPED :8081 listener as its upstream — a public /data/*.json request comes
     back to the PUBLIC side carrying Access-Control-Allow-Origin: *, exactly as the CSP rides through.
     FAILS IF the front-door reverse_proxy strips the upstream's ACAO before it reaches the public client."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         box_port, fd_port = _free_port(), _free_port()
         box = _run_caddy(_box_reader_cfg(td, box_port), td, "box-reader")
         cfg, _log = _frontdoor_cfg(td, fd_port, box_port)
@@ -824,8 +824,8 @@ def test_data_cors_frontdoor_redproof():
     behind the SHIPPED front door, the public-side /data response carries NO ACAO — proving the header
     the public client receives originates at the box reader and rides through, not from the front door.
     FAILS IF the public side still shows ACAO with a pre-change upstream (the pin would prove nothing)."""
-    with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
+    with tempfile.TemporaryDirectory() as scratch:
+        td = Path(scratch)
         box_port, fd_port = _free_port(), _free_port()
         box = _run_caddy(_box_reader_cfg(td, box_port, strip_acao=True), td, "box-nocors")
         cfg, _log = _frontdoor_cfg(td, fd_port, box_port)

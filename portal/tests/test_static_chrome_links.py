@@ -26,13 +26,10 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://ausmt.auscope.org.au"
 
 # page -> its canonical path, the URL a crawler must be told is the one true address for it.
-# brand.html joined them in the brand-assets workflow: it is substantive, linked from About and
-# advertised in sitemap.xml, so it answers to the same chrome rules as the other three.
 _STATIC_PAGES = {
     "about.html": f"{BASE}/about.html",
     "releases.html": f"{BASE}/releases.html",
     "add-survey.html": f"{BASE}/add-survey.html",
-    "brand.html": f"{BASE}/brand.html",
 }
 
 
@@ -40,7 +37,7 @@ def _text(name: str) -> str:
     return (ROOT / name).read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("name", ["about.html", "releases.html", "add-survey.html", "brand.html"])
+@pytest.mark.parametrize("name", ["about.html", "releases.html", "add-survey.html"])
 def test_the_header_nav_points_at_the_real_destinations(name):
     """FAILS IF a primary nav item still points at index.html. Map is the SPA root, Surveys is the
     surveys index page and Collections is the collections index page: three destinations, three

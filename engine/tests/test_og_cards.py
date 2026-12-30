@@ -5,18 +5,17 @@ it is resampled to roughly a third of its width on the way, so what it says has 
 size. These are the properties pinned here, all measured off the rendered PNG rather than read back
 out of the drawing code, so a constant that still looks right cannot hide a card that is wrong.
 
+THE COLOURS. A card is drawn in the page's own tokens, read out of the stylesheet's :root block, and
+a token the cards need that the block does not declare stops the import.
+
+THE WORDMARK. Every card opens its left column with AusMT as type alone, "Aus" bold and "MT"
+regular, on the same text margin the title sits on, with no mark beside it.
+
 THE ADDRESS LINE. ausmt.auscope.org.au sits on the card's text margin on a line of its own, in the
-brand's coral accent and in Inter Bold, the face the hand-made root card's artwork uses, so the card
-families sign themselves in one face and one colour.
+heading colour and in Inter Bold, so the card families sign themselves in one face and one colour.
 
-THE AUSCOPE LOCKUP. AuScope's icon with its wordmark, white, sits last in the left column at a
-declared height above the card's bottom edge. It is never taller than the AusMT mark above it, so
-the acknowledgement cannot outweigh the resource identity it acknowledges.
-
-THE AUSMT LOCKUP. Survey and collection cards open their left column with the AusMT mark and the
-word beside it, on the same text margin the title sits on, at the proportions the brand file
-declares. The ROOT card carries no mark: that card's artwork is the mark, and a second copy of it
-would read as a duplicate (pinned in portal/tests/test_social_card.py).
+THE AUSCOPE LOCKUP. AuScope's icon with its name sits last in the left column, in colour, at a
+declared height above the card's bottom edge. It is the only logo on a card and it is there once.
 
 THE TEXT COLUMN. Every card declares the width its text may occupy, and nothing crosses it: the
 title walks the size ladder and wraps, and the fact lines wrap. This is scanned on the pixels of
@@ -26,17 +25,26 @@ THE COLLECTION CARD. It previews the collection page's own map at its declared s
 station, coloured by member survey in the hub's palette, with NO locator inset (a grouping of
 surveys has no single place to point at).
 
-THE LOCATOR INSET. On a survey card it is composited at _CARD_INSET_ALPHA rather than painted
-opaque, so the stations it covers still show through it, and only its centre marker stays solid.
+THE SURVEY MAP. A survey card draws its stations over the sea, the land, the fine coastline and the
+state borders, inside a frame nothing crosses.
 
-THE HUB CARDS. /surveys and /collections carry cards of their own rather than the portal's root
-card. They take the same left column, and their artwork is the full pixelated Australia DRAWN from
-the coastline the brand mark is derived from, on a lattice finer than the mark's, coloured by the
-palette stops the brand file declares. Nothing of the vendored artwork's bytes is read: the engine
-image ships no portal tree, so a card that reached for them would go blank exactly where the corpus
-is served.
+THE LOCATOR INSET. On a survey card it sits in the corner of the map that covers the fewest stations.
+It is composited at _CARD_INSET_ALPHA rather than painted opaque, so the stations it covers still show
+through it, and only its centre marker stays solid.
+
+THE HUB CARDS. /surveys and /collections carry cards of their own. They take the same left column,
+beside a map of every published station on the schematic outline of the continent, each in its data
+type's colour.
+
+THE HOME CARD. It previews the site itself: the wordmark set large, the tagline and what the site is
+for, beside the hub cards' map. The portal's own pages name it, and so does a page of the build that
+has no card of its own.
 """
+import hashlib
+import itertools
 import json
+import math
+import random
 import re
 import sys
 from pathlib import Path
@@ -50,6 +58,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / "extract"))
 sys.path.insert(0, str(REPO))
+import _pages  # noqa: E402
 import build_portal  # noqa: E402
 
 _WORKFLOW = REPO.parent / ".github" / "workflows" / "build-products.yml"
@@ -61,27 +70,39 @@ BASE = "https://ausmt.example.test"
 # stand on answers for a line it is not measuring. Each is read across the card's left column only,
 # out to the edge the family declares, so the map panel beside them can never answer for either.
 _LOCKUP_ROWS = (535, 630)
-# The top-left corner, wide enough to catch a lockup that drifted off the margin and short enough to
-# stop above the kind label under it. Nothing but the AusMT lockup may put ink here.
+# The light blue of the AuScope icon.
+_LOCKUP_LIGHT = (168, 164, 199)
+# The top-left corner, wide enough to catch a wordmark that drifted off the margin and short enough to
+# stop above the kind label under it. Nothing but the AusMT wordmark may put ink here.
 _CORNER_REGION = (0, 0, 400, 110)
-# The card's three text inks. A pixel of any of them past the declared column edge is type that has
-# crossed into the map panel, which is the failure the column rule exists to prevent.
-_TEXT_INKS = ((255, 255, 255), (143, 163, 176), (201, 212, 232), (150, 165, 195))
-# The block's fact-line inks, so a pin can render the line it is looking for in the ink the card
-# sets it in.
-_MUTED_INK = (143, 163, 176)
-_PERIOD_INK = (201, 212, 232)
+# The colours the cards draw in. test_the_cards_draw_in_the_pages_own_tokens holds each to its token.
+_COLOURS = _pages._CARD_COLOURS
+# The inks of the block between the title and the address: the fact lines and the one under them.
+_MUTED_INK = _COLOURS.muted
+_PERIOD_INK = _COLOURS.text
+_BLOCK_INKS = (_MUTED_INK, _PERIOD_INK)
+# Every ink the left column sets. A pixel of any of them past the declared column edge is type that
+# has crossed into the map panel, which is the failure the column rule exists to prevent.
+_TEXT_INKS = (*_BLOCK_INKS, _COLOURS.heading)
+# The four colours of the dotted Australia, which no card may carry.
+_OLD_MARK_INKS = ((57, 83, 220), (148, 68, 206), (228, 70, 150), (255, 102, 85))
 
 
-def _pages_module():
+# A few stations of every type, and one of a type that is not among the four, spread over the
+# continent for the hub cards.
+_HUB_STATIONS = [(116.0 + 1.3 * i, -23.0 - 0.45 * (i % 9), ty) for i, ty in
+                 enumerate(("LPMT", "BBMT", "AMT", "GDS", None) * 5)]
+
+
+def _cards_module():
     sys.path.insert(0, str(REPO / "extract"))
-    import _pages
-    return _pages
+    import _cards
+    return _cards
 
 
-def _address_rows(pages):
+def _address_rows(cardmod):
     """The address's OWN band: the line the emitter sets it on, down to the lockup's band."""
-    return (pages._CARD_WORDMARK_Y, _LOCKUP_ROWS[0])
+    return (cardmod._CARD_ADDRESS_Y, _LOCKUP_ROWS[0])
 
 
 def _survey(tmp_path, slug, name, lat, extra="", region="South Australia"):
@@ -151,34 +172,36 @@ def drawn(tmp_path_factory):
     column-edge scan over real survey names among them.
 
     Each entry is (card, the family's declared column edge, the word the card must name itself with)."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     out = tmp_path_factory.mktemp("drawn")
-    for name, kind, title in pages._HUB_CARDS:
-        pages._og_hub_card(out / f"{name}.png", kind=kind, title=title,
-                           lines=pages._HUB_CARD_LINES[name],
-                           counts_line=f"27 {name}" if name == "collections"
-                           else "27 surveys · 2,625 stations")
+    for name, kind, title in cardmod._HUB_CARDS:
+        cardmod._og_hub_card(out / f"{name}.png", colours=_COLOURS, kind=kind, title=title,
+                             lines=cardmod._HUB_CARD_LINES[name], stations=_HUB_STATIONS,
+                             counts_line=f"27 {name}" if name == "collections"
+                             else "27 surveys · 2,625 stations")
     pts = [(129.0 + 0.1 * i, -12.5 - 0.05 * i, "mt") for i in range(40)]
-    pages._og_card(out / "survey.png", kind="SURVEY", title="Vulcan 2022",
-                   subtitle="40 stations · BBMT", region_year="South Australia · 2022",
-                   period_line="0.005 - 10,000 s", points=pts)
-    assert pages._og_collection_card(
-        out / "collection.png", kind="COLLECTION", title="AusLAMP",
+    cardmod._og_card(out / "survey.png", colours=_COLOURS, kind="SURVEY", title="Vulcan 2022",
+                     subtitle="40 stations · BBMT", region_year="South Australia · 2022",
+                     period_line="0.005 - 10,000 s", points=pts)
+    assert cardmod._og_collection_card(
+        out / "collection.png", colours=_COLOURS, kind="COLLECTION", title="AusLAMP",
         facts_line="14 surveys · 500 stations", taxonomy_line="PROGRAMME · ACTIVE",
         coverage_line="2013 - present",
         member_labels=["A", "B"],
         member_points={"A": [(133.0, -25.0), (134.0, -26.0)], "B": [(140.0, -30.0)]})
-    return ((out / "survey.png", pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH, "SURVEY"),
-            (out / "collection.png", pages._CARD_MARGIN + pages._COLL_CARD_TEXT_WIDTH,
+    return ((out / "survey.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "SURVEY"),
+            (out / "collection.png", cardmod._CARD_MARGIN + cardmod._COLL_CARD_TEXT_WIDTH,
              "COLLECTION"),
-            (out / "surveys.png", pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH, "SURVEYS"),
-            (out / "collections.png", pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH, "COLLECTIONS"))
+            (out / "surveys.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "SURVEYS"),
+            (out / "collections.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "COLLECTIONS"))
 
 
-def _brand():
-    """The brand's declared truth, read here rather than restated, so a pin cannot agree with a
-    card that has drifted from the file both are supposed to follow."""
-    return json.loads((REPO.parent / "contract" / "brand.json").read_text(encoding="utf-8"))
+@pytest.fixture(scope="module")
+def home(tmp_path_factory):
+    """The home card over the hub cards' stations, drawn straight through its emitter."""
+    card = tmp_path_factory.mktemp("home") / "home.png"
+    _cards_module()._og_home_card(card, colours=_COLOURS, stations=_HUB_STATIONS)
+    return card
 
 
 def _hex_rgb(value):
@@ -187,19 +210,12 @@ def _hex_rgb(value):
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
 
 
-def _brand_stop(name):
-    """One palette stop's (r, g, b), from the brand file."""
-    hexes = {stop["name"]: stop["hex"] for stop in _brand()["palette"]["stops"]}
-    return _hex_rgb(hexes[name])
-
-
 def _ink(path, region):
     """(card size, every non-ground pixel in `region` as (x, y, colour)).
 
     Read off the rendered file rather than computed from the drawing code, so a change that moves a
     band fails here even if the constants behind it still look right."""
     from PIL import Image
-    pages = _pages_module()
     with Image.open(path) as im:
         img = im.convert("RGB")
     px = img.load()
@@ -207,7 +223,7 @@ def _ink(path, region):
     return img.size, [(x, y, px[x, y])
                       for y in range(y0, min(y1, img.size[1]))
                       for x in range(x0, min(x1, img.size[0]))
-                      if px[x, y] != pages._CARD_GROUND]
+                      if px[x, y] != _COLOURS.ground]
 
 
 def _box(pts):
@@ -215,20 +231,20 @@ def _box(pts):
             max(p[0] for p in pts), max(p[1] for p in pts))
 
 
-def _line_stamp(pages, text, font, ink, tracking=0):
+def _line_stamp(cardmod, text, font, ink, tracking=0):
     """(the glyphs `text` makes on the card's ground, their offset from the draw origin).
 
     A PNG holds no strings, so a pin that a card SETS a given line has to look for the glyphs that
     line makes. The stamp is drawn with the emitter's own face, ink and ground at an integer origin,
     which is how the card draws it, so a match is exact rather than approximate."""
     from PIL import Image, ImageDraw
-    ref = Image.new("RGB", pages._CARD_SIZE, pages._CARD_GROUND)
+    ref = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
     rd = ImageDraw.Draw(ref)
     if tracking:
-        pages._card_tracked(rd, (pages._CARD_MARGIN, 100), text, font, ink, tracking)
+        cardmod._card_tracked(rd, (cardmod._CARD_MARGIN, 100), text, font, ink, tracking)
     else:
-        rd.text((pages._CARD_MARGIN, 100), text, font=font, fill=ink)
-    ground = Image.new("RGB", pages._CARD_SIZE, pages._CARD_GROUND)
+        rd.text((cardmod._CARD_MARGIN, 100), text, font=font, fill=ink)
+    ground = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
     from PIL import ImageChops
     bbox = ImageChops.difference(ref, ground).getbbox()
     assert bbox, f"the stamp for {text!r} carries no ink"
@@ -248,69 +264,84 @@ def _sets_line(card_img, stamp, offset, rows):
 
 def _line_h():
     """The address's own line height, from the face the cards actually set the address in."""
-    pages = _pages_module()
-    return sum(pages._card_address_font(pages._CARD_WORDMARK_SIZE).getmetrics())
+    cardmod = _cards_module()
+    return sum(cardmod._card_address_font(cardmod._CARD_ADDRESS_SIZE).getmetrics())
 
 
 def _assert_address_line(path, edge):
-    """The address is a line of its own: coral, on the text margin, inside its declared line box,
+    """The address is a line of its own: in the heading colour, on the text margin, inside its declared line box,
     with no other ink sharing its band, and with the block above it stopping the clear space the
     column declares short of its first row.
 
     The clear space is measured from the block's OWN last ink row, scanned from the kind label
     down, because a block that stops one row above the address clears the band and still reads as
     one run of type with the signature inside it."""
-    pages = _pages_module()
-    band = _address_rows(pages)
+    cardmod = _cards_module()
+    band = _address_rows(cardmod)
     size, ink = _ink(path, (0, band[0], edge, band[1]))
     assert size == (1200, 630), f"{path}: a link-preview card is 1200x630, got {size}"
     assert ink, f"{path}: no address ink in the address band"
-    coral = _brand_stop("coral")
-    assert any(c == coral for _x, _y, c in ink), \
-        f"{path}: the address is set in the brand's coral {coral}, none of it is on the card"
+    assert any(c == _COLOURS.heading for _x, _y, c in ink), \
+        f"{path}: the address is set in the heading colour {_COLOURS.heading}, none of it is there"
     box = _box(ink)
     # The first glyph's own left side bearing is the only slack: the line starts on the margin.
-    assert pages._CARD_MARGIN <= box[0] <= pages._CARD_MARGIN + 2, \
+    assert cardmod._CARD_MARGIN <= box[0] <= cardmod._CARD_MARGIN + 2, \
         f"{path}: the address starts on the text margin, its ink starts at x={box[0]}"
-    _size, above = _ink(path, (0, pages._CARD_KIND_Y, edge, band[0]))
+    _size, above = _ink(path, (0, cardmod._CARD_KIND_Y, edge, band[0]))
     block = [y for _x, y, colour in above if colour in _TEXT_INKS]
     assert block, f"{path}: the card's left column sets no type above the address"
-    assert box[1] - max(block) >= pages._CARD_BLOCK_CLEAR, (
+    assert box[1] - max(block) >= cardmod._CARD_BLOCK_CLEAR, (
         f"{path}: the block's last ink row {max(block)} leaves {box[1] - max(block)} px above the "
-        f"address's first at {box[1]}; the column declares {pages._CARD_BLOCK_CLEAR}")
-    assert box[3] <= pages._CARD_WORDMARK_Y + _line_h(), (
+        f"address's first at {box[1]}; the column declares {cardmod._CARD_BLOCK_CLEAR}")
+    assert box[3] <= cardmod._CARD_ADDRESS_Y + _line_h(), (
         f"{path}: the address must sit inside its {_line_h()} px line from "
-        f"{pages._CARD_WORDMARK_Y}, its ink reaches y={box[3]}")
-    assert not [p for p in ink if p[2] in _TEXT_INKS], \
+        f"{cardmod._CARD_ADDRESS_Y}, its ink reaches y={box[3]}")
+    assert not [p for p in ink if p[2] in _BLOCK_INKS], \
         f"{path}: the block above must not reach into the address band"
 
 
-def _lockup_slot(pages):
+def _lockup_slot(cardmod):
     """The AuScope lockup's declared box, rebuilt from the shipped asset's own aspect."""
     from PIL import Image
-    with Image.open(pages._CARD_LOCKUP) as im:
-        w = round(pages._CARD_LOCKUP_SIZE * im.width / im.height)
-    top = pages._CARD_SIZE[1] - pages._CARD_LOCKUP_BASE - pages._CARD_LOCKUP_SIZE
-    return (pages._CARD_MARGIN, top, pages._CARD_MARGIN + w - 1,
-            top + pages._CARD_LOCKUP_SIZE - 1)
+    with Image.open(cardmod._CARD_LOCKUP) as im:
+        w = round(cardmod._CARD_LOCKUP_SIZE * im.width / im.height)
+    top = cardmod._CARD_SIZE[1] - cardmod._CARD_LOCKUP_BASE - cardmod._CARD_LOCKUP_SIZE
+    return (cardmod._CARD_MARGIN, top, cardmod._CARD_MARGIN + w - 1,
+            top + cardmod._CARD_LOCKUP_SIZE - 1)
 
 
 def _assert_auscope_lockup(path, edge):
-    """The lockup is white, sits in its declared bottom-left box, and is never taller than the
-    AusMT mark that opens the column."""
-    pages = _pages_module()
-    assert pages._CARD_LOCKUP_SIZE <= pages._CARD_CORNER_SIZE, (
-        f"the AuScope lockup ({pages._CARD_LOCKUP_SIZE} px) must not stand taller than the AusMT "
-        f"mark ({pages._CARD_CORNER_SIZE} px)")
+    """The lockup is the shipped artwork in its own colours, in its declared bottom-left box, and
+    nowhere else in the column.
+
+    Its light blue is on no other mark of the column, so a second logo shows as that colour above
+    the box."""
+    cardmod = _cards_module()
+    from PIL import Image
+    assert (cardmod._CARD_LOCKUP_SIZE, cardmod._CARD_LOCKUP_BASE) == (46, 44), (
+        "the lockup is 46 px high and 44 px clear of the card's edge, got "
+        f"{(cardmod._CARD_LOCKUP_SIZE, cardmod._CARD_LOCKUP_BASE)}")
     _size, ink = _ink(path, (0, _LOCKUP_ROWS[0], edge, _LOCKUP_ROWS[1]))
     assert ink, f"{path}: no AuScope lockup ink in its declared band"
-    slot = _lockup_slot(pages)
+    slot = _lockup_slot(cardmod)
     box = _box(ink)
     assert box[0] == slot[0] and box[1] >= slot[1] and box[2] <= slot[2] and box[3] <= slot[3], \
         f"{path}: the lockup's ink {box} must fill its declared slot {slot}"
-    assert any(min(c) >= 240 for _x, _y, c in ink), \
-        f"{path}: the lockup is drawn white, nothing in its band is"
-    bleed = [p for p in ink if p[0] < pages._CARD_MARGIN]
+    size = (slot[2] - slot[0] + 1, slot[3] - slot[1] + 1)
+    with Image.open(cardmod._CARD_LOCKUP) as im:
+        art = im.convert("RGBA").resize(size, Image.LANCZOS)
+    want = Image.new("RGB", size, _COLOURS.ground)
+    want.paste(art, (0, 0), art)
+    with Image.open(path) as im:
+        got = im.convert("RGB").crop((slot[0], slot[1], slot[2] + 1, slot[3] + 1))
+    assert got.tobytes() == want.tobytes(), \
+        f"{path}: the lockup's box holds something other than the shipped artwork"
+    _size, above = _ink(path, (0, 0, edge, slot[1]))
+    assert any(c == _LOCKUP_LIGHT for _x, _y, c in ink), \
+        f"{path}: the scan for a second logo is vacuous unless the first carries {_LOCKUP_LIGHT}"
+    assert not [p for p in above if p[2] == _LOCKUP_LIGHT], \
+        f"{path}: the AuScope logo is on the card a second time"
+    bleed = [p for p in ink if p[0] < cardmod._CARD_MARGIN]
     assert not bleed, \
         f"{path}: the lockup starts on the text margin, found ink at {bleed[:3]}"
 
@@ -318,21 +349,18 @@ def _assert_auscope_lockup(path, edge):
 def test_the_address_is_set_in_the_pinned_bold_face_at_the_declared_size():
     """The signature row's face and size, held as the numbers they are.
 
-    The address is the one string all three card families carry, and the root card's hand-made
-    artwork sets it in Inter Bold; the generated cards read a pinned copy of that same face from
-    beside the emitter so the three rows are one row rather than three that agree on the spelling.
-    The mark's height follows from the face, so pinning the face pins the row's whole geometry.
+    The address is the one string every card family carries, and the cards read its face from a pinned
+    copy beside the emitter, so the families share one row rather than agreeing on the spelling.
 
-    FAILS IF the address falls back to the bundled bitmap face, or the size drifts: either would
-    resize the mark beside it and break the row on every card in the corpus at once."""
-    pages = _pages_module()
-    assert pages._CARD_WORDMARK_SIZE == 34, \
-        f"the address is set at 34 px, got {pages._CARD_WORDMARK_SIZE}"
-    assert pages._CARD_ADDRESS_FACE.name == "_inter_bold.ttf", \
-        f"the address face is the pinned Inter Bold beside the emitter, got {pages._CARD_ADDRESS_FACE}"
-    font = pages._card_address_font(pages._CARD_WORDMARK_SIZE)
-    assert Path(font.path) == pages._CARD_ADDRESS_FACE, \
-        f"the face must be loaded from {pages._CARD_ADDRESS_FACE}, got {font.path}"
+    FAILS IF the address falls back to the library's face, or the size drifts."""
+    cardmod = _cards_module()
+    assert cardmod._CARD_ADDRESS_SIZE == 34, \
+        f"the address is set at 34 px, got {cardmod._CARD_ADDRESS_SIZE}"
+    assert cardmod._CARD_ADDRESS_FACE.name == "_inter_bold.ttf", \
+        f"the address face is the pinned Inter Bold beside the emitter, got {cardmod._CARD_ADDRESS_FACE}"
+    font = cardmod._card_address_font(cardmod._CARD_ADDRESS_SIZE)
+    assert Path(font.path) == cardmod._CARD_ADDRESS_FACE, \
+        f"the face must be loaded from {cardmod._CARD_ADDRESS_FACE}, got {font.path}"
     assert sum(font.getmetrics()) == 42, \
         f"the line stands on this face's 42 px line, got {sum(font.getmetrics())}"
 
@@ -345,11 +373,11 @@ def test_the_engine_carries_the_auscope_lockup_the_portal_serves():
 
     FAILS IF the shipped crop stops being the AuScope half of the lockup the portal serves, or if an
     asset no card draws still ships beside the emitter."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     engine_copy = REPO / "extract" / "_auscope_lockup.png"
-    portal_copy = REPO.parent / "portal" / "vendor" / "auscope-ncris-white.png"
+    portal_copy = REPO.parent / "portal" / "vendor" / "auscope-ncris-colour.png"
     assert engine_copy.is_file(), "the emitter must ship the lockup it draws"
-    assert not (REPO / "extract" / "_auscope_mark.png").exists(), \
+    assert sorted(p.name for p in (REPO / "extract").glob("*.png")) == [engine_copy.name], \
         "an asset no card draws must not ship beside the emitter"
     if not portal_copy.is_file():
         pytest.skip("engine image build: portal tree not shipped "
@@ -359,7 +387,7 @@ def test_the_engine_carries_the_auscope_lockup_the_portal_serves():
         full = src.convert("RGBA")
     assert full.size == (1919, 325), \
         f"the portal lockup moved off the size the crop was measured on, now {full.size}"
-    cut = full.crop((0, 0, pages._AUSCOPE_CROP_X, full.height))
+    cut = full.crop((0, 0, cardmod._AUSCOPE_CROP_X, full.height))
     want = cut.crop(cut.getbbox())
     with Image.open(engine_copy) as im:
         got = im.convert("RGBA")
@@ -369,43 +397,45 @@ def test_the_engine_carries_the_auscope_lockup_the_portal_serves():
         "the shipped lockup must be the AuScope crop of the portal's lockup, pixel for pixel"
 
 
-@pytest.mark.parametrize("engine_name, portal_rel", [
-    ("_ausmt_mark.png", "portal/vendor/brand/ausmt-mark-168.png"),
-    ("_inter_bold.ttf", "portal/tools/brand_font/Inter-Bold.ttf"),
-    ("_inter_bold_OFL.txt", "portal/tools/brand_font/OFL.txt"),
-])
-def test_the_engine_carries_the_portals_own_card_assets(engine_name, portal_rel):
-    """Everything the cards draw with ships beside the emitter, and every copy is the portal's file
-    byte for byte. FAILS IF the two ever differ: the corner mark or the address face would then
-    render one way on the portal's own surfaces and another on the cards the corpus serves.
+def test_the_bundled_face_is_the_one_its_provenance_note_records():
+    """The face, the licence text and the note ship beside the emitter, and the note's table describes
+    the bytes beside it. FAILS IF the face or the licence is swapped without a new record, the record
+    is edited without a new file, or one of the three goes missing.
 
-    The licence text is on this list because it is not documentation. Inter is Open Font Licence,
-    the engine image is a separate distribution from the portal, and a copy of the face shipped
-    without its licence is a licence breach rather than an untidy tree."""
-    engine_copy = REPO / "extract" / engine_name
-    portal_copy = REPO.parent / portal_rel
-    assert engine_copy.is_file(), f"the emitter must ship {engine_name}"
-    if not portal_copy.is_file():
-        pytest.skip("engine image build: portal tree not shipped "
-                    "(designed topology; the vendored mark is pinned from the checkout workflows)")
-    assert engine_copy.read_bytes() == portal_copy.read_bytes(), \
-        f"{engine_name} and {portal_rel} must be one asset, byte for byte"
+    The licence text is held because it is not documentation. Inter is Open Font Licence, and a copy
+    of the face shipped without its licence is a licence breach rather than an untidy tree."""
+    here = REPO / "extract"
+    face, licence = here / "_inter_bold.ttf", here / "_inter_bold_OFL.txt"
+    note = (here / "_inter_bold_PROVENANCE.md").read_text(encoding="utf-8")
+
+    def recorded(label):
+        row = re.search(rf"^\|\s*{label}\s*\|\s*(.*?)\s*\|$", note, flags=re.M)
+        assert row, f"the provenance table must carry a {label!r} row"
+        return row.group(1)
+
+    assert "https://github.com/rsms/inter" in recorded("Project")
+    assert face.name in recorded("Bundled file")
+    assert licence.name in recorded("Licence file")
+    assert f"`{hashlib.sha256(face.read_bytes()).hexdigest()}`" in recorded("Bundled sha256")
+    assert f"`{hashlib.sha256(licence.read_bytes()).hexdigest()}`" in recorded("Licence file")
+    assert recorded("Bundled size") == f"{face.stat().st_size:,} bytes"
+    assert "SIL Open Font License, Version 1.1" in licence.read_text(encoding="utf-8")
 
 
 def test_every_card_names_the_kind_of_thing_it_previews(drawn):
     """The card says what the reader has landed on before the title does: a tracked cap label
-    between the lockup and the title, in its own muted ink.
+    between the wordmark and the title, in the muted ink.
 
     The label is read as GLYPHS, drawn here with the emitter's own tracked setter, so a card that
     labelled a collection SURVEY fails. The pin is checked to discriminate on the same line: no two
     of the four words make the same stamp, and an entity card must not answer for the plural its hub
-    carries. The band between the lockup and the label is held empty, so a label that drifted up
-    into the lockup's clear space fails here rather than looking tidy."""
-    pages = _pages_module()
+    carries. The band between the wordmark and the label is held empty, so a label that drifted up
+    into the wordmark's clear space fails here rather than looking tidy."""
+    cardmod = _cards_module()
     from PIL import Image
-    font = pages._card_address_font(pages._CARD_KIND_SIZE)
-    stamps = {word: _line_stamp(pages, word, font, pages._CARD_KIND_INK,
-                                pages._CARD_KIND_TRACKING)
+    font = cardmod._card_address_font(cardmod._CARD_KIND_SIZE)
+    stamps = {word: _line_stamp(cardmod, word, font, _MUTED_INK,
+                                cardmod._CARD_KIND_TRACKING)
               for word in ("SURVEY", "COLLECTION", "SURVEYS", "COLLECTIONS")}
     made = {word: stamp.tobytes() for word, (stamp, _o) in stamps.items()}
     assert len(set(made.values())) == len(made), \
@@ -414,8 +444,8 @@ def test_every_card_names_the_kind_of_thing_it_previews(drawn):
         stamp, offset = stamps[word]
         with Image.open(card) as im:
             img = im.convert("RGB")
-        at = _sets_line(img, stamp, offset, (pages._CARD_KIND_Y, pages._CARD_KIND_Y + 1))
-        assert at == pages._CARD_KIND_Y, \
+        at = _sets_line(img, stamp, offset, (cardmod._CARD_KIND_Y, cardmod._CARD_KIND_Y + 1))
+        assert at == cardmod._CARD_KIND_Y, \
             f"{card.name}: the label {word} must be set on the card's own label line"
         # An entity card must not answer for the plural its hub carries. Only this direction can be
         # held: the singular's glyphs are the plural's own first letters, so a hub card sets them
@@ -423,22 +453,21 @@ def test_every_card_names_the_kind_of_thing_it_previews(drawn):
         for other in (w for w in stamps if w.startswith(word) and w != word):
             ostamp, ooffset = stamps[other]
             assert _sets_line(img, ostamp, ooffset,
-                              (pages._CARD_KIND_Y, pages._CARD_KIND_Y + 1)) is None, \
+                              (cardmod._CARD_KIND_Y, cardmod._CARD_KIND_Y + 1)) is None, \
                 f"{card.name}: a card labelled {word} must not read as {other}"
-        _size, quiet = _ink(card, (0, pages._CARD_CORNER_Y + pages._CARD_CORNER_SIZE + 1,
-                                   400, pages._CARD_KIND_Y))
+        _size, quiet = _ink(card, (0, cardmod._CARD_WORDMARK_Y + cardmod._CARD_WORDMARK_BAND + 1,
+                                   400, cardmod._CARD_KIND_Y))
         assert not quiet, \
-            f"{card.name}: the lockup's clear space carries ink at {quiet[:3]}"
+            f"{card.name}: the wordmark's clear space carries ink at {quiet[:3]}"
 
 
 def _survey_cards(built):
     """The per-survey cards the build wrote.
 
-    The flat og tree also holds the two HUB cards, which are a different family sharing the
-    directory rather than a survey each, so they are named out of this by the emitter's own list."""
-    pages = _pages_module()
-    hubs = {f"{name}.png" for name, _kind, _title in pages._HUB_CARDS}
-    return sorted(p for p in (built / "pages" / "og").glob("*.png") if p.name not in hubs)
+    The flat og tree also holds the two HUB cards and the HOME card, which share the directory
+    without being a survey each, so they are named out of this by the emitter's own list."""
+    reserved = {f"{name}.png" for name in _cards_module()._RESERVED_CARDS}
+    return sorted(p for p in (built / "pages" / "og").glob("*.png") if p.name not in reserved)
 
 
 def test_the_survey_cards_identity_line_counts_stations_and_names_the_type(built):
@@ -447,12 +476,12 @@ def test_the_survey_cards_identity_line_counts_stations_and_names_the_type(built
 
     Held on the glyphs the card sets rather than on the string the emitter passed, and the count
     comes from the fixture corpus's own EDI files rather than from a number written here."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
-    stamp, offset = _line_stamp(pages, f"{len(SAMPLE_EDIS)} stations", pages._card_font(29),
+    stamp, offset = _line_stamp(cardmod, f"{len(SAMPLE_EDIS)} stations", cardmod._card_font(29),
                                 _MUTED_INK)
-    old_stamp, old_offset = _line_stamp(pages, f"{len(SAMPLE_EDIS)}-station",
-                                        pages._card_font(29), _MUTED_INK)
+    old_stamp, old_offset = _line_stamp(cardmod, f"{len(SAMPLE_EDIS)}-station",
+                                        cardmod._card_font(29), _MUTED_INK)
     assert stamp.tobytes() != old_stamp.tobytes(), \
         "the pin is vacuous unless the two forms make different glyphs"
     cards = _survey_cards(built)
@@ -460,7 +489,7 @@ def test_the_survey_cards_identity_line_counts_stations_and_names_the_type(built
     for card in cards:
         with Image.open(card) as im:
             img = im.convert("RGB")
-        rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+        rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
         assert _sets_line(img, stamp, offset, rows) is not None, \
             f"{card.name}: the identity line must count stations"
         assert _sets_line(img, old_stamp, old_offset, rows) is None, \
@@ -473,21 +502,21 @@ def test_no_card_sets_the_extent_line(built):
 
     FAILS IF any card sets that line again, and the scan is checked to have teeth on the same line
     against a card drawn with it."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     import inspect
-    assert "dims_line" not in inspect.signature(pages._og_card).parameters, \
+    assert "dims_line" not in inspect.signature(cardmod._og_card).parameters, \
         "the card takes no extent line any more"
     from PIL import Image, ImageDraw
-    stamp, offset = _line_stamp(pages, "about", pages._card_font(26), (201, 212, 232))
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+    stamp, offset = _line_stamp(cardmod, "about", cardmod._card_font(26), _PERIOD_INK)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
     for card in sorted((built / "pages" / "og").rglob("*.png")):
         with Image.open(card) as im:
             img = im.convert("RGB")
         assert _sets_line(img, stamp, offset, rows) is None, \
             f"{card.name}: the extent line is set on this card"
-    bad = Image.new("RGB", pages._CARD_SIZE, pages._CARD_GROUND)
-    ImageDraw.Draw(bad).text((pages._CARD_MARGIN, 300), "about 118 x 22 km",
-                             font=pages._card_font(26), fill=(201, 212, 232))
+    bad = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    ImageDraw.Draw(bad).text((cardmod._CARD_MARGIN, 300), "about 118 x 22 km",
+                             font=cardmod._card_font(26), fill=_PERIOD_INK)
     assert _sets_line(bad, stamp, offset, rows) == 300, \
         "the extent scan is vacuous unless a card that sets that line fails it"
 
@@ -503,29 +532,29 @@ def test_a_disclosed_value_is_never_dropped_to_make_room(tmp_path):
 
     The same card drawn without the period band must set none, so the pin cannot be answered by a
     card that sets every line whether or not it was given one."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     strings = dict(title="Hanekup Eastern Queensland 2003", subtitle="33 stations · GDS",
                    region_year="Queensland, Northern Territory · 2003")
     pts = [(140.0 + 0.2 * i, -22.0 - 0.1 * i, "mt") for i in range(33)]
     card, bare = tmp_path / "disclosed.png", tmp_path / "undisclosed.png"
-    pages._og_card(card, kind="SURVEY", period_line="16 - 1,024 s", points=pts, **strings)
-    pages._og_card(bare, kind="SURVEY", period_line="", points=pts, **strings)
+    cardmod._og_card(card, colours=_COLOURS, kind="SURVEY", period_line="16 - 1,024 s", points=pts, **strings)
+    cardmod._og_card(bare, colours=_COLOURS, kind="SURVEY", period_line="", points=pts, **strings)
     with Image.open(card) as im:
         img = im.convert("RGB")
     with Image.open(bare) as im:
         without = im.convert("RGB")
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
-    wrapped, whole = pages._card_lines(d, strings["region_year"], pages._card_font(29),
-                                       pages._CARD_TEXT_WIDTH, 2)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
+    wrapped, whole = cardmod._card_lines(d, strings["region_year"], cardmod._card_font(29),
+                                         cardmod._CARD_TEXT_WIDTH, 2)
     assert whole and len(wrapped) == 2, \
         f"the pin is vacuous unless its geography line wraps, got {wrapped}"
     for line in wrapped:
-        stamp, offset = _line_stamp(pages, line, pages._card_font(29), _MUTED_INK)
+        stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _MUTED_INK)
         assert _sets_line(img, stamp, offset, rows) is not None, \
             f"the card must set {line!r}: a wrapped value arrives whole or not at all"
-    stamp, offset = _line_stamp(pages, "16 - 1,024 s", pages._card_font(26), _PERIOD_INK)
+    stamp, offset = _line_stamp(cardmod, "16 - 1,024 s", cardmod._card_font(26), _PERIOD_INK)
     assert _sets_line(img, stamp, offset, rows) is not None, \
         "the card must set the period band this survey disclosed"
     assert _sets_line(without, stamp, offset, rows) is None, \
@@ -534,8 +563,8 @@ def test_a_disclosed_value_is_never_dropped_to_make_room(tmp_path):
     # is the step the ladder preferred, so it did not come out of the title either.
     block = ((strings["subtitle"], 29, _MUTED_INK, 42),
              (strings["region_year"], 29, _MUTED_INK, 42), ("16 - 1,024 s", 26, _PERIOD_INK, 40))
-    chosen = pages._card_left_column(d, strings["title"], block, pages._CARD_TEXT_WIDTH, 2)
-    assert chosen[:2] == pages._card_title_block(d, strings["title"], pages._CARD_TEXT_WIDTH, 2), \
+    chosen = cardmod._card_left_column(d, strings["title"], block, cardmod._CARD_TEXT_WIDTH, 2)
+    assert chosen[:2] == cardmod._card_title_block(d, strings["title"], cardmod._CARD_TEXT_WIDTH, 2), \
         "the column closes its leading before it steps the title down"
 
 
@@ -548,25 +577,25 @@ def test_the_title_takes_the_step_before_the_block_gives_up_its_declared_type():
     sizes. FAILS IF the walk offers the block its type ladder under a title step it has not taken
     yet, which sets the science below the smallest size the card declares while the title keeps a
     size it was never promised."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     rows = (("56 stations · BBMT", 29, _MUTED_INK, 42),
             ("South Australia · 2016 - 2018", 29, _MUTED_INK, 42),
             ("0.000122 - 117,029 s across broadband bands", 26, _PERIOD_INK, 40))
     title = "Vulcan Deep Crustal Survey"
-    preferred = pages._card_title_block(d, title, pages._CARD_TEXT_WIDTH, 2)
-    assert preferred[0] > pages._CARD_TITLE_SIZES[-1], \
+    preferred = cardmod._card_title_block(d, title, cardmod._CARD_TEXT_WIDTH, 2)
+    assert preferred[0] > cardmod._CARD_TITLE_SIZES[-1], \
         f"the pin is vacuous unless the title starts above the ladder's last step, got {preferred}"
-    tight = min(lead for type_scale, lead in pages._CARD_BLOCK_FITS if type_scale == 1.0)
-    y = pages._CARD_TITLE_Y + len(preferred[1]) * round(preferred[0] * 1.18) + 8
-    _under, last = pages._card_lay_block(d, y, pages._CARD_BLOCK_FLOOR, rows,
-                                         pages._CARD_TEXT_WIDTH, 1.0, tight)
-    assert last > pages._card_block_ceiling(), (
+    tight = min(lead for type_scale, lead in cardmod._CARD_BLOCK_FITS if type_scale == 1.0)
+    y = cardmod._CARD_TITLE_Y + len(preferred[1]) * round(preferred[0] * 1.18) + 8
+    _under, last = cardmod._card_lay_block(d, y, cardmod._CARD_BLOCK_FLOOR, rows,
+                                           cardmod._CARD_TEXT_WIDTH, 1.0, tight)
+    assert last > cardmod._card_block_ceiling(), (
         "the pin is vacuous unless the block overflows at its declared sizes under the title step "
-        f"the ladder prefers; its last ink row {last} already clears {pages._card_block_ceiling()}")
+        f"the ladder prefers; its last ink row {last} already clears {cardmod._card_block_ceiling()}")
 
-    tsize, tlines, placed = pages._card_left_column(d, title, rows, pages._CARD_TEXT_WIDTH, 2)
+    tsize, tlines, placed = cardmod._card_left_column(d, title, rows, cardmod._CARD_TEXT_WIDTH, 2)
     assert tsize < preferred[0], (
         f"the title must take the step: it stayed at {preferred[0]} px while the block under it "
         "had to give up its declared type")
@@ -586,7 +615,7 @@ def test_the_column_has_a_fit_for_the_most_a_card_can_carry():
     clear space the column declares. Measured on the glyphs the face sets rather than on the nominal
     point sizes, because a descender reaches below the size and a fit chosen on the arithmetic alone
     would print into the address."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
     rows = (("3,236 stations · Broadband and long-period magnetotelluric", 29, _MUTED_INK, 42),
@@ -594,16 +623,16 @@ def test_the_column_has_a_fit_for_the_most_a_card_can_carry():
              _MUTED_INK, 42),
             ("0.000122 - 117,029 s across broadband and long-period bands", 26, _PERIOD_INK, 40))
     for text, size, _ink_, _step in rows:
-        lines, whole = pages._card_lines(d, text, pages._card_font(size),
-                                         pages._CARD_TEXT_WIDTH, 2)
+        lines, whole = cardmod._card_lines(d, text, cardmod._card_font(size),
+                                           cardmod._CARD_TEXT_WIDTH, 2)
         assert whole and len(lines) == 2, \
             f"the pin is vacuous unless {text!r} wraps to two whole lines, got {lines}"
     title = "Hanekup Eastern Queensland 2003"
-    preferred = pages._card_title_block(d, title, pages._CARD_TEXT_WIDTH, 2)
-    assert len(preferred[1]) == 2 and preferred[0] > pages._CARD_TITLE_SIZES[-1], \
+    preferred = cardmod._card_title_block(d, title, cardmod._CARD_TEXT_WIDTH, 2)
+    assert len(preferred[1]) == 2 and preferred[0] > cardmod._CARD_TITLE_SIZES[-1], \
         f"the pin is vacuous unless the title starts above the ladder's last step, got {preferred}"
-    tsize, tlines, placed = pages._card_left_column(d, title, rows, pages._CARD_TEXT_WIDTH, 2)
-    assert tsize in pages._CARD_TITLE_SIZES and len(tlines) <= 2, \
+    tsize, tlines, placed = cardmod._card_left_column(d, title, rows, cardmod._CARD_TEXT_WIDTH, 2)
+    assert tsize in cardmod._CARD_TITLE_SIZES and len(tlines) <= 2, \
         f"the title must land on the ladder inside its two lines, got {tsize} on {len(tlines)}"
     assert tsize < preferred[0], (
         "the title has to step down when the block under it has no room left at any notch; it "
@@ -612,13 +641,13 @@ def test_the_column_has_a_fit_for_the_most_a_card_can_carry():
     assert len(placed) == 6, \
         f"every line of every disclosed row must be placed, got {len(placed)} of 6"
     last = max(y + d.textbbox((0, 0), line, font=font)[3] for y, line, font, _i in placed)
-    assert last <= pages._card_block_ceiling(), (
+    assert last <= cardmod._card_block_ceiling(), (
         f"the block's last ink row {last} must clear the column's ceiling "
-        f"{pages._card_block_ceiling()}")
-    address_top = d.textbbox((0, pages._CARD_WORDMARK_Y), pages._CARD_WORDMARK,
-                             font=pages._card_address_font(pages._CARD_WORDMARK_SIZE))[1]
-    assert pages._card_block_ceiling() + pages._CARD_BLOCK_CLEAR <= address_top, (
-        f"the ceiling must keep {pages._CARD_BLOCK_CLEAR} px above the address's first ink row "
+        f"{cardmod._card_block_ceiling()}")
+    address_top = d.textbbox((0, cardmod._CARD_ADDRESS_Y), cardmod._CARD_ADDRESS,
+                             font=cardmod._card_address_font(cardmod._CARD_ADDRESS_SIZE))[1]
+    assert cardmod._card_block_ceiling() + cardmod._CARD_BLOCK_CLEAR <= address_top, (
+        f"the ceiling must keep {cardmod._CARD_BLOCK_CLEAR} px above the address's first ink row "
         f"{address_top}")
 
 
@@ -626,17 +655,17 @@ def test_the_block_rebalances_when_the_survey_discloses_no_years_and_no_periods(
     """Absent means absent: a survey with no years and no period band renders a SHORTER block rather
     than one with holes in it. Measured on the two cards' own ink, so a blank line reserved for an
     undisclosed value fails here."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     pts = [(133.0, -25.0, "mt"), (140.0, -30.0, "mt")]
     full = tmp_path / "full.png"
     bare = tmp_path / "bare.png"
-    pages._og_card(full, kind="SURVEY", title="Vulcan", subtitle="2 stations · BBMT",
-                   region_year="South Australia · 2016 - 2018", period_line="0.005 - 6310 s",
-                   points=pts)
-    pages._og_card(bare, kind="SURVEY", title="Vulcan", subtitle="2 stations · BBMT",
-                   region_year="", period_line="", points=pts)
-    band = (0, pages._CARD_TITLE_Y, pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH,
-            pages._CARD_WORDMARK_Y)
+    cardmod._og_card(full, colours=_COLOURS, kind="SURVEY", title="Vulcan", subtitle="2 stations · BBMT",
+                     region_year="South Australia · 2016 - 2018", period_line="0.005 - 6310 s",
+                     points=pts)
+    cardmod._og_card(bare, colours=_COLOURS, kind="SURVEY", title="Vulcan", subtitle="2 stations · BBMT",
+                     region_year="", period_line="", points=pts)
+    band = (0, cardmod._CARD_TITLE_Y, cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH,
+            cardmod._CARD_ADDRESS_Y)
     _s, full_ink = _ink(full, band)
     _s, bare_ink = _ink(bare, band)
     assert _box(bare_ink)[3] < _box(full_ink)[3], \
@@ -654,115 +683,95 @@ def test_the_block_never_reaches_into_the_address_or_the_lockup(drawn, tmp_path)
     FAILS IF a long title plus a wrapped fact line pushes the block down over the address or the
     lockup; the check has teeth on the same line against a card whose block is drawn past the
     ceiling."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     for card, edge, _word in drawn:
-        slot = _lockup_slot(pages)
-        for rows in (_address_rows(pages), _LOCKUP_ROWS):
+        slot = _lockup_slot(cardmod)
+        for rows in (_address_rows(cardmod), _LOCKUP_ROWS):
             _size, ink = _ink(card, (0, rows[0], edge, rows[1]))
-            # The lockup's own slot is the one thing allowed to put white in the lower band.
-            crossed = [p for p in ink if p[2] in _TEXT_INKS
+            # The lockup's blended edges can land on any ink, so its own slot is left out.
+            crossed = [p for p in ink if p[2] in _BLOCK_INKS
                        and not (slot[0] <= p[0] <= slot[2] and slot[1] <= p[1] <= slot[3])]
             assert not crossed, \
                 f"{card.name}: block ink in the band at {rows}, at {crossed[:3]}"
-    bad = Image.new("RGB", pages._CARD_SIZE, pages._CARD_GROUND)
-    ImageDraw.Draw(bad).text((pages._CARD_MARGIN, _address_rows(pages)[0] + 4), "0.005 - 6310 s",
-                             font=pages._card_font(26), fill=(201, 212, 232))
+    bad = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    ImageDraw.Draw(bad).text((cardmod._CARD_MARGIN, _address_rows(cardmod)[0] + 4), "0.005 - 6310 s",
+                             font=cardmod._card_font(26), fill=_PERIOD_INK)
     bad.save(tmp_path / "crossed.png", "PNG")
     _size, ink = _ink(tmp_path / "crossed.png",
-                      (0, _address_rows(pages)[0], 536, _address_rows(pages)[1]))
-    assert [p for p in ink if p[2] in _TEXT_INKS], \
+                      (0, _address_rows(cardmod)[0], 536, _address_rows(cardmod)[1]))
+    assert [p for p in ink if p[2] in _BLOCK_INKS], \
         "the band scan is vacuous unless a block drawn into it fails"
 
 
-def test_the_generated_cards_stand_on_the_root_cards_ground(built):
-    """One ground across all three card families. The root card is hand-made artwork on its own flat
-    field, and a generated card a few units off it reads, beside it in a feed, as a near miss rather
-    than as the same site. FAILS IF the literal drifts or a card stops using it."""
+def test_the_cards_draw_in_the_pages_own_tokens():
+    """Each colour a card draws in is the one the page stylesheet declares for that use, read out of
+    the :root block here by a reader of this file's own.
+
+    FAILS IF a card colour stops following its token, or a use moves to another token."""
+    block = _pages._CSS[_pages._CSS.index(":root{"):]
+    declared = {name.strip(): value.strip() for name, _, value in
+                (part.partition(":") for part in block[len(":root{"):block.index("}")].split(";"))}
+    uses = {"ground": "--bg", "text": "--text", "muted": "--muted", "heading": "--heading",
+            "line": "--map-line", "sea": "--map-bg", "land": "--coast-fill",
+            "coast": "--coast-line", "dot_edge": "--dot-edge", "inset": "--map-panel"}
+    assert vars(_COLOURS) == {use: _hex_rgb(declared[token]) for use, token in uses.items()}
+
+
+@pytest.mark.parametrize("token", ["--bg", "--coast-line"])
+def test_a_token_the_cards_need_and_the_page_lacks_stops_the_import(token):
+    """FAILS IF a renamed or deleted token falls back to a colour of the card's own."""
+    source = Path(_pages.__file__).read_text(encoding="utf-8")
+    declared = re.search(rf"(?<=[\s;]){token}:[^;]+;", source).group(0)
+    with pytest.raises(KeyError, match=token):
+        exec(compile(source.replace(declared, "", 1), "pages", "exec"), {"__name__": "pages"})
+
+
+def test_the_generated_cards_stand_on_the_pages_ground(built):
+    """One ground across the card families, and it is the ground of the page each card previews."""
     from PIL import Image
-    pages = _pages_module()
-    assert pages._CARD_GROUND == (7, 22, 47), \
-        f"the cards' ground is the root card artwork's own, got {pages._CARD_GROUND}"
     cards = sorted((built / "pages" / "og").rglob("*.png"))
     assert cards, "the build must render cards"
     for card in cards:
         with Image.open(card) as im:
             px = im.convert("RGB").load()
         for probe in ((0, 0), (1199, 0), (3, 315)):
-            assert px[probe] == pages._CARD_GROUND, \
-                f"{card.name}: the field at {probe} is {px[probe]}, not {pages._CARD_GROUND}"
+            assert px[probe] == _COLOURS.ground, \
+                f"{card.name}: the field at {probe} is {px[probe]}, not {_COLOURS.ground}"
 
 
-def test_every_generated_card_carries_the_ausmt_mark_in_its_top_left_corner(drawn):
-    """The mark names the site the card belongs to, and it leads rather than trails, so it sits on
-    the same text margin the title does with clear space under it.
-
-    Three things are held. The slot is the size and place it was settled at, held against literals
-    rather than against the constants that draw it, because a slot rebuilt from _CARD_CORNER_SIZE
-    grows with that constant and so would accept a mark of any size. The mark's ink stays inside
-    that slot, so it cannot grow into the title. And the slot's LEFT edge has teeth: the strip
-    between the card edge and the text margin, across the mark's own rows, must be empty, so a mark
-    drawn off the margin fails here rather than quietly sitting in the bleed."""
-    pages = _pages_module()
-    assert (pages._CARD_CORNER_SIZE, pages._CARD_CORNER_Y) == (52, 44), (
-        "the mark is drawn 52 px high at y 44, got "
-        f"{(pages._CARD_CORNER_SIZE, pages._CARD_CORNER_Y)}")
-    slot = (pages._CARD_MARGIN, pages._CARD_CORNER_Y,
-            pages._CARD_MARGIN + pages._CARD_CORNER_SIZE, pages._CARD_CORNER_Y
-            + pages._CARD_CORNER_SIZE)
-    assert slot == (60, 44, 112, 96), f"the mark's slot moved off its declared box, now {slot}"
-    for card, _edge, _word in drawn:
-        _size, ink = _ink(card, _CORNER_REGION)
-        assert ink, f"{card.name}: no lockup ink in the card's top-left corner"
-        mark = _box([p for p in ink if p[0] <= slot[2]])
-        assert (mark[0] >= slot[0] and mark[1] >= slot[1]
-                and mark[2] <= slot[2] and mark[3] <= slot[3]), \
-            f"{card.name}: the mark's ink {mark} must stay inside its slot {slot}"
-        word = [p for p in ink if p[0] > slot[2]]
-        assert word, f"{card.name}: the mark carries no word beside it"
-        wbox = _box(word)
-        assert wbox[1] >= slot[1] and wbox[3] <= slot[3], (
-            f"{card.name}: the word sits inside the mark's own rows {slot[1]} to {slot[3]}, "
-            f"its ink runs {wbox[1]} to {wbox[3]}")
-        bleed = [p for p in ink if p[0] < pages._CARD_MARGIN]
-        assert not bleed, \
-            f"{card.name}: the lockup must start on the text margin, found ink at {bleed[:3]}"
+def test_no_card_carries_a_colour_of_the_dotted_australia(drawn, home):
+    from PIL import Image
+    for card in (*(entry[0] for entry in drawn), home):
+        with Image.open(card) as im:
+            size = im.size
+        found = _count(card, (0, 0, *size), _OLD_MARK_INKS)
+        assert not any(found.values()), f"{card.name}: {found}"
 
 
-def test_the_ausmt_wordmark_is_set_at_the_brand_files_own_proportions(drawn):
-    """The word beside the mark is sized, spaced and inked from the brand file, scaled by the mark's
-    own height. Every number here is READ from that file rather than restated, so a card that drifted
-    from it fails even though both sides still look self-consistent.
+def test_every_card_opens_with_the_site_name_as_type_alone(drawn):
+    """AusMT stands on the text margin with no mark beside it: "Aus" in Inter Bold and "MT" in the
+    library's regular face, both in the heading colour, both on one baseline.
 
-    FAILS IF the word's size, its gap from the mark, its ink or its centring on the mark change
-    without the brand file changing with them."""
-    pages = _pages_module()
-    brand = _brand()
-    prop = brand["proportions"]
-    size = round(prop["wordmark_font_size"] * pages._CARD_CORNER_SIZE)
-    gap = round(prop["gap_mark_to_wordmark"] * pages._CARD_CORNER_SIZE)
-    hexed = brand["palette"]["wordmark_ink"]["on_dark"].lstrip("#")
-    want_ink = tuple(int(hexed[i:i + 2], 16) for i in (0, 2, 4))
+    The corner is compared pixel for pixel with the two parts set here, so a mark, a shifted part or
+    another ink all fail."""
+    cardmod = _cards_module()
+    assert "".join(cardmod._CARD_WORDMARK) == _pages._SITE_NAME
+    assert cardmod._CARD_WORDMARK == ("Aus", "MT")
     from PIL import Image, ImageDraw
-    d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    glyphs = d.textbbox((0, 0), brand["brand"], font=pages._card_address_font(size))
-    left = pages._CARD_MARGIN + pages._CARD_CORNER_SIZE + gap + glyphs[0]
-    mark_mid = pages._CARD_CORNER_Y + pages._CARD_CORNER_SIZE / 2
-    edge = pages._CARD_MARGIN + pages._CARD_CORNER_SIZE
-    for card, _cedge, _word in drawn:
-        _size, ink = _ink(card, (edge + 1, 0, _CORNER_REGION[2], _CORNER_REGION[3]))
-        assert ink, f"{card.name}: no word beside the mark"
-        box = _box(ink)
-        assert abs(box[0] - left) <= 1, (
-            f"{card.name}: the word starts {gap} px after the mark, at x {left}; its ink starts "
-            f"at {box[0]}")
-        assert abs((box[3] - box[1] + 1) - (glyphs[3] - glyphs[1])) <= 1, (
-            f"{card.name}: the word is set at {size} px, whose ink stands "
-            f"{glyphs[3] - glyphs[1]} px; this one stands {box[3] - box[1] + 1}")
-        assert abs((box[1] + box[3]) / 2 - mark_mid) <= 2, \
-            f"{card.name}: the word centres on the mark at {mark_mid}, it sits at {(box[1] + box[3]) / 2}"
-        assert any(c == want_ink for _x, _y, c in ink), \
-            f"{card.name}: the word is inked {want_ink}, no pixel of it is"
+    want = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    d = ImageDraw.Draw(want)
+    bold, regular = cardmod._card_address_font(40), cardmod._card_font(40)
+    left, top, _right, bottom = d.textbbox((0, 0), "Aus", font=bold)
+    y = 44 + round((52 - (bottom - top)) / 2) - top
+    d.text((60, y), "Aus", font=bold, fill=_COLOURS.heading)
+    base = y + top - d.textbbox((0, 0), "MT", font=regular)[1]
+    d.text((60 + d.textlength("Aus", font=bold), base), "MT", font=regular, fill=_COLOURS.heading)
+    for card, _edge, _word in drawn:
+        with Image.open(card) as im:
+            got = im.convert("RGB").crop(_CORNER_REGION)
+        assert got.tobytes() == want.crop(_CORNER_REGION).tobytes(), \
+            f"{card.name}: the corner holds something other than the wordmark alone"
 
 
 def test_every_card_family_signs_itself_with_the_address_and_the_auscope_lockup(drawn):
@@ -771,11 +780,12 @@ def test_every_card_family_signs_itself_with_the_address_and_the_auscope_lockup(
         _assert_auscope_lockup(card, edge)
 
 
-def _card_edge(pages, card):
+def _card_edge(cardmod, card):
     """The declared column edge of the family the card at this path belongs to."""
-    width = (pages._COLL_CARD_TEXT_WIDTH if card.parent.name == "collections"
-             else pages._CARD_TEXT_WIDTH)
-    return pages._CARD_MARGIN + width
+    width = (cardmod._COLL_CARD_TEXT_WIDTH if card.parent.name == "collections"
+             else cardmod._HOME_CARD_TEXT_WIDTH if card.name == "home.png"
+             else cardmod._CARD_TEXT_WIDTH)
+    return cardmod._CARD_MARGIN + width
 
 
 def test_every_card_the_build_writes_signs_itself_and_leaves_the_address_its_line(built):
@@ -791,34 +801,34 @@ def test_every_card_the_build_writes_signs_itself_and_leaves_the_address_its_lin
     The clear space between the block's last ink and the address's first is measured too, because a
     block that stops one row above the address clears the band and still reads as one run of type
     with the signature under it."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
     cards = sorted((built / "pages" / "og").rglob("*.png"))
     assert cards, "the build must render cards"
-    address_top = _address_rows(pages)[0]
+    address_top = _address_rows(cardmod)[0]
     for card in cards:
-        edge = _card_edge(pages, card)
+        edge = _card_edge(cardmod, card)
         _assert_address_line(card, edge)
         _assert_auscope_lockup(card, edge)
         with Image.open(card) as im:
             px = im.convert("RGB").load()
-        block = [y for y in range(pages._CARD_KIND_Y, address_top)
+        block = [y for y in range(cardmod._CARD_KIND_Y, address_top)
                  for x in range(edge)
                  if px[x, y] in _TEXT_INKS]
         assert block, f"{card.name}: the card's left column carries no block ink at all"
         ink = [(x, y) for y in range(address_top, _LOCKUP_ROWS[0])
-               for x in range(edge) if px[x, y] != pages._CARD_GROUND]
+               for x in range(edge) if px[x, y] != _COLOURS.ground]
         gap = min(y for _x, y in ink) - max(block)
-        assert gap >= pages._CARD_BLOCK_CLEAR, (
+        assert gap >= cardmod._CARD_BLOCK_CLEAR, (
             f"{card.name}: the block's last ink row {max(block)} leaves {gap} px above the "
             f"address's first at {min(y for _x, y in ink)}; the column declares "
-            f"{pages._CARD_BLOCK_CLEAR}")
+            f"{cardmod._CARD_BLOCK_CLEAR}")
 
 
-# The survey card's footprint panel: its fill and its rule. They are the panel's own two colours,
-# named here so a scan can find the frame the emitter drew rather than the box it was asked for.
-_PANEL_INKS = ((17, 26, 51), (43, 53, 87))
-# The footprint's dot colour, so a scan can count the stations a card plotted.
+# The survey card's map frame, its last row and column included.
+_FRAME = (624, 54, 1166, 576)
+# The colour of a station whose data type is not one of the four, as the footprints below have it, so
+# a scan can count the stations a card plotted.
 _DOT_INK = (79, 195, 217)
 # Three footprints the viewport rule has to hold at once: an east-west traverse, its north-south
 # mirror, and a compact block. A rule that only centres square footprints passes on the third alone.
@@ -830,11 +840,19 @@ _FOOTPRINTS = {
 }
 
 
-def _survey_card(pages, path, points):
+def _km_per_degree(lat):
+    """Kilometres in one degree of longitude and of latitude, from the WGS84 radii of curvature."""
+    a, e2 = 6378.137, 0.00669437999014
+    w = 1 - e2 * math.sin(math.radians(lat)) ** 2
+    return (math.radians(1) * a / math.sqrt(w) * math.cos(math.radians(lat)),
+            math.radians(1) * a * (1 - e2) / w ** 1.5)
+
+
+def _survey_card(cardmod, path, points):
     """One survey card over `points`, everything else held constant."""
-    pages._og_card(path, kind="SURVEY", title="Panel", subtitle=f"{len(points)} stations · BBMT",
-                   region_year="South Australia · 2022", period_line="0.005 - 10,000 s",
-                   points=points)
+    cardmod._og_card(path, colours=_COLOURS, kind="SURVEY", title="Panel", subtitle=f"{len(points)} stations · BBMT",
+                     region_year="South Australia · 2022", period_line="0.005 - 10,000 s",
+                     points=points)
     return path
 
 
@@ -876,10 +894,10 @@ def _blob_count(path, colour):
     return blobs
 
 
-def _fit_box(pages):
+def _fit_box(cardmod):
     """The box the footprint is fitted into: the panel less the padding it keeps on every side."""
-    px0, py0, px1, py1 = pages._CARD_PANEL
-    dx, dy = pages._CARD_PANEL_PAD * (px1 - px0), pages._CARD_PANEL_PAD * (py1 - py0)
+    px0, py0, px1, py1 = cardmod._CARD_PANEL
+    dx, dy = cardmod._CARD_PANEL_PAD * (px1 - px0), cardmod._CARD_PANEL_PAD * (py1 - py0)
     return (px0 + dx, py0 + dy, px1 - dx, py1 - dy)
 
 
@@ -893,15 +911,15 @@ def test_every_survey_card_draws_the_one_declared_footprint_panel(tmp_path):
     of constants cannot be changed in step to move the panel while every derived number agrees.
 
     FAILS IF the panel is fitted to the data instead of the data being fitted to the panel."""
-    pages = _pages_module()
-    px0, py0, px1, py1 = pages._CARD_PANEL
-    inset = pages._CARD_PANEL_INSET
+    cardmod = _cards_module()
+    px0, py0, px1, py1 = cardmod._CARD_PANEL
+    inset = cardmod._CARD_PANEL_INSET
     frame = (px0 - inset, py0 - inset, px1 + inset, py1 + inset)
-    assert frame == (624, 54, 1166, 576), f"the panel frame's declared box moved, now {frame}"
-    edge = pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH
+    assert frame == _FRAME, f"the panel frame's declared box moved, now {frame}"
+    edge = cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH
     for name, pts in sorted(_FOOTPRINTS.items()):
-        card = _survey_card(pages, tmp_path / f"{name}.png", pts)
-        drawn = _drawn_box(card, _PANEL_INKS, (edge, 0, pages._CARD_SIZE[0], pages._CARD_SIZE[1]))
+        card = _survey_card(cardmod, tmp_path / f"{name}.png", pts)
+        drawn = _drawn_box(card, (_COLOURS.line,), (edge, 0, cardmod._CARD_SIZE[0], cardmod._CARD_SIZE[1]))
         assert drawn == frame, f"{name}: the drawn panel {drawn} must be the declared panel {frame}"
 
 
@@ -910,7 +928,7 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
     on both axes.
 
     Four properties over the same three shapes. The fit is never distorted: the drawn spans are the
-    geographic spans at a single scale, so a traverse arrives as a traverse. It is padded: nothing
+    kilometre spans at a single scale, so a traverse arrives as a traverse. It is padded: nothing
     reaches into the band the panel keeps clear, which is what stops an edge station from sitting on
     the frame. It is centred: the footprint's own centre is the panel's centre. And it is MAXIMAL:
     one axis fills the padded box, so a rule that centred a footprint by shrinking it to a dot
@@ -918,14 +936,14 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
     declares cannot drift apart.
 
     FAILS IF the fit anchors a corner, or pads one axis only, or scales the axes separately."""
-    pages = _pages_module()
-    assert 0.08 <= pages._CARD_PANEL_PAD <= 0.15, (
+    cardmod = _cards_module()
+    assert 0.08 <= cardmod._CARD_PANEL_PAD <= 0.15, (
         f"the panel keeps between 8 and 15 percent of itself clear, it declares "
-        f"{pages._CARD_PANEL_PAD}")
-    px0, py0, px1, py1 = pages._CARD_PANEL
-    fx0, fy0, fx1, fy1 = _fit_box(pages)
+        f"{cardmod._CARD_PANEL_PAD}")
+    px0, py0, px1, py1 = cardmod._CARD_PANEL
+    fx0, fy0, fx1, fy1 = _fit_box(cardmod)
     for name, pts in sorted(_FOOTPRINTS.items()):
-        proj = pages._card_footprint_fit(pts)
+        proj, _locate = cardmod._card_footprint_fit(pts)
         plotted = [proj(lon, lat) for lon, lat, _t in pts]
         box = _box(plotted)
         assert box[0] >= fx0 - 0.5 and box[1] >= fy0 - 0.5, \
@@ -936,20 +954,53 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
             f"{name}: the footprint is not centred across the panel, its box is {box}"
         assert abs((box[1] + box[3]) / 2 - (py0 + py1) / 2) < 0.5, \
             f"{name}: the footprint is not centred down the panel, its box is {box}"
-        dlon = max(p[0] for p in pts) - min(p[0] for p in pts)
-        dlat = max(p[1] for p in pts) - min(p[1] for p in pts)
-        assert abs((box[2] - box[0]) * dlat - (box[3] - box[1]) * dlon) < 0.01, (
-            f"{name}: the two axes must share one scale; {dlon} x {dlat} degrees arrived as "
+        lats = [p[1] for p in pts]
+        kx, ky = _km_per_degree((min(lats) + max(lats)) / 2)
+        wide = (max(p[0] for p in pts) - min(p[0] for p in pts)) * kx
+        tall = (max(lats) - min(lats)) * ky
+        assert (box[2] - box[0]) / wide == pytest.approx((box[3] - box[1]) / tall, rel=1e-9), (
+            f"{name}: the two axes must share one scale; {wide} x {tall} km arrived as "
             f"{box[2] - box[0]} x {box[3] - box[1]} pixels")
         assert (box[2] - box[0] > fx1 - fx0 - 0.5) or (box[3] - box[1] > fy1 - fy0 - 0.5), (
             f"{name}: the fit must fill the padded box on one axis, it drew "
             f"{box[2] - box[0]} x {box[3] - box[1]} inside {fx1 - fx0} x {fy1 - fy0}")
-        card = _survey_card(pages, tmp_path / f"{name}.png", pts)
+        card = _survey_card(cardmod, tmp_path / f"{name}.png", pts)
         radius = 4
-        ink = _drawn_box(card, (_DOT_INK,), (px0, py0, px1, py1))
+        ink = _drawn_box(card, (_DOT_INK, _COLOURS.dot_edge), (px0, py0, px1, py1))
         assert all(abs(a - b) <= 2 for a, b in zip(
             ink, (box[0] - radius, box[1] - radius, box[2] + radius, box[3] + radius))), (
             f"{name}: the dots the card drew sit at {ink}, not where its declared fit puts them")
+
+
+@pytest.mark.parametrize("lat", [-12.0, -30.0, -43.0])
+def test_the_card_draws_a_kilometre_the_same_length_in_both_directions(lat):
+    """Two stations 100 km apart east to west are drawn as far apart as two 100 km apart north to
+    south, at the north, the middle and the south of the country."""
+    kx, ky = _km_per_degree(lat)
+    west, east = (135.0 - 50 / kx, lat), (135.0 + 50 / kx, lat)
+    south, north = (135.0, lat - 50 / ky), (135.0, lat + 50 / ky)
+    proj, _locate = _cards_module()._card_footprint_fit(
+        [(*pt, "mt") for pt in (west, east, south, north)])
+    across = math.dist(proj(*west), proj(*east))
+    down = math.dist(proj(*south), proj(*north))
+    assert across == pytest.approx(down, rel=1e-9), (
+        f"at {-lat} S, 100 km is {across:.1f} px across and {down:.1f} px down")
+
+
+@pytest.mark.parametrize("points", [
+    [(137.0, -30.0, "mt")],
+    [(137.0, -30.0, "mt"), (137.0, -30.0, "mt")],
+    [(137.0, -30.0, "mt"), (137.0, -30.4, "mt")],
+    [(137.0, -30.0, "mt"), (137.4, -30.0, "mt")],
+], ids=["one station", "one place", "no width", "no height"])
+def test_an_extent_with_no_width_or_no_height_lands_in_the_middle(points):
+    """The panel's middle is the middle of the stations on an axis they do not span."""
+    cardmod = _cards_module()
+    px0, py0, px1, py1 = cardmod._CARD_PANEL
+    proj, _locate = cardmod._card_footprint_fit(points)
+    box = _box([proj(lon, lat) for lon, lat, _t in points])
+    assert ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) == pytest.approx(
+        ((px0 + px1) / 2, (py0 + py1) / 2))
 
 
 def test_the_card_plots_every_station_it_was_given_and_moves_none(tmp_path):
@@ -962,16 +1013,16 @@ def test_the_card_plots_every_station_it_was_given_and_moves_none(tmp_path):
     to a grid or dropped an outlier to tighten the fit fails on the count or on the positions.
 
     FAILS IF the emitter plots anything but the point set it was handed."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     pts = [(129.0 + 0.45 * i, -20.0 - 0.05 * (i % 7), "mt") for i in range(24)]
-    card = _survey_card(pages, tmp_path / "plotted.png", pts)
+    card = _survey_card(cardmod, tmp_path / "plotted.png", pts)
     assert _blob_count(card, _DOT_INK) == len(pts), (
         f"the card must plot each of the {len(pts)} stations it was handed as its own mark, it "
         f"drew {_blob_count(card, _DOT_INK)}")
     from PIL import Image
     with Image.open(card) as im:
         px = im.convert("RGB").load()
-    proj = pages._card_footprint_fit(pts)
+    proj, _locate = cardmod._card_footprint_fit(pts)
     for lon, lat, _t in pts:
         x, y = proj(lon, lat)
         assert px[round(x), round(y)] == _DOT_INK, (
@@ -979,25 +1030,325 @@ def test_the_card_plots_every_station_it_was_given_and_moves_none(tmp_path):
             f"{px[round(x), round(y)]} there")
 
 
-def _panel_geometry(pages):
+def _panel_ink(card, inks):
+    """How many pixels of each of `inks` a survey card's map carries, its frame and inset left out."""
+    seen = dict.fromkeys(inks, 0)
+    for box in ((640, 70, 1150, 370), (640, 370, 940, 560)):
+        for ink, n in _count(card, box, inks).items():
+            seen[ink] += n
+    return seen
+
+
+def test_the_survey_map_shows_sea_and_land_by_the_coast_and_land_alone_inland(tmp_path):
+    """The map behind the stations is the country they stand in: water north of the Tamar mouth and
+    land south of it, both read clear of the inset, and nothing but land where no coast is near.
+
+    FAILS IF the coast is missing or misplaced, or a window all on land is drawn as sea."""
+    cardmod = _cards_module()
+    from PIL import Image
+    inks = (_COLOURS.sea, _COLOURS.land, _COLOURS.coast)
+    pts = [(146.70 + 0.05 * i, -41.02 - 0.05 * i, "BBMT") for i in range(8)]
+    coastal = _survey_card(cardmod, tmp_path / "coastal.png", pts)
+    assert all(n > 1_000 for n in _panel_ink(coastal, inks).values())
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(coastal) as im:
+        px = im.convert("RGB").load()
+    for place, want in (((146.80, -40.98), _COLOURS.sea), ((146.75, -41.25), _COLOURS.land)):
+        x, y = project(*place)
+        assert px[round(x), round(y)] == want, f"{place} is drawn {px[round(x), round(y)]}"
+    inland = _survey_card(cardmod, tmp_path / "inland.png",
+                          [(136.7 + 0.05 * i, -30.4 - 0.03 * i, "AMT") for i in range(8)])
+    seen = _panel_ink(inland, inks)
+    assert seen[_COLOURS.land] > 180_000 and not seen[_COLOURS.sea] and not seen[_COLOURS.coast], seen
+
+
+def test_the_survey_maps_coast_is_kept_to_half_a_pixel(tmp_path, monkeypatch):
+    """One station is drawn at a pixel to the kilometre, over a straight coast with a headland on it.
+    A headland a little under half a pixel high leaves the coast as it was, and one a little over
+    half a pixel is drawn.
+
+    FAILS IF the coast is simplified to another tolerance, or in units other than the card's pixels."""
+    import _au_coast_fine as fine
+    cardmod = _cards_module()
+    kx, ky = _km_per_degree(-30.0)
+
+    def coast(headland):
+        shore = -30.0 + 100 / ky
+        ring = [(125.0, shore), (135.0 - 40 / kx, shore), (135.0, shore + headland / ky),
+                (135.0 + 40 / kx, shore), (145.0, shore), (145.0, -40.0), (125.0, -40.0)]
+        monkeypatch.setattr(fine, "COAST_FINE", (ring + ring[:1],))
+        return _survey_card(cardmod, tmp_path / "coast.png", [(135.0, -30.0, "BBMT")]).read_bytes()
+    straight = coast(0)
+    assert coast(0.45) == straight
+    assert coast(0.55) != straight
+
+
+def _strays(img, inks):
+    """The colours of an image that are not the average of four pixels of `inks`, as {colour: count},
+    and how many pixels are a mix of two or more of them.
+
+    A resample rounds twice, so a channel may be one off."""
+    mixes = [tuple(sum(channel) / 4 for channel in zip(*four))
+             for four in itertools.combinations_with_replacement(inks, 4)]
+    strays, mixed = {}, 0
+    for n, colour in img.getcolors(1 << 20):
+        mixed += n * (colour not in inks)
+        if not any(all(abs(a - b) <= 1 for a, b in zip(colour, mix)) for mix in mixes):
+            strays[colour] = n
+    return strays, mixed
+
+
+def test_every_map_with_a_coast_line_is_drawn_at_twice_its_size(tmp_path, monkeypatch):
+    """A map drawn at twice its size and averaged down holds quarters of its colours along its edges.
+    Drawn straight onto the card it holds its own colours alone, and at three or four times the size
+    it holds finer shares than quarters.
+
+    FAILS IF the survey card's map, or the one the hub and home cards share, is drawn at another
+    size."""
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    survey, hub, home_card = (tmp_path / name for name in ("survey.png", "hub.png", "home.png"))
+    _survey_card(cardmod, survey, [(147.1, -41.2, "BBMT")])
+    cardmod._og_hub_card(hub, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=("A", "B"),
+                         counts_line="", stations=[])
+    cardmod._og_home_card(home_card, colours=_COLOURS, stations=[])
+    continent = (_COLOURS.ground, _COLOURS.land, _COLOURS.coast)
+    # The survey's map is read above its one station, which is drawn on the card itself.
+    for card, box, inks in ((survey, (640, 70, 1150, 300), (_COLOURS.sea, *continent[1:])),
+                            (hub, cardmod._HUB_CARD_BOX, continent),
+                            (home_card, (_home_map_left(cardmod), *cardmod._HOME_CARD_BOX[1:]),
+                             continent)):
+        with Image.open(card) as im:
+            strays, mixed = _strays(im.convert("RGB").crop(box), inks)
+        assert mixed > 1_000, f"{card.name}: {mixed} pixels lie between two colours"
+        assert not strays, f"{card.name}: {strays} are not quarters of the map's colours"
+
+
+def test_the_survey_map_draws_the_state_borders_as_dashes(tmp_path):
+    """The border of Western Australia runs down the middle of this map, on the 129th meridian."""
+    cardmod = _cards_module()
+    from PIL import Image
+    pts = [(128.0, -29.0, "LPMT"), (130.0, -29.0, "LPMT")]
+    card = _survey_card(cardmod, tmp_path / "border.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    x = round(project(129.0, -29.0)[0])
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    column = [px[x, y] for y in range(70, 560)]
+    assert set(column) >= {_COLOURS.line, _COLOURS.land}
+    runs = sum(a != _COLOURS.line and b == _COLOURS.line for a, b in zip(column, column[1:]))
+    assert 25 <= runs <= 35, f"490 px of a line dashed 9 on and 7 off holds about 31 dashes, not {runs}"
+
+
+def test_the_survey_map_draws_the_borders_brought_to_the_fine_coast(tmp_path, monkeypatch):
+    """Each outline module is handed a border of its own, on its own meridian, so the one drawn says
+    which module the card read, whatever either holds.
+
+    FAILS IF the card draws the schematic outline's borders, which stop short of the fine coast or
+    run past it."""
+    import _au_coast_fine as fine
+    import _au_outline as schematic
+    cardmod = _cards_module()
+    monkeypatch.setattr(fine, "BORDERS_FINE", (((133.0, -20.0), (133.0, -30.0)),))
+    monkeypatch.setattr(schematic, "BORDERS", (((135.0, -20.0), (135.0, -30.0)),))
+    pts = [(132.0, -25.0, "LPMT"), (136.0, -25.0, "LPMT")]
+    card = _survey_card(cardmod, tmp_path / "borders.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    # The rows above the inset, whose own outline is drawn in the borders' colour.
+    drawn = {}
+    for name, lon in (("fine", 133.0), ("schematic", 135.0)):
+        x = round(project(lon, -25.0)[0])
+        drawn[name] = _count(card, (x - 3, 70, x + 4, 370), (_COLOURS.line,))[_COLOURS.line]
+    assert drawn["fine"] > 100 and not drawn["schematic"], f"border pixels by module: {drawn}"
+
+
+@pytest.mark.parametrize("points", [
+    [(144.7 + 0.2 * i, -40.8 - 0.18 * i, "LPMT") for i in range(16)],
+    [(137.0, -34.0, "BBMT")],
+    [(136.7 + 0.05 * i, -30.4 - 0.03 * i, "AMT") for i in range(8)],
+], ids=["island", "one station", "inland"])
+def test_nothing_of_the_survey_map_is_outside_its_frame(tmp_path, points):
+    """The coast, the inset and the stations all stay inside the frame, whose corners are rounded."""
+    card = _survey_card(_cards_module(), tmp_path / "card.png", points)
+    left, top, right, bottom = _FRAME
+    _size, ink = _ink(card, (537, 0, 1200, 630))
+    outside = [p for p in ink if not (left <= p[0] <= right and top <= p[1] <= bottom)]
+    assert not outside, f"ink outside the frame at {outside[:3]}"
+    corners = {(x, y) for x in (left, left + 1, right - 1, right)
+               for y in (top, top + 1, bottom - 1, bottom)}
+    assert not corners & {(x, y) for x, y, _c in ink}, "the map shows past the rounded corners"
+
+
+def test_every_station_is_drawn_over_the_coast_in_its_data_types_colour(tmp_path, monkeypatch):
+    """Stations standing on the coastline itself: each shows its own colour at its own place, edged
+    where the dot is large enough to hold an edge. The inset is left off, because it covers stations."""
+    import _au_coast_fine as fine
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    tasmania = fine.COAST_FINE[1]
+    types = ("LPMT", "BBMT", "AMT", "GDS", None)
+    pts = [(*place, types[i % 5]) for i, place in enumerate(tasmania[::len(tasmania) // 40])]
+    card = _survey_card(cardmod, tmp_path / "shore.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    want = {"LPMT": (63, 136, 200), "BBMT": (255, 193, 79), "AMT": (159, 203, 90),
+            "GDS": (206, 52, 138), None: _DOT_INK}
+    places = [(*project(lon, lat), ty) for lon, lat, ty in pts]
+    apart = [p for p in places if all(p is q or math.dist(p[:2], q[:2]) > 9 for q in places)]
+    assert {ty for _x, _y, ty in apart} == set(want), "the scan needs a clear station of each type"
+    for x, y, ty in apart:
+        assert px[round(x), round(y)] == want[ty], f"{ty} at {(x, y)} is {px[round(x), round(y)]}"
+    whole = (0, 0, *cardmod._CARD_SIZE)
+    assert _count(card, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
+    dense = _survey_card(cardmod, tmp_path / "dense.png", pts * 6)
+    assert not _count(dense, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
+
+
+@pytest.mark.parametrize("stations, radius, edged", [(60, 4, True), (200, 3, True), (201, 2.2, False)])
+def test_a_survey_dot_takes_an_edge_from_a_radius_of_three_pixels(tmp_path, monkeypatch, stations,
+                                                                  radius, edged):
+    """Every dot is read on its own, on a grid that keeps them apart: one of 3 pixels or more has the
+    edge colour around its own, and a smaller one is all its own colour.
+
+    FAILS IF the edge starts at another radius. The inset is left off, because it covers stations."""
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    assert cardmod._dot_radius(stations) == radius, "the counts here no longer stand either side of 3"
+    pts = [(132.0 + 0.25 * (i % 15), -23.0 - 0.25 * (i // 15), "GDS") for i in range(stations)]
+    card = _survey_card(cardmod, tmp_path / "dots.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    edges = []
+    for lon, lat, _ty in pts:
+        x, y = (round(v) for v in project(lon, lat))
+        assert px[x, y] == _type_ink("GDS"), f"the station at {(x, y)} is {px[x, y]}"
+        edges.append(sum(px[i, j] == _COLOURS.dot_edge
+                         for i in range(x - 6, x + 7) for j in range(y - 6, y + 7)))
+    if edged:
+        assert min(edges) >= 12, f"{edges.count(0)} of {stations} dots of radius {radius} have no edge"
+    else:
+        assert not any(edges), f"{stations - edges.count(0)} dots of radius {radius} have an edge"
+
+
+def _inset_corner(card):
+    """Which corner of the map the locator inset sits in, read off its marker."""
+    box = _drawn_box(card, (_COLOURS.heading,), _FRAME)
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return ("bottom " if y > 315 else "top ") + ("right" if x > 895 else "left")
+
+
+def test_the_inset_sits_in_the_corner_that_covers_the_fewest_stations(tmp_path):
+    """Stations crowded into three corners in turn leave the inset the fourth, and stations in one
+    corner alone move it only when that corner is the one it prefers.
+
+    FAILS IF the inset stays put over stations it could step clear of."""
+    cardmod = _cards_module()
+    crowds = {name: [(lon + 0.1 * i, lat + 0.1 * j, "BBMT") for i in range(3) for j in range(3)]
+              for name, lon, lat in (("bottom right", 136.3, -28.0), ("bottom left", 132.0, -28.0),
+                                     ("top right", 136.3, -23.8), ("top left", 132.0, -23.8))}
+    middle = [(134.3, -25.9, "BBMT")]
+    for free in crowds:
+        points = sum((pts for name, pts in crowds.items() if name != free), middle)
+        assert _inset_corner(_survey_card(cardmod, tmp_path / "three.png", points)) == free
+    # A station in each corner keeps the extent, so one crowd on top of them is what differs.
+    corners = middle + [pts[0] for pts in crowds.values()]
+    for crowded, want in (("bottom right", "bottom left"), ("bottom left", "bottom right"),
+                          ("top right", "bottom right"), ("top left", "bottom right")):
+        card = _survey_card(cardmod, tmp_path / "one.png", corners + crowds[crowded])
+        assert _inset_corner(card) == want, f"a crowd in the {crowded}"
+    assert _inset_corner(_survey_card(cardmod, tmp_path / "even.png", corners)) == "bottom right"
+
+
+def test_the_insets_panel_is_its_150_wide_map_and_its_outset_on_each_side(tmp_path, monkeypatch):
+    """The panel is what differs between a card with the inset and the same card without it. Its map
+    is 150 wide and 125 high, the shape of the extent it draws, and the outset is 10 on each side. The
+    outline takes one pixel more, because the last row and column are drawn.
+
+    FAILS IF the inset is drawn at another size or away from its place in the corner."""
+    from PIL import Image, ImageChops
+    cardmod = _cards_module()
+    pts = [(135.0, -25.0, "BBMT")]
+    paths = [_survey_card(cardmod, tmp_path / "with.png", pts)]
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    paths.append(_survey_card(cardmod, tmp_path / "without.png", pts))
+    with Image.open(paths[0]) as shown, Image.open(paths[1]) as bare:
+        left, top, right, bottom = ImageChops.difference(shown.convert("RGB"), bare.convert("RGB")).getbbox()
+    assert (right - left, bottom - top) == (150 + 2 * 10 + 1, 125 + 2 * 10 + 1)
+    assert (right - 1, bottom - 1) == (_FRAME[2] - 10, _FRAME[3] - 10), "ten pixels from the frame"
+
+
+def test_a_survey_centred_off_the_insets_map_gets_no_inset(tmp_path):
+    """Seafloor stations far to the east have no place on the locator's map of the continent. A marker
+    set down beside that map would sit past the frame, and one held to its edge would be in the
+    wrong place."""
+    cardmod = _cards_module()
+    pts = [(150.0 + 2.0 * i, -36.0 - 0.3 * i, "LPMT") for i in range(9)]
+    card = _survey_card(cardmod, tmp_path / "far.png", pts)
+    _size, ink = _ink(card, (537, 0, 1200, 630))
+    assert not [p for p in ink if p[2] == _COLOURS.heading]
+    assert max(p[0] for p in ink) == _FRAME[2]
+
+
+def test_a_survey_with_no_extent_is_drawn_at_a_pixel_to_the_kilometre(tmp_path):
+    """One station, or all of them in one place, gives no span to scale by: the map then shows the
+    country around it at one pixel to the kilometre, with the station in the middle."""
+    cardmod = _cards_module()
+    from PIL import Image
+    one = [(147.1, -41.2, "BBMT")]
+    project, locate = cardmod._card_footprint_fit(one)
+    west, north = locate(640, 70)
+    kx, ky = _km_per_degree(-41.2)
+    assert ((147.1 - west) * kx, (north + 41.2) * ky) == pytest.approx((255, 245))
+    assert project(147.1, -41.2) == pytest.approx((895, 315))
+    cards = []
+    for name, points in (("one.png", one), ("place.png", one * 2)):
+        cardmod._og_card(tmp_path / name, colours=_COLOURS, kind="SURVEY", title="One place",
+                         subtitle="", region_year="", period_line="", points=points)
+        with Image.open(tmp_path / name) as im:
+            cards.append(im.convert("RGB"))
+    assert cards[0].tobytes() == cards[1].tobytes()
+    assert cards[0].getpixel((895, 315)) == (255, 193, 79)
+    seen = _panel_ink(tmp_path / "one.png", (_COLOURS.sea, _COLOURS.land, _COLOURS.coast))
+    assert all(n > 1_000 for n in seen.values()), "Tasmania and the mainland's south coast are in view"
+
+
+def test_the_insets_marker_is_a_dot_in_a_ring_both_in_the_heading_colour(tmp_path):
+    """The marker is read off a card whose stations are far from it: the ring gives its place, and the
+    dot fills the middle of it."""
+    from PIL import Image
+    card = _survey_card(_cards_module(), tmp_path / "card.png", [(135.0, -25.0, "BBMT")])
+    left, top, right, bottom = _drawn_box(card, (_COLOURS.heading,), _FRAME)
+    assert (right - left, bottom - top) == (28, 28), "the ring is 14 px in radius"
+    x, y = (left + right) // 2, (top + bottom) // 2
+    with Image.open(card) as im:
+        dot = im.convert("RGB").crop((x - 3, y - 3, x + 4, y + 4))
+    assert dot.getcolors() == [(49, _COLOURS.heading)]
+
+
+def _panel_geometry(cardmod):
     """(map box, panel frame box) for the collection card, REBUILT from the constants the emitter
     draws with rather than restated here, so a change to the map scale moves this with it. The pin
     below then holds the arithmetic's answer against the literal geometry the design was drawn on,
     which is what stops a self-consistent change from quietly resizing the card."""
     import _au_outline as au
     ext = au.EXTENT
-    pw = pages._COLL_CARD_MAP_PX
+    pw = cardmod._COLL_CARD_MAP_PX
     ph = round(pw * (ext["n"] - ext["s"]) / (ext["e"] - ext["w"]))
-    px0 = pages._CARD_SIZE[0] - pages._CARD_PANEL_AIR - pages._CARD_PANEL_INSET - pw
+    px0 = cardmod._CARD_SIZE[0] - cardmod._CARD_PANEL_AIR - cardmod._CARD_PANEL_INSET - pw
     py0 = 70 + ((560 - 70) - ph) // 2
-    inset = pages._CARD_PANEL_INSET
+    inset = cardmod._CARD_PANEL_INSET
     return (px0, py0, pw, ph), (px0 - inset, py0 - inset, px0 + pw + inset, py0 + ph + inset)
 
 
-def _panel_box(pages):
+def _panel_box(cardmod):
     """The collection card's map, shrunk 24 px per side so an edge pixel of the panel's own frame
     cannot answer either of the pins below."""
-    (px0, py0, pw, ph), _ = _panel_geometry(pages)
+    (px0, py0, pw, ph), _ = _panel_geometry(cardmod)
     return (px0 + 24, py0 + 24, px0 + pw - 24, py0 + ph - 24)
 
 
@@ -1021,18 +1372,15 @@ def test_the_collection_card_draws_its_members_in_their_own_colours_and_no_inset
     a collection spanning a continent has no single place to point at.
 
     The inset is detected by the colour its own PANEL FILL lands on when composited at
-    _CARD_INSET_ALPHA. Two nearer-looking probes do not work. Counting card ground does not
-    separate the families, because a translucent inset punches no ground-coloured hole in a survey
-    card either. And the inset's copper centre marker is a member colour in the hub palette, so a
-    collection whose member happens to be drawn in copper would fail a marker count for a reason
-    that has nothing to do with insets. The blend is a colour only compositing can produce.
+    _CARD_INSET_ALPHA, a colour only compositing can produce.
 
     The pin is checked to have teeth on the same line: a survey card built over a footprint the
     inset actually covers must be full of that blend."""
-    pages = _pages_module()
-    box = _panel_box(pages)
-    palette = {pages._rgb(c) for c in pages._COLL_PAL}
-    inset_fill = _blend(pages, (17, 26, 51))
+    cardmod = _cards_module()
+    box = _panel_box(cardmod)
+    from _mapstyle import _COLL_PAL
+    palette = {cardmod._rgb(c) for c in _COLL_PAL}
+    inset_fill = _blend(cardmod, _COLOURS.land)
     assert inset_fill not in palette, \
         f"the inset probe {inset_fill} must not be a member colour, or it cannot discriminate"
     card = built / "pages" / "og" / "collections" / "cardcoll.png"
@@ -1043,11 +1391,33 @@ def test_the_collection_card_draws_its_members_in_their_own_colours_and_no_inset
         f"a two-member collection must draw two member colours, found {sorted(hits)}"
     assert seen[inset_fill] == 0, \
         f"an inset would put {seen[inset_fill]} composited pixels in the map; this card has none"
-    survey = _grid_card(pages, tmp_path / "inset.png")
+    survey = _grid_card(cardmod, tmp_path / "inset.png")
     covered = _count(survey, (900, 380, 1200, 630), (inset_fill,))[inset_fill]
     assert covered > 1000, (
         "the no-inset pin is vacuous unless an inset-bearing card fails it; the survey card showed "
         f"only {covered} composited pixels")
+
+
+def test_the_collection_card_draws_land_on_the_page_maps_sea(drawn):
+    """The panel is the sea's colour in open water and in the corner of its frame, and the land's in
+    the middle of the continent.
+
+    FAILS IF the panel takes the ground of the locator inset, which is a colour of its own."""
+    import _au_outline as au
+    cardmod = _cards_module()
+    from PIL import Image
+    card = next(path for path, _edge, word in drawn if word == "COLLECTION")
+    (px0, py0, pw, ph), frame = _panel_geometry(cardmod)
+    ext = au.EXTENT
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+
+    def at(lon, lat):
+        return px[round(px0 + (lon - ext["w"]) / (ext["e"] - ext["w"]) * pw),
+                  round(py0 + (ext["n"] - lat) / (ext["n"] - ext["s"]) * ph)]
+    assert _COLOURS.sea not in (_COLOURS.inset, _COLOURS.ground, _COLOURS.land)
+    assert at(130.0, -36.0) == at(114.0, -42.0) == px[frame[0] + 8, frame[1] + 8] == _COLOURS.sea
+    assert at(133.0, -28.0) == _COLOURS.land
 
 
 def test_the_collection_map_is_drawn_at_the_declared_scale(built):
@@ -1056,48 +1426,48 @@ def test_the_collection_map_is_drawn_at_the_declared_scale(built):
     lands on are held: the constants must multiply out, AND the frame the emitter actually drew must
     be the box the design was drawn on, so a pair of constants cannot be changed in step to move the
     panel while every derived number still agrees with itself."""
-    pages = _pages_module()
-    assert pages._COLL_CARD_MAP_PX == round(
-        pages._COLL_CARD_MAP_WIDTH * pages._COLL_CARD_MAP_SCALE), \
+    cardmod = _cards_module()
+    assert cardmod._COLL_CARD_MAP_PX == round(
+        cardmod._COLL_CARD_MAP_WIDTH * cardmod._COLL_CARD_MAP_SCALE), \
         "the map's pixel width is its base width at the declared scale"
-    _, frame = _panel_geometry(pages)
+    _, frame = _panel_geometry(cardmod)
     assert frame == (522, 44, 1166, 586), f"the panel frame's declared box moved, now {frame}"
     from PIL import Image
     card = built / "pages" / "og" / "collections" / "cardcoll.png"
     with Image.open(card) as im:
         px = im.convert("RGB").load()
-    frame_ink = (pages._rgb(pages._MAP_PANEL), pages._rgb(pages._MAP_PANEL_LINE))
+    frame_ink = (_COLOURS.sea, _COLOURS.line)
     pts = [(x, y) for y in range(630) for x in range(400, 1200) if px[x, y] in frame_ink]
     drawn = (min(p[0] for p in pts), min(p[1] for p in pts),
              max(p[0] for p in pts), max(p[1] for p in pts))
     assert drawn == frame, f"the drawn panel {drawn} must be the declared panel {frame}"
-    air = pages._CARD_SIZE[0] - 1 - drawn[2]
-    assert air == pages._CARD_PANEL_AIR - 1, \
-        f"the panel keeps {pages._CARD_PANEL_AIR} px against the card's edge, its ink leaves {air}"
+    air = cardmod._CARD_SIZE[0] - 1 - drawn[2]
+    assert air == cardmod._CARD_PANEL_AIR - 1, \
+        f"the panel keeps {cardmod._CARD_PANEL_AIR} px against the card's edge, its ink leaves {air}"
 
 
-def _grid_card(pages, path, alpha=None):
+def _grid_card(cardmod, path, alpha=None):
     """A survey card over a square footprint dense enough that stations land under the locator
-    inset. The fixture corpus cannot answer the pin below on its own: the footprint panel's shape
-    follows the survey's own aspect, and on a wide survey the inset falls clear of the panel
-    entirely, so the card that tests the compositing is built here with the geometry it needs."""
+    inset, which is what no survey of the fixture corpus does: every corner of the map is as full as the
+    next, so the inset cannot step clear of them."""
     pts = [(120.0 + 25.0 * i / 19, -35.0 + 24.0 * j / 19, "mt")
            for i in range(20) for j in range(20)]
-    saved = pages._CARD_INSET_ALPHA
+    saved = cardmod._CARD_INSET_ALPHA
     if alpha is not None:
-        pages._CARD_INSET_ALPHA = alpha
+        cardmod._CARD_INSET_ALPHA = alpha
     try:
-        pages._og_card(path, kind="SURVEY", title="Grid", subtitle="400 stations",
-                       region_year="Test", period_line="period", points=pts)
+        cardmod._og_card(path, colours=_COLOURS, kind="SURVEY", title="Grid", subtitle="400 stations",
+                         region_year="Test", period_line="period", points=pts)
     finally:
-        pages._CARD_INSET_ALPHA = saved
+        cardmod._CARD_INSET_ALPHA = saved
     return path
 
 
-def _blend(pages, over):
+def _blend(cardmod, over):
     """The colour the inset's own fill lands on when composited over `over` at the declared alpha."""
-    return tuple(round(pages._CARD_INSET_ALPHA * g + (1 - pages._CARD_INSET_ALPHA) * o)
-                 for g, o in zip(pages._CARD_GROUND, over))
+    alpha = round(255 * cardmod._CARD_INSET_ALPHA) / 255
+    return tuple(round(alpha * g + (1 - alpha) * o)
+                 for g, o in zip(_COLOURS.inset, over))
 
 
 def test_the_locator_inset_lets_the_footprint_show_through(tmp_path):
@@ -1108,58 +1478,47 @@ def test_the_locator_inset_lets_the_footprint_show_through(tmp_path):
     Three properties, all read off the pixels. The inset's fill over the footprint panel is the
     declared blend rather than either of the two flat colours. Stations UNDER the inset survive as
     the blend of the station colour, which is the whole point. And the centre marker is still
-    exactly copper, because the one mark that says where must not be halved.
+    exactly the heading colour, because the one mark that says where must not be halved.
 
     Teeth: the same card rendered opaque shows none of the second colour at all."""
-    pages = _pages_module()
-    panel_blend, dot_blend, copper = (_blend(pages, (17, 26, 51)),
-                                      _blend(pages, (79, 195, 217)), (239, 114, 86))
-    assert panel_blend not in ((17, 26, 51), pages._CARD_GROUND), \
+    cardmod = _cards_module()
+    assert cardmod._CARD_INSET_ALPHA == 0.92
+    panel_blend, dot_blend, marker = (_blend(cardmod, _COLOURS.land),
+                                      _blend(cardmod, _DOT_INK), _COLOURS.heading)
+    assert panel_blend not in (_COLOURS.land, _COLOURS.inset), \
         "a translucent inset cannot land on either flat colour it sits between"
-    card = _grid_card(pages, tmp_path / "grid.png")
+    card = _grid_card(cardmod, tmp_path / "grid.png")
     inset = (900, 380, 1200, 630)
-    seen = _count(card, inset, (panel_blend, dot_blend, copper))
+    seen = _count(card, inset, (panel_blend, dot_blend, marker))
     assert seen[panel_blend] > 1000, \
         f"the inset's fill must be the {panel_blend} blend, found {seen[panel_blend]} pixels"
     assert seen[dot_blend] > 100, (
         f"stations under the inset must show through as {dot_blend}; found {seen[dot_blend]}, so "
         "the inset is hiding the footprint it is explaining")
-    assert seen[copper] > 100, \
-        f"the centre marker stays opaque copper, found {seen[copper]} pixels"
-    opaque = _count(_grid_card(pages, tmp_path / "opaque.png", alpha=1.0), inset, (dot_blend,))
+    assert seen[marker] > 100, \
+        f"the centre marker stays opaque, found {seen[marker]} pixels"
+    opaque = _count(_grid_card(cardmod, tmp_path / "opaque.png", alpha=1.0), inset, (dot_blend,))
     assert opaque[dot_blend] == 0, (
         "the show-through pin is vacuous unless an opaque inset fails it; the opaque card still "
         f"showed {opaque[dot_blend]} blended pixels")
 
 
-def _column_inks():
-    """Every ink the left column sets: the block's, plus the AusMT wordmark's and the address's,
-    both read from the brand file the emitter reads them from.
+def _column_overrun(cardmod, path, edge, right):
+    """Every text-ink pixel on a rendered card between the declared column edge and its map.
 
-    They are a separate tuple from _TEXT_INKS, which keeps the address's band clear of the block
-    above it: the address's own coral belongs INSIDE that band, while here every one of these inks
-    is type that must stay on the column's side of the edge."""
-    return _TEXT_INKS + (_hex_rgb(_brand()["palette"]["wordmark_ink"]["on_dark"]),
-                         _brand_stop("coral"))
-
-
-def _column_overrun(pages, path, edge, right=None):
-    """Every text-ink pixel on a rendered card that sits past the declared column edge.
-
-    The scan runs the WHOLE column, from the lockup that opens it to the lockup that closes it, so
-    the wordmark and the address are answered for as well as the block between them: each of those
-    is a line that can grow, and a line nothing scans can grow into the map panel.
-
-    `right` stops the scan short of artwork drawn in the brand's own palette: the ramp ends on the
-    accent the address is set in, so on a hub card the gutter between the column and the artwork is
-    the strip that can answer, and a line that crossed the edge starts inside it."""
+    The scan runs the WHOLE column, from the wordmark that opens it to the lockup that closes it, so
+    each line that can grow is answered for. It stops at the map, whose own marks take the heading
+    colour, and a line that crossed the edge starts before it."""
     from PIL import Image
     with Image.open(path) as im:
         px = im.convert("RGB").load()
-    inks = _column_inks()
-    return [(x, y) for y in range(pages._CARD_CORNER_Y, _LOCKUP_ROWS[1])
-            for x in range(edge + 1, right or pages._CARD_SIZE[0])
-            if px[x, y] in inks]
+    return [(x, y) for y in range(cardmod._CARD_WORDMARK_Y, _LOCKUP_ROWS[1])
+            for x in range(edge + 1, right) if px[x, y] in _TEXT_INKS]
+
+
+def _panel_left(cardmod):
+    """Where the survey card's map frame starts."""
+    return cardmod._CARD_PANEL[0] - cardmod._CARD_PANEL_INSET
 
 
 def test_each_card_family_declares_a_column_that_clears_its_map():
@@ -1173,21 +1532,21 @@ def test_each_card_family_declares_a_column_that_clears_its_map():
     the design argues for: a 70 px title beside a bordered panel needs to read as space rather than
     as a near miss. The collection column gives up width to the enlarged map and keeps exactly
     _CARD_PANEL_AIR, the same air that panel keeps against the card's own edge."""
-    pages = _pages_module()
-    survey_edge = pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH
-    assert (pages._CARD_TEXT_WIDTH, survey_edge) == (476, 536), \
-        f"the survey column is 476 px ending at x 536, got {pages._CARD_TEXT_WIDTH} to {survey_edge}"
+    cardmod = _cards_module()
+    survey_edge = cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH
+    assert (cardmod._CARD_TEXT_WIDTH, survey_edge) == (476, 536), \
+        f"the survey column is 476 px ending at x 536, got {cardmod._CARD_TEXT_WIDTH} to {survey_edge}"
     # 640 is the footprint panel's map origin and _CARD_PANEL_INSET its frame's outset from it.
-    assert 640 - pages._CARD_PANEL_INSET - survey_edge == 88, \
+    assert 640 - cardmod._CARD_PANEL_INSET - survey_edge == 88, \
         "the survey column must keep 88 px of gutter against the footprint panel"
 
-    coll_edge = pages._CARD_MARGIN + pages._COLL_CARD_TEXT_WIDTH
-    assert (pages._COLL_CARD_TEXT_WIDTH, coll_edge) == (428, 488), (
-        f"the collection column is 428 px ending at x 488, got {pages._COLL_CARD_TEXT_WIDTH} "
+    coll_edge = cardmod._CARD_MARGIN + cardmod._COLL_CARD_TEXT_WIDTH
+    assert (cardmod._COLL_CARD_TEXT_WIDTH, coll_edge) == (428, 488), (
+        f"the collection column is 428 px ending at x 488, got {cardmod._COLL_CARD_TEXT_WIDTH} "
         f"to {coll_edge}")
-    _, frame = _panel_geometry(pages)
-    assert frame[0] - coll_edge == pages._CARD_PANEL_AIR, (
-        f"the collection column must keep {pages._CARD_PANEL_AIR} px against its panel at "
+    _, frame = _panel_geometry(cardmod)
+    assert frame[0] - coll_edge == cardmod._CARD_PANEL_AIR, (
+        f"the collection column must keep {cardmod._CARD_PANEL_AIR} px against its panel at "
         f"{frame[0]}, it leaves {frame[0] - coll_edge}")
 
 
@@ -1198,33 +1557,39 @@ def test_no_card_lets_its_text_cross_its_declared_column_edge(built):
 
     Each family is scanned against ITS OWN declared width, because the collection card gives up
     column to its enlarged map."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     for card in _survey_cards(built):
-        over = _column_overrun(pages, card, pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH)
+        over = _column_overrun(cardmod, card, cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH,
+                               _panel_left(cardmod))
         assert not over, f"{card.name}: text ink past the survey column edge at {over[:3]}"
-    for name, _kind, _title in pages._HUB_CARDS:
+    for name, _kind, _title in cardmod._HUB_CARDS:
         card = built / "pages" / "og" / f"{name}.png"
-        over = _column_overrun(pages, card, pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH,
-                               right=pages._HUB_CARD_BOX[0])
+        over = _column_overrun(cardmod, card, cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH,
+                               cardmod._HUB_CARD_BOX[0])
         assert not over, f"{card.name}: text ink past the hub column edge at {over[:3]}"
     for card in sorted((built / "pages" / "og" / "collections").glob("*.png")):
-        over = _column_overrun(pages, card, pages._CARD_MARGIN + pages._COLL_CARD_TEXT_WIDTH)
+        over = _column_overrun(cardmod, card, cardmod._CARD_MARGIN + cardmod._COLL_CARD_TEXT_WIDTH,
+                               _panel_geometry(cardmod)[1][0])
         assert not over, f"{card.name}: text ink past the collection column edge at {over[:3]}"
+    card = built / "pages" / "og" / "home.png"
+    over = _column_overrun(cardmod, card, _card_edge(cardmod, card), _home_map_left(cardmod))
+    assert not over, f"{card.name}: text ink past the home column edge at {over[:3]}"
 
 
 def test_the_column_scan_catches_a_title_that_crosses_the_edge(tmp_path):
     """The scan above is vacuous unless it fails on a card that breaks the rule. The corpus has no
     such card any more, by construction, so one is drawn here: the same title the emitter would set,
     put down at the top of the ladder with no wrapping, which is what the old card did."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     title = "Southwest Western Australia Array registry code 15"
-    img = Image.new("RGB", pages._CARD_SIZE, pages._CARD_GROUND)
-    ImageDraw.Draw(img).text((pages._CARD_MARGIN, pages._CARD_TITLE_Y), title,
-                             font=pages._card_font(pages._CARD_TITLE_SIZES[0]), fill=(255, 255, 255))
+    img = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    ImageDraw.Draw(img).text((cardmod._CARD_MARGIN, cardmod._CARD_TITLE_Y), title,
+                             font=cardmod._card_font(cardmod._CARD_TITLE_SIZES[0]), fill=_COLOURS.heading)
     bad = tmp_path / "overrun.png"
     img.save(bad, "PNG")
-    over = _column_overrun(pages, bad, pages._CARD_MARGIN + pages._CARD_TEXT_WIDTH)
+    over = _column_overrun(cardmod, bad, cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH,
+                           _panel_left(cardmod))
     assert over, "the column scan must catch a title set at the top of the ladder with no column rule"
 
 
@@ -1232,16 +1597,16 @@ def test_the_known_offender_fits_the_column_by_stepping_down_and_wrapping(tmp_pa
     """The card the column rule was written for. Its title at 70 px and its three-state region line
     both once ran across the footprint panel; the title now steps down the ladder to fit on one
     line, and the region wraps to a second rather than crossing the edge."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    assert pages._CARD_TITLE_SIZES == (70, 57, 48, 40), \
-        f"the title ladder's declared steps moved, now {pages._CARD_TITLE_SIZES}"
-    size, lines = pages._card_title_block(d, "Musgraves APY 2016", pages._CARD_TEXT_WIDTH, 2)
+    assert cardmod._CARD_TITLE_SIZES == (70, 57, 48, 40), \
+        f"the title ladder's declared steps moved, now {cardmod._CARD_TITLE_SIZES}"
+    size, lines = cardmod._card_title_block(d, "Musgraves APY 2016", cardmod._CARD_TEXT_WIDTH, 2)
     assert lines == ["Musgraves APY 2016"], f"the title must stay on one line, got {lines}"
     assert size == 48, f"the title steps down to 48 px to hold that line, got {size}"
     region = "South Australia / Western Australia / Northern Territory - 2016 - 2018"
-    wrapped, whole = pages._card_lines(d, region, pages._card_font(29), pages._CARD_TEXT_WIDTH, 2)
+    wrapped, whole = cardmod._card_lines(d, region, cardmod._card_font(29), cardmod._CARD_TEXT_WIDTH, 2)
     assert whole and len(wrapped) == 2, \
         f"the region line must arrive whole across two lines, got {wrapped}"
 
@@ -1249,11 +1614,15 @@ def test_the_known_offender_fits_the_column_by_stepping_down_and_wrapping(tmp_pa
 def test_a_page_only_ever_advertises_a_card_that_was_written(built):
     """FAILS IF a page names a card URL with no file behind it. The page once derived the URL from
     "is Pillow importable", which is a claim about the environment and not about the file, so a
-    failed write shipped an og:image that every link-preview fetcher resolved to a 404."""
+    failed write shipped an og:image that every link-preview fetcher resolved to a 404.
+
+    A station page has no card of its own, so it names the home card."""
+    station = min(page.stem for page in (built / "pages" / "stations").glob("*.html"))
     for rel, want in (("surveys/card-a.html", "/data/pages/og/card-a.png"),
                       ("collections/cardcoll.html", "/data/pages/og/collections/cardcoll.png"),
                       ("surveys/index.html", "/data/pages/og/surveys.png"),
-                      ("collections/index.html", "/data/pages/og/collections.png")):
+                      ("collections/index.html", "/data/pages/og/collections.png"),
+                      (f"stations/{station}.html", "/data/pages/og/home.png")):
         page = (built / "pages" / rel).read_text(encoding="utf-8")
         m = re.search(r'property="og:image" content="([^"]+)"', page)
         assert m, f"{rel}: og:image required"
@@ -1266,13 +1635,13 @@ def test_a_page_only_ever_advertises_a_card_that_was_written(built):
 
 def test_a_collection_with_no_disclosed_positions_gets_no_card(tmp_path):
     """A bare coastline would read as a collection with no coverage, which is a claim about the data
-    rather than about the map. Nothing is written, and the page falls back to the root card."""
-    pages = _pages_module()
+    rather than about the map. Nothing is written, and the page falls back to the home card."""
+    cardmod = _cards_module()
     card = tmp_path / "empty.png"
-    wrote = pages._og_collection_card(card, kind="COLLECTION", title="Empty",
-                                      facts_line="0 surveys", taxonomy_line="",
-                                      coverage_line="",
-                                      member_labels=["A"], member_points={"A": []})
+    wrote = cardmod._og_collection_card(card, colours=_COLOURS, kind="COLLECTION", title="Empty",
+                                        facts_line="0 surveys", taxonomy_line="",
+                                        coverage_line="",
+                                        member_labels=["A"], member_points={"A": []})
     assert wrote is False and not card.exists(), "no positions means no card at all"
 
 
@@ -1285,7 +1654,7 @@ def test_every_collection_whose_members_place_them_gets_its_own_card(built):
     which is why the fixture carries two: a pin over a single collection cannot tell an automatic
     rule from a special case.
 
-    FAILS IF a collection whose members disclose positions reaches its page with the root card's
+    FAILS IF a collection whose members disclose positions reaches its page with the home card's
     URL, or if a card is written for a collection no page names."""
     cards = {p.stem for p in (built / "pages" / "og" / "collections").glob("*.png")}
     named = {}
@@ -1319,7 +1688,7 @@ def test_the_collection_card_states_the_coverage_its_record_carries(tmp_path):
     The line is read back as GLYPHS off the rendered card, in the ink and at the size the card sets
     it, and the card drawn from a record that discloses none must set none, so the pin cannot be
     answered by a card that sets a line whatever it was given."""
-    pages = _pages_module()
+    cardmod, pages = _cards_module(), _pages
     assert pages._collection_coverage({"start_year": 2013, "status": "active"}) == "2013 - present"
     assert pages._collection_coverage({"start_year": 1966, "status": "completed"}) == "from 1966"
     assert pages._collection_coverage({"start_year": None, "status": "active"}) == ""
@@ -1327,8 +1696,8 @@ def test_the_collection_card_states_the_coverage_its_record_carries(tmp_path):
     pts = {"A": [(133.0, -25.0), (140.0, -30.0)]}
     card, bare = tmp_path / "covered.png", tmp_path / "bare.png"
     for path, coverage in ((card, "2013 - present"), (bare, "")):
-        assert pages._og_collection_card(
-            path, kind="COLLECTION", title="AusLAMP",
+        assert cardmod._og_collection_card(
+            path, colours=_COLOURS, kind="COLLECTION", title="AusLAMP",
             facts_line="14 surveys · 500 stations", taxonomy_line="PROGRAMME · ACTIVE",
             coverage_line=coverage, member_labels=["A"], member_points=pts)
     from PIL import Image
@@ -1336,8 +1705,8 @@ def test_the_collection_card_states_the_coverage_its_record_carries(tmp_path):
         img = im.convert("RGB")
     with Image.open(bare) as im:
         without = im.convert("RGB")
-    stamp, offset = _line_stamp(pages, "2013 - present", pages._card_font(29), _MUTED_INK)
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+    stamp, offset = _line_stamp(cardmod, "2013 - present", cardmod._card_font(29), _MUTED_INK)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
     assert _sets_line(img, stamp, offset, rows) is not None, \
         "the card must set the coverage its record carries"
     assert _sets_line(without, stamp, offset, rows) is None, \
@@ -1350,32 +1719,32 @@ def test_the_built_collection_card_takes_its_coverage_from_its_own_record(built)
 
     FAILS IF the coverage is assembled from the member surveys' years, or from the date the record
     was last maintained, rather than read off the collection record itself."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
     with Image.open(built / "pages" / "og" / "collections" / "cardcoll.png") as im:
         img = im.convert("RGB")
-    stamp, offset = _line_stamp(pages, "2013 - present", pages._card_font(29), _MUTED_INK)
+    stamp, offset = _line_stamp(cardmod, "2013 - present", cardmod._card_font(29), _MUTED_INK)
     assert _sets_line(img, stamp, offset,
-                      (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)) is not None, \
+                      (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)) is not None, \
         "the built card must set the coverage its collection record declares"
 
 
 def test_the_collection_card_keeps_the_whole_title_by_stepping_the_type_down(tmp_path):
     """A title that is silently cut is a title the card gets wrong. The longest name in the corpus
     is a programme's full expansion, and it has to arrive whole."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     long_title = "Australian Lithospheric Architecture Magnetotelluric Project"
     card = tmp_path / "long.png"
-    assert pages._og_collection_card(card, kind="COLLECTION", title=long_title,
-                                     facts_line="14 surveys", taxonomy_line="programme",
-                                     coverage_line="2013 - present",
-                                     member_labels=["A"],
-                                     member_points={"A": [(133.0, -25.0), (140.0, -30.0)]})
+    assert cardmod._og_collection_card(card, colours=_COLOURS, kind="COLLECTION", title=long_title,
+                                       facts_line="14 surveys", taxonomy_line="programme",
+                                       coverage_line="2013 - present",
+                                       member_labels=["A"],
+                                       member_points={"A": [(133.0, -25.0), (140.0, -30.0)]})
     from PIL import ImageDraw, Image
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    size, lines = pages._card_title_block(d, long_title, pages._COLL_CARD_TEXT_WIDTH, 3)
+    size, lines = cardmod._card_title_block(d, long_title, cardmod._COLL_CARD_TEXT_WIDTH, 3)
     assert " ".join(lines) == long_title, f"the title must arrive whole, got {lines}"
-    assert size in pages._CARD_TITLE_SIZES, f"the title must land on the ladder, got {size}"
+    assert size in cardmod._CARD_TITLE_SIZES, f"the title must land on the ladder, got {size}"
 
 
 def test_the_cards_are_reachable_at_the_url_the_pages_name(built):
@@ -1387,7 +1756,7 @@ def test_the_cards_are_reachable_at_the_url_the_pages_name(built):
     for page in (built / "pages").rglob("*.html"):
         text = page.read_text(encoding="utf-8")
         for url in re.findall(r'property="og:image" content="([^"]+)"', text):
-            assert url.startswith(f"{BASE}/data/") or url == f"{BASE}/vendor/social-card.png", \
+            assert url.startswith(f"{BASE}/data/pages/og/"), \
                 f"{page.name}: og:image must be a served URL, got {url}"
 
 
@@ -1395,93 +1764,131 @@ def test_the_cards_are_reachable_at_the_url_the_pages_name(built):
 # The hub cards
 # ==================================================================================================
 
-# The two inks the hub card's own lines are set in: the tagline in the brand file's declared tagline
-# ink, the counts in the block's muted one.
-_TAGLINE_INK = _hex_rgb(_brand()["palette"]["tagline_ink"]["on_dark"])
+# The ink of the lines under a hub card's title. Its counts take the block's muted one.
+_TAGLINE_INK = _COLOURS.text
 
 
 def _hub_cards(built):
     """The two hub cards the build wrote, as (name, path)."""
-    pages = _pages_module()
-    return [(name, built / "pages" / "og" / f"{name}.png") for name, _k, _t in pages._HUB_CARDS]
+    cardmod = _cards_module()
+    return [(name, built / "pages" / "og" / f"{name}.png") for name, _k, _t in cardmod._HUB_CARDS]
 
 
-def test_the_hub_lattice_is_the_brand_marks_own_silhouette_drawn_finer():
-    """The hub artwork is DRAWN from the coastline, on a lattice finer than the mark's.
-
-    The brand keeps the full pixelated Australia and the simplified dot mark as related but
-    different assets, so the card cannot simply enlarge the mark. What is held is that the two come
-    off one construction: run at the mark's own grid, the emitter's lattice reproduces the brand
-    file's dot list cell for cell, and the grid the card actually draws at is finer on both axes.
-
-    FAILS IF the lattice drifts off the coastline the mark is derived from, or the card's grid stops
-    being the finer of the two, either of which makes the hub card a second silhouette rather than
-    the same one at a second resolution."""
-    pages = _pages_module()
-    geom = _brand()["geometry"]
-    cols, rows = pages._HUB_CARD_GRID
-    assert cols > geom["grid"]["cols"] and rows > geom["grid"]["rows"], (
-        f"the hub lattice {(cols, rows)} must be finer than the mark's "
-        f"{(geom['grid']['cols'], geom['grid']['rows'])}")
-    assert list(pages._lattice_cells(geom["grid"]["cols"], geom["grid"]["rows"])) == \
-        [(dot["col"], dot["row"]) for dot in geom["dots"]], \
-        "at the mark's own grid the lattice must be the mark's own dots, cell for cell"
-    assert len(pages._lattice_cells(cols, rows)) > geom["dot_count"], \
-        "a finer lattice over the same coastline carries more cells than the mark does"
+def _type_ink(ty):
+    return _cards_module()._rgb(_pages._TYPE_COL.get(ty, _pages._TYPE_FALLBACK))
 
 
-def test_the_hub_lattice_resolves_tasmania():
-    """The card's lattice is fine enough for Tasmania to keep its shape. On the mark's own grid the
-    island is three cells, and on a lattice three times finer it is a block of sixteen; the card
-    draws at a pitch where it is a figure of its own. FAILS IF the lattice coarsens back to a block."""
-    pages = _pages_module()
-    import _au_outline as au
-    ext = au.EXTENT
-    w, e, s, n = ext["w"], ext["e"], ext["s"], ext["n"]
-    ring = au.COAST[1]
-    lo0, lo1 = min(pt[0] for pt in ring), max(pt[0] for pt in ring)
-    la0, la1 = min(pt[1] for pt in ring), max(pt[1] for pt in ring)
-    cols, rows = pages._HUB_CARD_GRID
-    tasmania = [(c, r) for c, r in pages._lattice_cells(cols, rows)
-                if lo0 <= w + (c + 0.5) * (e - w) / cols <= lo1
-                and la0 <= n - (r + 0.5) * (n - s) / rows <= la1]
-    assert len(tasmania) >= 40, \
-        f"Tasmania is {len(tasmania)} cells on the {cols} x {rows} lattice, a block rather than a shape"
+def test_a_hub_card_draws_every_station_on_the_continent_in_its_types_colour(drawn):
+    """Each station handed to the card is a dot of its data type's colour at its own place, over land
+    with a coast line and no sea colour, and the gutter beside the text stays empty.
 
-
-def test_the_hub_artwork_edges_hold_few_blends(drawn):
-    """The artwork's edge pixels take a handful of coverage levels, not a continuum. The layer is
-    drawn at twice the size and averaged down, so every edge pixel is one of five blends of a dot's
-    colour with the ground; a smoother filter writes thousands of distinct blends, which the PNG
-    encoder cannot pack and a link-preview fetcher pays for. FAILS IF the resample starts blending."""
-    pages = _pages_module()
+    FAILS IF a station is left out for having a type the card does not know, or drawn elsewhere."""
+    cardmod = _cards_module()
     from PIL import Image
-    for card, _edge, word in drawn:
-        if word not in {kind for _n, kind, _t in pages._HUB_CARDS}:
-            continue
+    box = cardmod._HUB_CARD_BOX
+    project = cardmod._continent_fit(box)
+    hubs = {kind for _n, kind, _t in cardmod._HUB_CARDS}
+    for card, edge, word in (entry for entry in drawn if entry[2] in hubs):
         with Image.open(card) as im:
-            art = im.convert("RGB").crop(pages._HUB_CARD_BOX)
-        colours = art.getcolors(1 << 20)
-        assert colours is not None and len(colours) <= 1_000, \
-            f"{card.name}: the artwork holds {None if colours is None else len(colours)} colours"
+            px = im.convert("RGB").load()
+        for lon, lat, ty in _HUB_STATIONS:
+            x, y = project(lon, lat)
+            assert px[int(x), int(y)] == _type_ink(ty), \
+                f"{word}: the {ty} station at {(lon, lat)} is {px[int(x), int(y)]}"
+        # The middle of the continent, the open water of the Bight, and the shore between them.
+        x, y = project(133.0, -28.0)
+        assert px[round(x), round(y)] == _COLOURS.land
+        x, y = project(130.0, -36.0)
+        assert px[round(x), round(y)] == _COLOURS.ground
+        seen = _count(card, box, (_COLOURS.coast, _COLOURS.sea))
+        assert seen[_COLOURS.coast] > 100 and not seen[_COLOURS.sea], seen
+        _size, gutter = _ink(card, (edge + 1, 0, box[0], cardmod._CARD_SIZE[1]))
+        assert not gutter, f"{word}: the gutter carries ink at {gutter[:3]}"
+
+
+def test_a_station_on_the_continent_is_a_dot_2_4_pixels_in_radius(tmp_path):
+    """The dots are measured by the ink they add to the land under them, over stations that stand at
+    different places on the pixel grid.
+
+    Pillow paints both end pixels of an ellipse's box, which adds half a pixel to its width at twice
+    the size and so a quarter of a pixel to the radius on the card."""
+    cardmod = _cards_module()
+    from PIL import Image
+    stations = [(125.0 + 1.37 * i, -23.0 - 1.13 * j, "GDS") for i in range(10) for j in range(5)]
+    path = tmp_path / "hub.png"
+    cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=("A", "B"),
+                         counts_line="", stations=stations)
+    ink, land = _type_ink("GDS"), _COLOURS.land
+    project = cardmod._continent_fit(cardmod._HUB_CARD_BOX)
+    covered = 0.0
+    with Image.open(path) as im:
+        px = im.convert("RGB").load()
+    for lon, lat, _ty in stations:
+        x, y = (int(v) for v in project(lon, lat))
+        covered += sum((land[1] - px[i, j][1]) / (land[1] - ink[1])
+                       for i in range(x - 6, x + 7) for j in range(y - 6, y + 7))
+    radius = math.sqrt(covered / len(stations) / math.pi)
+    assert radius == pytest.approx(2.4 + 0.25, abs=0.08)
+
+
+def test_a_station_off_the_continents_map_leaves_no_ink(tmp_path):
+    """A station past the drawing extent is left off, and not held to the edge of the map, where it
+    would say that data exists at a place it does not."""
+    cardmod = _cards_module()
+
+    def hub(name, stations):
+        path = tmp_path / name
+        cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys",
+                             lines=("A", "B"), counts_line="", stations=stations)
+        return path.read_bytes()
+    inside = [(135.0, -25.0, "AMT")]
+    far = [(154.2, -30.0, "LPMT"), (166.0, -38.0, "GDS"), (111.9, -20.0, "AMT"),
+           (130.0, -8.9, "AMT"), (130.0, -44.1, "AMT")]
+    assert hub("with.png", inside + far) == hub("without.png", inside)
+    assert hub("without.png", inside) != hub("none.png", [])
+    assert hub("one.png", _HUB_STATIONS) == hub("two.png", _HUB_STATIONS[::-1]), \
+        "stations of different types that do not touch are drawn alike in any order"
+
+
+def test_the_hub_and_home_cards_are_handed_every_published_position(tmp_path, monkeypatch):
+    """The stations come from the served documents, and from the public discovery rows for a survey
+    whose documents withhold their positions, as the hub page's own maps take them."""
+    handed = {}
+
+    def hub(path, *, stations, **_kw):
+        handed[path.name] = sorted(stations)
+        path.write_bytes(b"card")
+    monkeypatch.setattr(_pages, "_og_hub_card", hub)
+    monkeypatch.setattr(_pages, "_og_home_card", hub)
+    docs = {f"au.{sid}.1": {"ausmt_id": f"au.{sid}.1", "station": "1", "survey_id": sid,
+                            "survey": sid.upper(), "location": loc, "data": {"type": "BBMT"}}
+            for sid, loc in (("a", {"lat": -30.0, "lon": 135.0}), ("b", {}))}
+    _pages.emit_pages(tmp_path, BASE, surveys_meta={"A": {"slug": "a"}, "B": {"slug": "b"}},
+                      survey_docs={}, station_docs=docs, collections={}, bundle_formats={},
+                      survey_extent={}, survey_coll={},
+                      mtcat={"surveys": [], "stations": [
+                          {"survey_id": "b", "longitude": 146.0, "latitude": -42.0,
+                           "data_type": "GDS"}]})
+    want = [(135.0, -30.0, "BBMT"), (146.0, -42.0, "GDS")]
+    assert handed == {"surveys.png": want, "collections.png": want, "home.png": want}
 
 
 def test_the_collections_hub_card_says_what_a_collection_is(drawn):
     """The collections hub card sets its own two declared lines under the title, and not the
     surveys hub's tagline: a reader landing on the collections catalogue is told what a collection
     is, not what the site is. FAILS IF the two hub cards share a line."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
     card = next(c for c, _e, word in drawn if word == "COLLECTIONS")
     with Image.open(card) as im:
         img = im.convert("RGB")
-    for line in pages._HUB_CARD_LINES["collections"]:
-        stamp, offset = _line_stamp(pages, line, pages._card_font(29), _TAGLINE_INK)
+    for line in cardmod._HUB_CARD_LINES["collections"]:
+        stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _TAGLINE_INK)
         assert _sets_line(img, stamp, offset, rows) is not None, \
             f"the collections hub card must set {line!r}"
-    for line in pages._HUB_CARD_LINES["surveys"]:
-        stamp, offset = _line_stamp(pages, line, pages._card_font(29), _TAGLINE_INK)
+    for line in cardmod._HUB_CARD_LINES["surveys"]:
+        stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _TAGLINE_INK)
         assert _sets_line(img, stamp, offset, rows) is None, \
             f"the collections hub card must not set the surveys hub's {line!r}"
 
@@ -1490,73 +1897,18 @@ def test_the_collection_cards_taxonomy_line_is_set_in_capitals(built):
     """A collection card's type and status line is set in capitals, as the record's two words are
     a label rather than a sentence: the fixture collection declares a programme that is active and
     its card reads PROGRAMME · ACTIVE. FAILS IF the emitter passes the record's own case through."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
     card = built / "pages" / "og" / "collections" / "cardcoll.png"
     with Image.open(card) as im:
         img = im.convert("RGB")
-    stamp, offset = _line_stamp(pages, "PROGRAMME · ACTIVE", pages._card_font(29), _MUTED_INK)
+    stamp, offset = _line_stamp(cardmod, "PROGRAMME · ACTIVE", cardmod._card_font(29), _MUTED_INK)
     assert _sets_line(img, stamp, offset, rows) is not None, \
         "the collection card must set its type and status in capitals"
-    stamp, offset = _line_stamp(pages, "programme · active", pages._card_font(29), _MUTED_INK)
+    stamp, offset = _line_stamp(cardmod, "programme · active", cardmod._card_font(29), _MUTED_INK)
     assert _sets_line(img, stamp, offset, rows) is None, \
         "the collection card must not set the record's lower-case type and status"
-
-
-def test_the_hub_artwork_takes_its_colours_from_the_brand_files_own_ramp():
-    """Every dot's colour is a function of its position on the brand file's declared stops, read at
-    draw time. Held against the file's own mapped hexes rather than against restated colours, so a
-    card that carried its own copy of the ramp fails even while it still looks right."""
-    pages = _pages_module()
-    stops = _brand()["palette"]["stops"]
-    for dot in _brand()["geometry"]["dots"]:
-        assert pages._brand_ramp(dot["t"]) == _hex_rgb(dot["hex"]), (
-            f"the ramp at t={dot['t']} must be the brand file's own {dot['hex']}, "
-            f"it gave {pages._brand_ramp(dot['t'])}")
-    assert pages._brand_ramp(0.0) == _hex_rgb(stops[0]["hex"]), "the ramp starts on the first stop"
-    assert pages._brand_ramp(1.0) == _hex_rgb(stops[-1]["hex"]), "the ramp ends on the last stop"
-    between = pages._brand_ramp((stops[0]["position"] + stops[1]["position"]) / 2)
-    assert between not in {_hex_rgb(s["hex"]) for s in stops}, \
-        f"a position between two stops is a blend of them, this one landed on {between}"
-
-
-def test_the_hub_card_draws_the_pixelated_australia_it_declares(drawn):
-    """The artwork on the rendered card is the lattice the emitter declares: every dot is where the
-    fit puts it, in the colour the ramp gives it, and the whole of it stays inside its declared box.
-
-    The gutter between the text column and that box is swept as well, because the ramp ENDS on the
-    accent the address is set in: artwork bleeding left would be indistinguishable from a line of
-    type that had crossed the column edge, and neither belongs there.
-
-    FAILS IF the artwork is drawn from anything but the declared lattice, or drifts off its box."""
-    pages = _pages_module()
-    from PIL import Image
-    dots = pages._hub_artwork_dots()
-    box = pages._HUB_CARD_BOX
-    for cx, cy, r, _c in dots:
-        assert (box[0] <= cx - r and cx + r <= box[2]
-                and box[1] <= cy - r and cy + r <= box[3]), \
-            f"the dot at {(cx, cy)} reaches outside the artwork's declared box {box}"
-    west = min(dots, key=lambda dot: dot[0])[3]
-    east = max(dots, key=lambda dot: dot[0])[3]
-    stops = _brand()["palette"]["stops"]
-    assert west == _hex_rgb(stops[0]["hex"]) and east == _hex_rgb(stops[-1]["hex"]), (
-        "the ramp runs west to east across the continent: its ends must be the brand file's own "
-        f"first and last stops, they are {west} and {east}")
-    for card, edge, word in drawn:
-        if word not in {kind for _n, kind, _t in pages._HUB_CARDS}:
-            continue
-        with Image.open(card) as im:
-            px = im.convert("RGB").load()
-        for cx, cy, _r, colour in dots:
-            got = px[round(cx), round(cy)]
-            assert max(abs(a - b) for a, b in zip(got, colour)) <= 2, (
-                f"{card.name}: the dot at {(round(cx), round(cy))} is drawn {colour}, "
-                f"the card has {got} there")
-        _size, gutter = _ink(card, (edge + 1, 0, box[0], pages._CARD_SIZE[1]))
-        assert not gutter, \
-            f"{card.name}: the gutter between the column and the artwork carries ink at {gutter[:3]}"
 
 
 def test_a_hub_card_states_the_counts_and_the_tagline_it_is_handed(tmp_path):
@@ -1564,42 +1916,52 @@ def test_a_hub_card_states_the_counts_and_the_tagline_it_is_handed(tmp_path):
     than a figure of its own.
 
     Two cards drawn from two different corpora set their own counts and NOT each other's, so a
-    hardcoded number fails here; and both set the brand file's tagline on the two lines the card
-    declares, joined it is the file's own sentence, and the wrap that would leave one word on a
+    hardcoded number fails here; and both set the site's tagline on the two lines the card
+    declares, and the wrap that would leave one word on a
     line of its own is not on the card. All of it is read back as glyphs off the rendered cards."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (10, 10)))
-    tagline = _brand()["tagline"]
-    declared = pages._HUB_CARD_LINES["surveys"]
-    assert " ".join(declared) == tagline, \
-        f"the surveys hub's declared lines must join to the brand file's tagline, got {declared}"
-    orphan_wrap = pages._card_lines(d, tagline, pages._card_font(29), pages._CARD_TEXT_WIDTH, 2)[0]
+    declared = cardmod._HUB_CARD_LINES["surveys"]
+    tagline = " ".join(declared)
+    orphan_wrap = cardmod._card_lines(d, tagline, cardmod._card_font(29), cardmod._CARD_TEXT_WIDTH, 2)[0]
     assert list(orphan_wrap) != list(declared), \
         "the declared break must differ from the wrap that leaves the last word alone"
     counts = ("58 surveys · 4,182 stations", "3 surveys · 66 stations")
-    rows = (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)
+    rows = (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)
     cards = []
     for i, line in enumerate(counts):
         path = tmp_path / f"hub-{i}.png"
-        pages._og_hub_card(path, kind="SURVEYS", title="Surveys", lines=declared,
-                           counts_line=line)
+        cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=declared,
+                             counts_line=line, stations=_HUB_STATIONS)
         with Image.open(path) as im:
             cards.append(im.convert("RGB"))
     for i, img in enumerate(cards):
         for j, line in enumerate(counts):
-            stamp, offset = _line_stamp(pages, line, pages._card_font(29), _MUTED_INK)
+            stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _MUTED_INK)
             found = _sets_line(img, stamp, offset, rows) is not None
             assert found is (i == j), (
                 f"the card built over corpus {i} must set {counts[i]!r} and no other count; "
                 f"it {'set' if found else 'did not set'} {line!r}")
         for line in declared:
-            stamp, offset = _line_stamp(pages, line, pages._card_font(29), _TAGLINE_INK)
+            stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(29), _TAGLINE_INK)
             assert _sets_line(img, stamp, offset, rows) is not None, \
-                f"the hub card must set the brand file's tagline on its declared lines, {line!r} is not on it"
-        stamp, offset = _line_stamp(pages, orphan_wrap[0], pages._card_font(29), _TAGLINE_INK)
+                f"the hub card must set the tagline on its declared lines, {line!r} is not on it"
+        stamp, offset = _line_stamp(cardmod, orphan_wrap[0], cardmod._card_font(29), _TAGLINE_INK)
         assert _sets_line(img, stamp, offset, rows) is None, \
             f"the hub card must not set the wrap that orphans the last word, found {orphan_wrap[0]!r}"
+
+
+def test_the_surveys_hub_card_sets_the_tagline_the_home_page_states():
+    """The home page's WebSite node names the site by its tagline, and the card sets the same one."""
+    home = REPO.parent / "portal" / "index.html"
+    if not home.is_file():
+        pytest.skip("engine image build: portal tree not shipped "
+                    "(designed topology; the tagline is pinned from the checkout workflows)")
+    nodes = [json.loads(block) for block in re.findall(
+        r'<script type="application/ld\+json">([\s\S]*?)</script>', home.read_text(encoding="utf-8"))]
+    site = next(node for node in nodes if node.get("@type") == "WebSite")
+    assert " ".join(_cards_module()._HUB_CARD_LINES["surveys"]) == site["alternateName"]
 
 
 def test_the_hub_cards_state_the_counts_this_build_computed(built):
@@ -1607,7 +1969,7 @@ def test_the_hub_cards_state_the_counts_this_build_computed(built):
     and collection counts, derived here from the pages the build wrote rather than written down.
 
     FAILS IF a hub card states a corpus other than the one that drew it."""
-    pages = _pages_module()
+    cardmod = _cards_module()
     from PIL import Image
     n_surveys = len([p for p in (built / "pages" / "surveys").glob("*.html")
                      if p.stem != "index"])
@@ -1622,9 +1984,9 @@ def test_the_hub_cards_state_the_counts_this_build_computed(built):
         assert card.is_file(), f"the build must write the {name} hub card"
         with Image.open(card) as im:
             img = im.convert("RGB")
-        stamp, offset = _line_stamp(pages, want[name], pages._card_font(29), _MUTED_INK)
+        stamp, offset = _line_stamp(cardmod, want[name], cardmod._card_font(29), _MUTED_INK)
         assert _sets_line(img, stamp, offset,
-                          (pages._CARD_TITLE_Y, pages._CARD_WORDMARK_Y)) is not None, \
+                          (cardmod._CARD_TITLE_Y, cardmod._CARD_ADDRESS_Y)) is not None, \
             f"{name}: the hub card must state {want[name]!r}, this build's own count"
 
 
@@ -1632,14 +1994,14 @@ def test_the_hub_cards_are_byte_identical_when_drawn_twice(tmp_path):
     """Two draws over one input produce one file. A card that carried a timestamp, or that walked a
     set or an id hash to choose a colour, would differ between two builds of one corpus and every
     deploy would ship a new card for data that had not changed."""
-    import hashlib
-    pages = _pages_module()
-    for name, kind, title in pages._HUB_CARDS:
+    cardmod = _cards_module()
+    for name, kind, title in cardmod._HUB_CARDS:
         digests = set()
         for run in ("first", "second"):
             path = tmp_path / f"{name}-{run}.png"
-            pages._og_hub_card(path, kind=kind, title=title, lines=pages._HUB_CARD_LINES[name],
-                               counts_line="58 surveys · 4,182 stations")
+            cardmod._og_hub_card(path, colours=_COLOURS, kind=kind, title=title,
+                                 lines=cardmod._HUB_CARD_LINES[name], stations=_HUB_STATIONS,
+                                 counts_line="58 surveys · 4,182 stations")
             digests.add(hashlib.sha256(path.read_bytes()).hexdigest())
         assert len(digests) == 1, f"{name}: two draws over one input gave {len(digests)} files"
 
@@ -1653,22 +2015,21 @@ def test_the_survey_and_collection_cards_are_byte_identical_when_drawn_twice(tmp
 
     The comparison is proven sensitive on the same line: one station moved, and one member colour
     more, must each give a different file, so a pin that compared two empty pictures cannot pass."""
-    import hashlib
 
     def digest(path):
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
-    pages = _pages_module()
+    cardmod = _cards_module()
     pts = _FOOTPRINTS["wide"]
     members = {"A": [(133.0, -25.0), (140.0, -30.0)], "B": [(146.0, -35.0)]}
 
     def survey(name, points):
-        return _survey_card(pages, tmp_path / f"{name}.png", points)
+        return _survey_card(cardmod, tmp_path / f"{name}.png", points)
 
     def collection(name, labels):
         path = tmp_path / f"{name}.png"
-        assert pages._og_collection_card(
-            path, kind="COLLECTION", title="AusLAMP",
+        assert cardmod._og_collection_card(
+            path, colours=_COLOURS, kind="COLLECTION", title="AusLAMP",
             facts_line="14 surveys · 500 stations", taxonomy_line="PROGRAMME · ACTIVE",
             coverage_line="2013 - present", member_labels=labels, member_points=members)
         return path
@@ -1684,13 +2045,13 @@ def test_the_survey_and_collection_cards_are_byte_identical_when_drawn_twice(tmp
         "the comparison is vacuous: a collection card did not change when its membership did"
 
 
-def test_a_survey_slug_that_would_overwrite_a_hub_card_is_refused(tmp_path):
-    """The hub cards share the flat og tree with the per-survey cards, so a survey slugged like a
-    hub would silently replace that hub's card and the hub page would then advertise a survey.
+def test_a_survey_slug_that_would_overwrite_a_hub_card_or_the_home_card_is_refused(tmp_path):
+    """The hub cards and the home card share the flat og tree with the per-survey cards, so a survey
+    slugged like one would silently replace it and the page that names it would advertise a survey.
 
     The build refuses instead, loudly and before it writes anything."""
-    pages = _pages_module()
-    for name, _kind, _title in pages._HUB_CARDS:
+    cardmod, pages = _cards_module(), _pages
+    for name in (*(name for name, _kind, _title in cardmod._HUB_CARDS), "home"):
         with pytest.raises(ValueError) as raised:
             pages.emit_pages(tmp_path, BASE, surveys_meta={"lbl": {"slug": name}},
                              survey_docs={}, station_docs={}, collections={},
@@ -1699,33 +2060,54 @@ def test_a_survey_slug_that_would_overwrite_a_hub_card_is_refused(tmp_path):
             f"the refusal must name the slug it refused, it said {raised.value}"
 
 
-def test_a_hub_card_stays_inside_the_preview_fetchers_budget(built):
-    """A card is fetched by a crawler on every share, and the hub artwork is a field of resampled
-    edges, which is what a PNG packs down worst. The two hub cards are the heaviest the build
-    writes, so the budget is held on them.
+def test_a_card_of_the_whole_corpus_stays_inside_the_preview_fetchers_budget(tmp_path):
+    """A card is fetched by a crawler on every share, and a field of resampled dots is what a PNG
+    packs down worst. The cards here are made up: 16,000 stations scattered over the mainland at random
+    with their types mixed, which no real corpus of lines and grids is hard enough to match.
 
-    FAILS IF a finer lattice or a further supersampling step is taken without the weight being
-    looked at: both are worth bytes, and neither is worth an unbounded number of them."""
-    pages = _pages_module()
-    for name, card in _hub_cards(built):
-        assert card.stat().st_size <= pages._HUB_CARD_BUDGET, (
-            f"{name}: the hub card weighs {card.stat().st_size:,} bytes against the "
-            f"{pages._HUB_CARD_BUDGET:,} a preview fetcher is asked to pay")
+    The dots' edges are held to few blends as well, because that is what a box average gives and
+    where the bytes go under a smoother one.
+
+    FAILS IF the map's dots, its supersampling or its filter change without the weight being looked
+    at."""
+    import _au_outline as au
+    from _mapgeom import _in_ring
+    cardmod = _cards_module()
+    rng = random.Random(1)
+    stations = []
+    while len(stations) < 16_000:
+        place = (rng.uniform(113.0, 154.0), rng.uniform(-39.0, -11.0))
+        if _in_ring(place, au.COAST[0]):
+            stations.append((*place, rng.choice(("LPMT", "BBMT", "AMT", "GDS"))))
+    hub, home_card = tmp_path / "hub.png", tmp_path / "home.png"
+    cardmod._og_home_card(home_card, colours=_COLOURS, stations=stations)
+    cardmod._og_hub_card(hub, colours=_COLOURS, kind="SURVEYS", title="Surveys",
+                         lines=cardmod._HUB_CARD_LINES["surveys"],
+                         counts_line="161 surveys · 16,000 stations", stations=stations)
+    assert cardmod._STATION_MAP_CARD_BUDGET == 300 * 1024
+    from PIL import Image
+    for card, left in ((hub, cardmod._HUB_CARD_BOX[0]), (home_card, _home_map_left(cardmod))):
+        assert card.stat().st_size <= cardmod._STATION_MAP_CARD_BUDGET, (
+            f"{card.name} weighs {card.stat().st_size:,} bytes against the "
+            f"{cardmod._STATION_MAP_CARD_BUDGET:,} a preview fetcher is asked to pay")
+        with Image.open(card) as im:
+            colours = im.convert("RGB").crop((left, 0, *im.size)).getcolors(1 << 20)
+        assert len(colours) <= 1_000, f"{card.name}: the map holds {len(colours)} colours"
 
 
 def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_path, monkeypatch):
     """The renderer is a build requirement, not an optional extra.
 
-    Gated on importability alone, a lost Pillow made every card vanish, every page fall back to the
-    portal's hand-made root card and the build still return 0, so the whole preview surface could
+    Gated on importability alone, a lost Pillow made every card vanish and the build still return
+    0, so the whole preview surface could
     regress into a deployment without one failing check. A corpus that has surveys to draw now
     stops the build instead. A corpus with none has no card to draw and still builds: that is the
     escape hatch a machine without Pillow needs, and it is what the importability gate is for.
 
     FAILS IF a corpus with surveys builds without its renderer, or if an empty corpus refuses."""
-    pages = _pages_module()
+    cardmod, pages = _cards_module(), _pages
     monkeypatch.setitem(sys.modules, "PIL", None)
-    assert pages._og_available() is False, "the renderer must actually be out of reach here"
+    assert cardmod._og_available() is False, "the renderer must actually be out of reach here"
     with pytest.raises(RuntimeError):
         pages.emit_pages(tmp_path / "with", BASE, surveys_meta={"S": {"slug": "s"}},
                          survey_docs={}, station_docs={}, collections={}, bundle_formats={},
@@ -1736,6 +2118,160 @@ def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_pat
     assert n == 2, f"a corpus with no surveys still writes its two hub pages, got {n}"
     assert not (tmp_path / "without" / "pages" / "og").exists(), \
         "no card tree is written where no card can be drawn"
+    for hub in (tmp_path / "without" / "pages").glob("*/index.html"):
+        text = hub.read_text(encoding="utf-8")
+        assert "og:image" not in text and "twitter:image" not in text, \
+            f"{hub}: a page names no image where no card was written"
+        for tag in ('property="og:title"', 'property="og:url"', 'property="og:site_name"',
+                    'name="twitter:title"', 'name="twitter:card"'):
+            assert tag in text, f"{hub}: {tag} does not depend on a card"
+
+
+# ==================================================================================================
+# The home card
+# ==================================================================================================
+
+def _home_map_left(cardmod):
+    """Where the home card's map can first carry ink: the west edge of the drawing extent."""
+    import _au_outline as au
+    return round(cardmod._continent_fit(cardmod._HOME_CARD_BOX)(au.EXTENT["w"], 0)[0])
+
+
+def test_the_home_card_says_what_the_site_is_beside_every_station(home):
+    """The wordmark large and alone at the top of the column, the site's tagline on the lines the
+    surveys hub declares, what the site is for, the address and the AuScope logo, and the hub cards'
+    map: every station in its data type's colour over land with a coast and no sea colour.
+
+    FAILS IF a line of it is not set, a second mark joins the wordmark, or a station is left out."""
+    cardmod = _cards_module()
+    from PIL import Image, ImageDraw
+    with Image.open(home) as im:
+        img = im.convert("RGB")
+    want = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    d = ImageDraw.Draw(want)
+    bold, regular = cardmod._card_address_font(71), cardmod._card_font(71)
+    _left, top, _right, bottom = d.textbbox((0, 0), "Aus", font=bold)
+    caps = 70 + round((92 - (bottom - top)) / 2)
+    d.text((60, caps - top), "Aus", font=bold, fill=_COLOURS.heading)
+    d.text((60 + d.textlength("Aus", font=bold),
+            caps - d.textbbox((0, 0), "MT", font=regular)[1]), "MT", font=regular, fill=_COLOURS.heading)
+    head = (0, 0, _home_map_left(cardmod), 200)
+    assert img.crop(head).tobytes() == want.crop(head).tobytes(), \
+        "the top of the column holds something other than the wordmark alone"
+    for lines, size, ink in ((cardmod._HUB_CARD_LINES["surveys"], 38, _COLOURS.heading),
+                             (("Discover, explore and access", "magnetotelluric data from across Australia",
+                               "with station metadata and provenance."), 24, _COLOURS.muted)):
+        for line in lines:
+            stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(size), ink)
+            assert _sets_line(img, stamp, offset, (200, cardmod._CARD_ADDRESS_Y)) is not None, \
+                f"the home card must set {line!r} at {size} px"
+    edge = _card_edge(cardmod, home)
+    _assert_address_line(home, edge)
+    _assert_auscope_lockup(home, edge)
+    project = cardmod._continent_fit(cardmod._HOME_CARD_BOX)
+    px = img.load()
+    for lon, lat, ty in _HUB_STATIONS:
+        x, y = project(lon, lat)
+        assert px[int(x), int(y)] == _type_ink(ty), f"the {ty} station at {(lon, lat)}"
+    x, y = project(133.0, -28.0)
+    assert px[round(x), round(y)] == _COLOURS.land
+    seen = _count(home, cardmod._HOME_CARD_BOX, (_COLOURS.coast, _COLOURS.sea))
+    assert seen[_COLOURS.coast] > 100 and not seen[_COLOURS.sea], seen
+
+
+def test_the_home_cards_text_stays_inside_its_declared_column(home):
+    """FAILS IF a line is reworded or enlarged past the width the card declares, or the column is
+    widened into the map. The gutter is measured to the first column the map can put ink in."""
+    cardmod = _cards_module()
+    edge, left = _card_edge(cardmod, home), _home_map_left(cardmod)
+    assert (cardmod._HOME_CARD_TEXT_WIDTH, edge) == (468, 528)
+    assert left - edge >= 16, f"the column ends at {edge} and the map can start at {left}"
+    _size, gutter = _ink(home, (edge + 1, 0, left, cardmod._CARD_SIZE[1]))
+    assert not gutter, f"the gutter carries ink at {gutter[:3]}"
+
+
+def test_the_home_card_is_byte_identical_when_drawn_twice_and_follows_its_stations(tmp_path, home):
+    cardmod = _cards_module()
+
+    def draw(name, stations):
+        cardmod._og_home_card(tmp_path / name, colours=_COLOURS, stations=stations)
+        return (tmp_path / name).read_bytes()
+    assert draw("again.png", _HUB_STATIONS) == home.read_bytes()
+    assert draw("fewer.png", _HUB_STATIONS[1:]) != home.read_bytes()
+    assert draw("far.png", [*_HUB_STATIONS, (166.0, -38.0, "GDS")]) == home.read_bytes(), \
+        "a station off the continent's map leaves no ink"
+
+
+def test_a_home_card_that_was_not_written_stops_the_build(tmp_path, monkeypatch):
+    """FAILS IF a page could name the home card where its write left no file."""
+    monkeypatch.setattr(_pages, "_og_home_card", lambda path, **_kw: None)
+    with pytest.raises(ValueError, match="home.png was not written"):
+        _pages.emit_pages(tmp_path, BASE, surveys_meta={}, survey_docs={}, station_docs={},
+                          collections={}, bundle_formats={}, survey_extent={}, survey_coll={})
+
+
+def test_a_collection_with_no_card_of_its_own_names_the_home_card(tmp_path):
+    _pages.emit_pages(tmp_path, BASE, surveys_meta={}, survey_docs={}, station_docs={},
+                      collections={"bare": {"title": "Bare"}}, bundle_formats={}, survey_extent={},
+                      survey_coll={})
+    page = (tmp_path / "pages" / "collections" / "bare.html").read_text(encoding="utf-8")
+    url = f"{BASE}/data/pages/og/home.png"
+    assert f'<meta property="og:image" content="{url}">' in page
+    assert f'<meta name="twitter:image" content="{url}">' in page
+    assert (tmp_path / "pages" / "og" / "home.png").is_file()
+
+
+# The maps that show one survey's stations, and so read the fine coastline. The survey card's inset
+# shows the whole continent, so that card reads both.
+_FINE_MAPS = {"station-grid zoom", "survey card"}
+
+
+def _every_map(out):
+    """Every map a page or a card draws, as {name: bytes}, for one made-up survey off the coast."""
+    cardmod, pages = _cards_module(), _pages
+    out.mkdir()
+    pts = [(128.0 + 0.1 * n, -34.0 - 0.1 * n, "BBMT") for n in range(9)]
+    members = {"A": [pt[:2] for pt in pts], "B": [(140.0, -30.0)]}
+    cardmod._og_card(out / "survey card", colours=_COLOURS, kind="SURVEY", title="Bight", subtitle="9 stations",
+                     region_year="", period_line="", points=pts)
+    cardmod._og_collection_card(out / "collection card", colours=_COLOURS, kind="COLLECTION", title="Bight",
+                                facts_line="2 surveys", taxonomy_line="", coverage_line="",
+                                member_labels=["A", "B"], member_points=members)
+    for name, kind, title in cardmod._HUB_CARDS:
+        cardmod._og_hub_card(out / f"{name} hub card", colours=_COLOURS, kind=kind, title=title,
+                             lines=cardmod._HUB_CARD_LINES[name], counts_line="2 surveys",
+                             stations=pts)
+    cardmod._og_home_card(out / "home card", colours=_COLOURS, stations=pts)
+    maps = {path.name: path.read_bytes() for path in out.iterdir()}
+    for name, svg in (("station-grid zoom", pages._footprint_svg(pts)),
+                      ("survey page locator", pages._minimap_svg(pts, compact=True)),
+                      ("shared hub outline", pages.au_outline_defs(230)[0]),
+                      ("collection map", pages._collection_scatter(["A", "B"], members, "T"))):
+        maps[name] = svg.encode("utf-8")
+    return maps
+
+
+def test_only_a_map_of_one_surveys_stations_reads_the_fine_coastline(tmp_path, monkeypatch):
+    """With the fine coast swapped for a marker, the station maps change and every map of the whole
+    continent keeps its bytes. With the schematic one marked, those maps change in their turn, which
+    shows that the comparison would see it.
+
+    FAILS IF a map of the continent takes up the fine coast, or a station map goes back to the
+    schematic one."""
+    import _au_coast_fine as fine
+    import _au_outline as au
+    # At sea in both outlines, so that a map which draws it shows land where it had none.
+    marker = [(126.0, -36.0), (131.0, -36.0), (131.0, -34.4), (126.0, -34.4), (126.0, -36.0)]
+    plain = _every_map(tmp_path / "plain")
+    assert len(plain) == 9 and _every_map(tmp_path / "again") == plain
+
+    def changed(name):
+        return {key for key, drawn in _every_map(tmp_path / name).items() if drawn != plain[key]}
+    with monkeypatch.context() as patch:
+        patch.setattr(fine, "COAST_FINE", (marker,))
+        assert changed("fine") == _FINE_MAPS
+    monkeypatch.setattr(au, "COAST", (*au.COAST, marker))
+    assert changed("schematic") == set(plain) - {"station-grid zoom"}
 
 
 @pytest.mark.skipif(not _WORKFLOW.is_file(),

@@ -94,7 +94,7 @@ def test_surveys_index_is_a_document_with_the_hub_chrome(built):
     assert f'<link rel="canonical" href="{BASE}/surveys">' in page, "canonical must be the bare path"
     assert f'<meta property="og:url" content="{BASE}/surveys">' in page
     assert f'<meta property="og:image" content="{BASE}/data/pages/og/surveys.png">' in page, \
-        "the hub carries a card of its own, drawn by this build, not the portal's root card"
+        "the hub carries a card of its own, drawn by this build, not the home card"
     assert '<meta name="robots" content="noindex">' not in page, "the hub page must be indexable"
     m = re.search(r'<meta name="description" content="([^"]+)">', page)
     assert m and m.group(1).endswith("."), "the description must be a structured sentence"
@@ -318,7 +318,7 @@ def test_collections_index_explains_the_concept_and_lists_the_rollup(built):
         "the hub names the national holding it indexes, not the record kind"
     assert f'<link rel="canonical" href="{BASE}/collections">' in page
     assert f'<meta property="og:image" content="{BASE}/data/pages/og/collections.png">' in page, \
-        "the hub carries a card of its own, drawn by this build, not the portal's root card"
+        "the hub carries a card of its own, drawn by this build, not the home card"
     assert '<meta name="robots" content="noindex">' not in page
     assert "<h1>Collections</h1>" in page
     assert ("Collections group related surveys for discovery and exploration. A collection may "
@@ -1295,8 +1295,8 @@ def test_every_page_kind_opens_its_identity_zone_with_the_mark_and_the_name(buil
         css = _css(page)
         mark_rule = ".brandmark{height:36px;width:36px;display:block;flex:none}"
         assert css.count(mark_rule) == 1, f"{rel}: the mark's sizing rule is declared once"
-        assert "/vendor/brand/ausmt-mark.svg" not in page, \
-            f"{rel}: the AusMT mark is not chrome on this tier"
+        assert "/vendor/brand/" not in page, \
+            f"{rel}: the portal ships no such directory, so a file named in it is a broken image"
 
 
 # The parent-organisation mark that closed a header's right zone as an icon, WITHDRAWN on every
@@ -1334,8 +1334,8 @@ def test_no_page_kind_carries_the_auscope_org_mark_in_its_header(built):
         assert f"  {HEADER_RIGHT}\n" in head, f"{rel}: the right zone stays, holding the tagline"
 
 
-# The site's raster AuScope icon. It stays committed for the consumers that need it (the docs
-# sidebar copy and the social card are made from it), and no page in this tier names it: the header
+# The site's raster AuScope icon. It stays committed for the consumer that needs it (the docs
+# sidebar copy is made from it), and no page in this tier names it: the header
 # and the collection figure draw the vector mark under /vendor/auscope/ and the footer the lock-up
 # PNG.
 LEGACY_ORG_ASSETS = ("auscope-icon-white.png",)
@@ -1455,17 +1455,11 @@ def test_every_page_kind_carries_the_token_block_once_and_no_literal_chrome_colo
                     f"nothing: {inline!r}")
 
 
-# The raster collection card's map colours, as engine/extract/_pages.py states them: a navy ground,
-# the one its white wordmark and tagline inks are chosen for. A PNG reads no stylesheet, so these
-# are literals and no token restates them.
-RASTER_CARD_MAP = ("#18213D", "#222C4E", "#1D3140", "#3A5266")
-
-
-def test_the_type_ramp_is_the_portals_and_the_raster_card_keeps_its_ground(built):
+def test_the_type_ramp_is_the_portals(built):
     """The data-type ramp is a data encoding, not chrome: the page maps draw it byte for byte as the
     portal's TYPE_COL and the --lpmt, --bbmt, --amt and --gds tokens state it.
 
-    FAILS IF a ramp value drifts, or if the raster card's map colours move off its navy ground."""
+    FAILS IF a ramp value drifts."""
     pages = _pages_module()
     assert pages._TYPE_COL == {"LPMT": "#3F88C8", "BBMT": "#FFC14F", "AMT": "#9FCB5A",
                                "GDS": "#CE348A"}, f"the ramp must be the portal's: {pages._TYPE_COL}"
@@ -1474,8 +1468,6 @@ def test_the_type_ramp_is_the_portals_and_the_raster_card_keeps_its_ground(built
     for ty, token in (("LPMT", "--lpmt"), ("BBMT", "--bbmt"), ("AMT", "--amt"), ("GDS", "--gds")):
         assert tokens[token] == pages._TYPE_COL[ty], \
             f"{token} is {tokens[token]}, the maps draw {ty} in {pages._TYPE_COL[ty]}"
-    assert (pages._MAP_PANEL, pages._MAP_PANEL_LINE, pages._COAST_FILL, pages._COAST_LINE) == \
-        RASTER_CARD_MAP, "the raster card's map keeps its navy ground"
 
 
 def test_the_maps_take_every_colour_but_the_data_from_their_classes(built):

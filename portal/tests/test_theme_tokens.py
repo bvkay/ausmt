@@ -11,7 +11,7 @@ Each assertion states its failure criterion:
   * TARGETS - FAILS if any page's block is missing a token, carries an extra one, or holds a value
     other than the contract's. Non-vacuous: the previous palette (--ink, --panel, --copper) fails
     every line.
-  * PARITY - FAILS if the block is not identical across the six pages and the engine's sheet.
+  * PARITY - FAILS if the block is not identical across the five pages and the engine's sheet.
   * RETIRED TOKENS - FAILS if any page or the engine's sheet still declares or reads --ink, --panel,
     --panel-2 or --copper.
   * NO INLINE SCRIPT - FAILS if a page other than add-survey.html carries an inline script block.
@@ -36,7 +36,7 @@ from chrome_contract import LIGHT, RAMP, RETIRED_TOKENS, WORDMARK_FAMILY, token_
 from engine_chrome import PAGES_PY, namespace
 
 ROOT = Path(__file__).resolve().parent.parent   # portal/
-PAGES = ("index.html", "about.html", "add-survey.html", "brand.html", "releases.html", "404.html")
+PAGES = ("index.html", "about.html", "add-survey.html", "releases.html", "404.html")
 
 
 def _text(name):
@@ -95,7 +95,6 @@ CARDS = {
     "index.html": (".cstat", ".scard", ".emptystate", ".maplegend", ".cardlist"),
     "about.html": (".card", ".toc"),
     "add-survey.html": (".advisory", "fieldset", ".panel", ".tier"),
-    "brand.html": (".usage", ".item", ".swatch", ".hero"),
     "releases.html": (".state", ".rel"),
 }
 CARD_STYLE = {"border": "1px solid var(--line)", "border-radius": "4px", "box-shadow": "var(--shadow)"}

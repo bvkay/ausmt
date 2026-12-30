@@ -7,9 +7,9 @@ engine/extract/_au_outline_build.py from Natural Earth, and these pins hold the 
 
   * the JS is EXECUTED and its arrays compared to the Python's, number for number. A drift of one
     vertex fails, which is the failure a comment can never catch.
-  * the ring ORDER is the contract. portal/tools/gen_brand.py and test_brand_source_of_truth.py
-    address COAST[0] as the mainland and COAST[1] as Tasmania by POSITION, so a re-derivation that
-    reordered the rings would silently rasterise the wrong shape into the brand mark.
+  * the ring ORDER is the contract: largest first, so COAST[0] is the mainland and COAST[1] is
+    Tasmania. The generated header says so, and a re-derivation that reordered the rings would leave
+    every reader who names one by POSITION with the wrong shape.
   * the borders are pinned to their literal values. They are the legislated meridian and parallel
     segments - geographic facts, not a simplification - so a coastline re-derivation must never move
     them, and a future edit to the generator that swept them into the derived output fails here.
@@ -88,10 +88,10 @@ def test_the_js_declares_one_global_and_fetches_nothing():
         "the asset assigns exactly one global"
 
 
-def test_the_ring_order_is_the_contract_the_brand_mark_addresses_by_position():
-    """gen_brand.py and the brand pin name COAST[0] and COAST[1] by POSITION. FAILS IF a
-    re-derivation reorders the rings, which would rasterise an island into the mark as the mainland
-    and would not otherwise announce itself."""
+def test_the_rings_run_from_the_largest_with_the_mainland_and_tasmania_first():
+    """The generated header promises this order, and the engine's card tests read COAST[0] as the
+    mainland. FAILS IF a re-derivation reorders the rings, which would not otherwise announce
+    itself."""
     assert len(COAST) >= 2, "the mainland and Tasmania are always present"
 
     def area(ring):

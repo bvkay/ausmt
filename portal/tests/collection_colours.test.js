@@ -1,7 +1,7 @@
 // PARITY: a collection's member colours, the SPA against the static pages.
 //
 // A collection is drawn twice - as the static collection page's scatter (engine/extract/_pages.py
-// _collection_scatter, over _member_colours) and as the SPA's collScatter - and a reader moving between
+// _collection_scatter, over _mapstyle.py _member_colours) and as the SPA's collScatter - and a reader moving between
 // them is entitled to find the same survey the same colour. The portal's eight-entry palette leads while
 // it can; past eight the engine stops cycling and lays an evenly spaced hue ramp instead, because
 // cycling gave two surveys one colour and made the legend useless.

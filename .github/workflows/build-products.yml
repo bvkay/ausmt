@@ -200,12 +200,18 @@ jobs:
       #                                       long flag that lost a hyphen. Reads only engine/ and
       #                                       contract/, both of which the image ships.
       #   tests/test_og_cards.py             the link-preview cards the build writes beside the pages:
-      #                                       every survey, collection and hub card, its column, its
-      #                                       artwork and the rule that a page never advertises a
-      #                                       card the build did not write. Reads engine/ and
-      #                                       contract/; the portal-tree pins skip in the image.
-      # (the 50 enumerated above, plus tests/test_ci_check_skips.py which gates the
-      #  skip tripwire itself; the counts move with the suite.)
+      #                                       every survey, collection, hub and home card, its
+      #                                       column, its map and the rule that a page never
+      #                                       advertises a card the build did not write. Reads
+      #                                       engine/; the portal-tree pins skip in the image.
+      #   tests/test_map_coast.py            the coastline of the station maps on the pages and the
+      #                                       cards, and the cards' state borders: the geometry that
+      #                                       cuts and simplifies them, the script that derives them,
+      #                                       run on made-up layers with no network, and the
+      #                                       committed fine coast and borders. Reads only
+      #                                       engine/
+      # (the files enumerated above, plus tests/test_ci_check_skips.py which gates the
+      #  skip tripwire itself.)
       # The last three are named by what they ASSERT ABOUT rather than by what they are called, and
       # engine/tests/test_station_invariants.py mechanises exactly that: any test file naming one of
       # the four time-series projection surfaces (ts_access.json, has_time_series, /go/ts/ and the
@@ -218,7 +224,7 @@ jobs:
       # rarely diverge: both install the same committed lock, so slipping through needs a
       # host-runner quirk the image misses AND that only an out-of-subset test can see. The full
       # host-env run still lands on every push to main and on workflow_dispatch: those are this
-      # repo's existing trigger conventions (none of the four workflows uses cron, and this one
+      # repo's existing trigger conventions (no workflow uses cron, and this one
       # already carries both triggers), so main coverage costs no new trigger surface.
       #
       # -n 4 on both forms: pytest-xdist from requirements-dev.txt (installed above, constrained by
@@ -282,6 +288,7 @@ jobs:
             tests/test_index_pages.py \
             tests/test_entity_pages.py \
             tests/test_og_cards.py \
+            tests/test_map_coast.py \
             tests/test_sitemap_lastmod.py \
             tests/test_half_coordinate_guard.py \
             tests/test_coord_resolution_guard.py \

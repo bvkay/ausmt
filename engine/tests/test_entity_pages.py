@@ -15,6 +15,7 @@ advertise a 404. Without the flag no pages directory exists and the build is byt
 earlier build.
 """
 import html
+import itertools
 import json
 import math
 import re
@@ -135,10 +136,7 @@ def test_the_sitemap_advertises_the_hubs_and_the_static_pages(tmp_path):
         assert "<lastmod>" not in _row(f"{BASE}/{rel}"), (
             f"{BASE}/{rel} ships with the portal image; this build cannot date it, so it must "
             "carry no lastmod")
-    # brand.html is the one static page deliberately held out: it declares its own robots noindex,
-    # and a sitemap entry for a page that refuses indexing spends crawl budget on nothing.
-    assert f"{BASE}/brand.html" not in sitemap, \
-        "brand.html declares noindex and must not be advertised in the sitemap"
+    assert f"{BASE}/brand.html" not in sitemap, "the portal ships no brand page to advertise"
 
 
 def test_the_build_report_records_the_page_count(tmp_path):
@@ -425,7 +423,7 @@ def test_the_rich_survey_page_carries_the_design_of_record(tmp_path):
         "duplicate contributor rows must group into one person row"
     assert "Project Leader" in page and "Data Collector" in page
     assert "Imaging things" in page and "10.1080/08123985.2024.9999999" in page
-    # og tags on the page (image = per-survey card when Pillow rendered one, else the root card).
+    # og tags on the page (image = per-survey card drawn by this build).
     # The URL FORM is pinned, not just the file: the cards live inside the DATA volume, which the
     # box serves under /data/*, so the only reachable URL for pages/og/<slug>.png is
     # {base}/data/pages/og/<slug>.png. A {base}/pages/... form advertises a 404 to every crawler
@@ -434,11 +432,10 @@ def test_the_rich_survey_page_carries_the_design_of_record(tmp_path):
     assert 'property="og:title"' in page and 'name="twitter:card"' in page
     m = re.search(r'property="og:image" content="([^"]+)"', page)
     assert m, "og:image required"
-    assert m.group(1) in (f"{BASE}/data/pages/og/pages-r.png", f"{BASE}/vendor/social-card.png"), \
+    assert m.group(1) == f"{BASE}/data/pages/og/pages-r.png", \
         f"og:image must be the SERVED URL form (/data/pages/og/...), got {m.group(1)}"
-    if "/pages/og/" in m.group(1):
-        card = out / "pages" / "og" / "pages-r.png"
-        assert card.is_file() and card.read_bytes()[:2] == b"\x89P", "referenced card must exist"
+    card = out / "pages" / "og" / "pages-r.png"
+    assert card.is_file() and card.read_bytes()[:2] == b"\x89P", "referenced card must exist"
 
     # NO dash glyphs and NO ticks anywhere on the page
     assert chr(0x2013) not in page and chr(0x2014) not in page, "no en/em dashes"
@@ -1485,7 +1482,7 @@ def test_the_zoom_scale_bar_is_drawn_at_the_scale_of_the_dots(km, lat):
 
 
 def test_stations_one_bar_apart_at_the_mid_latitude_sit_one_bar_length_apart():
-    """The bar measures east to west distance at the survey's mid latitude."""
+    """Two stations a bar's label apart along the mid latitude are drawn a bar's length apart."""
     pair = _parallel_pair(10.0, lat=-30.0, lon=137.1)
     corners = [(137.0, -29.8, "BBMT"), (137.4, -30.2, "BBMT")]
     svg = _pages_module()._footprint_svg(pair + corners)
@@ -1517,14 +1514,312 @@ def test_the_zoom_scale_bar_and_its_label_stay_inside_the_panel():
 
 
 @pytest.mark.parametrize("points", [
-    [(137.0, -30.0, "BBMT"), (137.0, -30.4, "BBMT")],
-    [(138.680, -27.99, "BBMT"), (138.6837, -27.85, "BBMT")],
-], ids=["one meridian", "narrow line"])
-def test_a_survey_too_narrow_for_the_smallest_step_draws_no_scale_bar(points):
+    [(137.0, -30.0, "BBMT"), (137.0, -30.0, "BBMT")],
+    [(137.0, -30.0, "BBMT"), (137.003, -30.003, "BBMT")],
+], ids=["one place", "300 m across"])
+def test_a_survey_too_small_for_the_smallest_step_draws_no_scale_bar(points):
     """A panel that cannot hold the 1 km step carries its dots and no bar."""
     svg = _pages_module()._footprint_svg(points)
     assert svg.count("<circle") == len(points), "the stations are still drawn"
     assert _zoom_bar(svg) is None, f"no bar fits this panel, got {_zoom_bar(svg)}"
+
+
+def _km_per_degree(lat):
+    """Kilometres in one degree of longitude and of latitude, from the WGS84 radii of curvature."""
+    a, e2 = 6378.137, 0.00669437999014
+    w = 1 - e2 * math.sin(math.radians(lat)) ** 2
+    return (math.radians(1) * a / math.sqrt(w) * math.cos(math.radians(lat)),
+            math.radians(1) * a * (1 - e2) / w ** 1.5)
+
+
+def test_the_zoom_takes_its_kilometres_from_the_wgs84_ellipsoid():
+    """The kilometres in a degree agree with WGS84 lengths reached by another route.
+
+    East to west, a parallel's radius is the semi-major axis times the cosine of the reduced
+    latitude. North to south, the degrees from the equator to the pole add up to the ellipsoid's
+    quarter meridian, 10001.9657 km."""
+    sys.path.insert(0, str(REPO / "extract"))
+    from _mapgeom import _km_per_degree as km_per_degree
+    axis_ratio = 1 - 1 / 298.257223563
+    for lat in (0.0, -12.0, -30.0, -44.0, -60.0):
+        reduced = math.atan(axis_ratio * math.tan(math.radians(lat)))
+        assert km_per_degree(lat)[0] == pytest.approx(
+            math.radians(1) * 6378.137 * math.cos(reduced), abs=1e-6), lat
+    quarter = sum(km_per_degree(-(n + 0.5) / 10)[1] / 10 for n in range(900))
+    assert quarter == pytest.approx(10001.9657, abs=0.001)
+
+
+def _footprint_km(east_west, north_south, lat=-30.0, lon=137.0):
+    """Two stations at opposite corners of a footprint of this size, centred on `lat`."""
+    kx, ky = _km_per_degree(lat)
+    return [(lon, lat + north_south / 2 / ky, "BBMT"),
+            (lon + east_west / kx, lat - north_south / 2 / ky, "BBMT")]
+
+
+def _zoom_dots(svg):
+    """The drawn station centres, in the order the stations were given."""
+    return [(float(x), float(y)) for x, y in re.findall(r'<circle cx="([-\d.]+)" cy="([-\d.]+)"', svg)]
+
+
+def _zoom_height(svg):
+    return int(re.match(r'<svg viewBox="0 0 230 (\d+)"', svg).group(1))
+
+
+@pytest.mark.parametrize("lat", [-12.0, -30.0, -43.0])
+def test_the_zoom_draws_a_kilometre_the_same_length_in_both_directions(lat):
+    """Stations 10 km apart along a parallel and along a meridian are drawn equally far apart."""
+    kx, ky = _km_per_degree(lat)
+    dlon, dlat = 5 / kx, 5 / ky
+    svg = _pages_module()._footprint_svg([
+        (137 - dlon, lat, "BBMT"), (137 + dlon, lat, "BBMT"),
+        (137, lat - dlat, "BBMT"), (137, lat + dlat, "BBMT")])
+    west, east, south, north = _zoom_dots(svg)
+    # Each coordinate is rounded to 0.1, and the tolerance allows for that alone.
+    assert east[0] - west[0] == pytest.approx(south[1] - north[1], abs=0.11)
+
+
+@pytest.mark.parametrize("size", [(40, 40), (10, 200), (300, 30), (3, 2)], ids=str)
+def test_the_zoom_bar_is_as_long_as_its_label_in_both_directions(size):
+    """The bar is its label's distance at the scale of the dots, along either axis."""
+    svg = _pages_module()._footprint_svg(_footprint_km(*size))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    for drawn, km in ((bx - ax, size[0]), (by - ay, size[1])):
+        # Two coordinates rounded to 0.1 at each end, carried from the footprint to the bar.
+        assert x2 - x1 == pytest.approx(drawn / km * nice, abs=0.11 * (1 + nice / km))
+
+
+@pytest.mark.parametrize("size, inner_km, km", [
+    ((24, 24), 24.0, 10), ((40, 40), 40.0, 10), ((27, 5), 27.0, 10), ((10, 200), 124.0, 50),
+], ids=str)
+def test_the_zoom_bar_is_the_step_nearest_a_third_of_the_inner_width(size, inner_km, km):
+    """The inner width is the panel's 230 units less 12 per cent at each side, in km as drawn.
+
+    A quarter of the first width is nearer to 5 km, and half of the second is nearer to 20 km."""
+    svg = _pages_module()._footprint_svg(_footprint_km(*size))
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    assert 174.8 / (x2 - x1) * nice == pytest.approx(inner_km, rel=0.01)
+    assert nice == km
+
+
+def test_a_footprint_under_fifty_metres_is_not_spread_across_the_panel():
+    """A footprint under 50 m across is drawn at the scale of one 50 m across."""
+    for metres in (10, 40):
+        (ax, _), (bx, _) = _zoom_dots(
+            _pages_module()._footprint_svg(_footprint_km(metres / 1000, 0)))
+        assert bx - ax == pytest.approx(174.8 * metres / 50, abs=0.11)
+
+
+def test_a_tall_footprint_takes_its_scale_from_the_height_and_sits_in_the_middle():
+    """The tallest panel is 320 units, and a footprint that fills it is centred east to west."""
+    svg = _pages_module()._footprint_svg(_footprint_km(10, 200))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    assert _zoom_height(svg) == 320
+    assert (ay, by) == (12.0, 294.0), "the footprint fills the height between the two margins"
+    assert (ax + bx) / 2 == pytest.approx(115, abs=0.1)
+    assert bx - ax == pytest.approx(282 / 200 * 10, abs=0.11)
+
+
+def test_a_flat_footprint_takes_its_scale_from_the_width_and_sits_in_the_middle():
+    """The shortest panel is 90 units, and a footprint that needs less is centred north to south."""
+    svg = _pages_module()._footprint_svg(_footprint_km(200, 10))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    assert _zoom_height(svg) == 90
+    assert (ax, bx) == (27.6, 202.4), "the footprint keeps 12 per cent of the width at each side"
+    assert (ay + by) / 2 == pytest.approx((12 + 90 - 26) / 2, abs=0.1)
+
+
+def test_the_zoom_height_between_its_limits_is_what_the_footprint_needs():
+    """A footprint as tall as it is wide needs the inner width plus the two margins, rounded up."""
+    assert _zoom_height(_pages_module()._footprint_svg(_footprint_km(50, 50))) == 213
+
+
+def test_the_zoom_keeps_every_station_and_its_bar_clear_of_each_other():
+    """Over a sweep of shapes, no station sits in a margin and the bar stays inside the panel.
+
+    The label is allowed 6.2 units a character at font size 10, which covers the monospace faces
+    the label names."""
+    pages = _pages_module()
+    spans = (0, 0.02, 0.3, 1, 1.7, 3.6, 8, 21, 47, 110, 260, 540, 870)
+    bars = 0
+    for size in [(ew, ns) for ew in spans for ns in spans]:
+        svg = pages._footprint_svg(_footprint_km(*size, lat=-25.0))
+        height = _zoom_height(svg)
+        assert 90 <= height <= 320, size
+        for x, y in _zoom_dots(svg):
+            assert 27.5 <= x <= 202.5 and 12 <= y <= height - 26, (size, x, y)
+        bar = _zoom_bar(svg)
+        if bar:
+            bars += 1
+            x1, x2, label_x, nice = bar
+            assert x1 == 27.6 and x1 < x2 <= label_x, (size, bar)
+            assert label_x + 6.2 * len(f"{nice} km") <= 230.05, (size, bar)
+        assert bool(bar) or max(size) < 1.7, f"{size} km carries no bar"
+    assert bars > 100, "sensitivity: the sweep must draw bars"
+
+
+def test_the_zoom_bar_and_label_sit_on_a_backing_rectangle():
+    """The backing covers the bar and its label, over the coastline and inside the frame."""
+    pages = _pages_module()
+    backing = re.compile(r'<rect class="mm-panel" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" '
+                         r'height="([\d.]+)" opacity="\.85"/>')
+    # One kilometre on this narrow footprint pushes the label against the panel edge.
+    for points in (_footprint_km(40, 40), _footprint_km(1.05, 0.1)):
+        svg = pages._footprint_svg(points)
+        x1, x2, label_x, nice = _zoom_bar(svg)
+        rect = backing.search(svg)
+        assert rect, "a bar carries a backing rectangle"
+        x, y, w, h = map(float, rect.groups())
+        assert x < x1 and x + w >= label_x + 6.2 * len(f"{nice} km") - 0.1 and x + w <= 229.05
+        assert y < _zoom_height(svg) - 10 < y + h < _zoom_height(svg)
+        assert svg.index("</g>") < rect.start() < svg.index('<line class="mm-note"')
+    unbarred = pages._footprint_svg(_footprint_km(0.3, 0.3))
+    assert _zoom_bar(unbarred) is None and not backing.search(unbarred)
+
+
+def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
+    """The window a coast is tested against is the whole panel, at the panel's own scale.
+
+    The footprint is 10 km by 200 km, so the panel shows about 75 km of country either side of it."""
+    pages = _pages_module()
+    points = _footprint_km(10, 200)
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon = 137 + 5 / kx
+
+    def ring(east_km, north_km=0.0):
+        """A small triangle whose nearest corner to the footprint is this far from its middle."""
+        lon, lat = mid_lon + east_km / kx, -30.0 + north_km / ky
+        return ((lon, lat), (lon + 900 / kx, lat), (lon + 900 / kx, lat + 1 / ky), (lon, lat))
+
+    def drawn(*rings):
+        monkeypatch.setattr(pages.fine, "COAST_FINE", rings)
+        return '<polyline class="mm-line"' in pages._footprint_svg(points)
+    # 115 units either side at 1.41 units a kilometre is 81.6 km.
+    assert drawn(ring(80)), "a coast the panel shows is drawn"
+    assert not drawn(ring(83)), "a coast beyond the panel edge is not"
+    # 153 units above the footprint's middle is 108.5 km, and 167 units below it is 118.4 km.
+    assert drawn(ring(0, 107)) and not drawn(ring(0, 110))
+    assert drawn(ring(0, -117)) and not drawn(ring(0, -120))
+
+
+@pytest.mark.parametrize("ring, runs", [
+    ([(-300, 0), (0, 0), (-300, 400)], [[(-81.6, 0), (0, 0), (-81.4, 108.5)]]),
+    ([(-300, 0), (300, 10), (0, 600)], [[(-81.6, 3.6), (81.6, 6.4)]]),
+    ([(50, -300), (50, 300), (600, 0)], [[(50, -118.4), (50, 108.5)]]),
+    ([(0, 180), (135, 0), (400, 400)], [[(53.6, 108.5), (81.6, 71.2)]]),
+    ([(0, 300), (200, 0), (400, 400)], []),
+    ([(100, -300), (100, 300), (600, 0)], []),
+    ([(300, 0), (100, 0), (300, 400)], []),
+], ids=["an end inside", "straight across", "along a meridian", "across a corner",
+        "past a corner", "beside the window", "stopping short"])
+def test_the_zoom_draws_each_part_of_the_coast_in_the_window_and_cuts_it_there(monkeypatch, ring, runs):
+    """The coast is drawn from edge to edge of the window, and nothing of it is written beyond.
+
+    The rings are in km east and north of the middle of a 10 km by 200 km footprint, whose window
+    reaches 81.6 km east and west, 108.5 km north and 118.4 km south. `runs` gives the places each
+    drawn line joins. The first ring enters by its first segment and leaves by its second."""
+    pages = _pages_module()
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon = 137 + 5 / kx
+    monkeypatch.setattr(pages.fine, "COAST_FINE", (
+        [(mid_lon + east / kx, -30.0 + north / ky) for east, north in ring + ring[:1]],))
+    drawn = _zoom_coast_lines(pages._footprint_svg(_footprint_km(10, 200)))
+    scale = 282 / 200
+    assert [len(line) for line in drawn] == [len(run) for run in runs]
+    for line, run in zip(drawn, runs):
+        for (x, y), (east, north) in zip(line, run):
+            assert (x, y) == pytest.approx((115 + east * scale, 153 - north * scale), abs=0.15)
+            assert 0 <= x <= 230 and 0 <= y <= 320
+
+
+def _zoom_coast_lines(svg):
+    """The zoom's coast, as one list of drawn places for each line."""
+    return [[tuple(map(float, pt.split(","))) for pt in line.split()]
+            for line in re.findall(r'<polyline class="mm-line" points="([^"]*)"', svg)]
+
+
+def test_the_zoom_coast_is_simplified_to_what_the_panel_can_show(monkeypatch):
+    """Detail under 0.3 of a drawn unit is dropped and detail over it is kept, and an islet too
+    small to show leaves no mark."""
+    pages = _pages_module()
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon, scale = 137 + 5 / kx, 282 / 200
+
+    def ring(*units):
+        """A closed ring given in drawn units from the middle of the footprint."""
+        pts = [(mid_lon + x / scale / kx, -30.0 + y / scale / ky) for x, y in units]
+        return [*pts, pts[0]]
+
+    def drawn(*rings):
+        monkeypatch.setattr(pages.fine, "COAST_FINE", rings)
+        return [len(line) for line in _zoom_coast_lines(pages._footprint_svg(_footprint_km(10, 200)))]
+    # The coast runs east along the middle of the panel, with a headland half way.
+    for headland, points in ((0.25, 2), (0.35, 5)):
+        assert drawn(ring((-900, 0), (-5, 0), (0, headland), (5, 0), (900, 0), (0, 900))) == [points], headland
+    assert drawn(ring((20, 20), (20.1, 20), (20.1, 20.1))) == []
+    assert drawn(ring((20, 20), (30, 20), (30, 30))) == [4]
+
+
+# Two stations in opposite corners of Tasmania, so the panel holds the whole of its coast.
+_TASMANIA = [(144.7, -40.7, "LPMT"), (148.3, -43.6, "LPMT")]
+
+
+def test_the_zoom_of_a_tasmanian_survey_draws_the_island_within_a_byte_ceiling():
+    """A survey over the whole of Tasmania may spend 12,000 bytes on its coast. A footprint as large
+    on a more broken coast can need more.
+
+    FAILS IF the coast stops being simplified to the panel, or if the zoom goes back to an outline
+    too coarse to carry Tasmania's bays."""
+    svg = _pages_module()._footprint_svg(_TASMANIA)
+    coast = "".join(re.findall(r'<polyline class="mm-line"[^>]*/>', svg))
+    assert 4000 < len(coast.encode("utf-8")) <= 12000, len(coast)
+    assert max(map(len, _zoom_coast_lines(svg))) > 200, "the main island is one line"
+
+
+def test_the_zoom_is_the_same_bytes_every_time():
+    pages = _pages_module()
+    assert pages._footprint_svg(_TASMANIA) == pages._footprint_svg(list(_TASMANIA))
+
+
+def test_the_stated_east_to_west_error_covers_every_footprint_the_zoom_draws():
+    """The largest error at the top or bottom edge of a panel, rounded up, is the figure stated.
+
+    The sweep covers footprints from 1 to 8 degrees each way with a southern limit from 10 to 44
+    degrees south, and 8 degrees is the page's limit for drawing the panel."""
+    pages = _pages_module()
+    errors = {}
+    for south, tall, wide in itertools.product(range(-44, -9), range(1, 9), range(1, 9)):
+        svg = pages._footprint_svg([(130.0, south + tall, "BBMT"), (130.0 + wide, south, "BBMT")])
+        (_, north_y), (_, south_y) = _zoom_dots(svg)
+        per_unit = tall / (south_y - north_y)
+        mid = _km_per_degree(south + tall / 2)[0]
+        for y in (0, _zoom_height(svg)):
+            edge = south + (south_y - y) * per_unit
+            errors[south, tall, wide, y] = abs(mid / _km_per_degree(edge)[0] - 1)
+    worst = max(errors, key=errors.get)
+    assert worst[:3] == (-44, 8, 8) and worst[3] > 0, "the bottom edge of the largest footprint"
+    assert errors[worst] == pytest.approx(0.082, abs=0.001)
+    stated = f"at most {math.ceil(100 * errors[worst])} per cent"
+    assert stated in " ".join(pages._footprint_svg.__doc__.split())
+
+
+@pytest.mark.parametrize("points, height", [
+    ([(137.0, -30.0, "BBMT"), (137.0, -30.2, "BBMT"), (137.0, -30.4, "BBMT")], 320),
+    ([(137.0, -30.0, "BBMT"), (137.2, -30.0, "BBMT"), (137.4, -30.0, "BBMT")], 90),
+    ([(137.0, -30.0, "BBMT"), (137.0, -30.0, "BBMT")], 213),
+    ([(137.0, -30.0, "BBMT"), (137.4, -30.4, "BBMT")], 240),
+    ([(137.0, -36.0, "BBMT"), (138.0, -44.0, "BBMT")], 320),
+], ids=["one meridian", "one parallel", "one place", "two stations", "8 degrees tall"])
+def test_a_degenerate_footprint_is_drawn_inside_the_panel(points, height):
+    """Every station is drawn at a finite position clear of the margins."""
+    svg = _pages_module()._footprint_svg(points)
+    assert not re.search(r"\b(?:nan|inf)\b", svg)
+    assert _zoom_height(svg) == height
+    dots = _zoom_dots(svg)
+    assert len(dots) == len(points)
+    assert all(27.5 <= x <= 202.5 and 12 <= y <= height - 26 for x, y in dots), dots
+    mid = [(min(axis) + max(axis)) / 2 for axis in zip(*dots)]
+    assert mid == pytest.approx([115, (12 + height - 26) / 2], abs=0.5), "the footprint is centred"
 
 
 def test_the_page_palette_and_the_type_floor_follow_the_brief(tmp_path):
@@ -2459,13 +2754,13 @@ def test_every_reader_surface_titles_a_survey_by_its_name_and_the_records_keep_p
     pages = _pages_module()
     cards = {}
 
-    def card(path, *, title, **_kw):
+    def card(path, *, title=None, **_kw):
         cards[path.name] = title
         path.write_bytes(b"card")
         return True
 
     monkeypatch.setattr(pages, "_og_available", lambda: True)
-    for fn in ("_og_card", "_og_collection_card", "_og_hub_card"):
+    for fn in ("_og_card", "_og_collection_card", "_og_hub_card", "_og_home_card"):
         monkeypatch.setattr(pages, fn, card)
     name, formal = "Short Survey 2020", "Short Survey Magnetotelluric Programme 2020 (Formal Org)"
     smeta = {"slug": "s", "org": "Org", "lic": "CC-BY-4.0", "blurb": "A survey.", "region": "Tasmania",
