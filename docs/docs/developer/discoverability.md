@@ -178,9 +178,9 @@ the scale bar are `mm-note` and `mm-label` in `--muted`.
 
 The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
 the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
-Away from it the east to west scale drifts: on a panel of the greatest height the error is at most
-7.8 per cent, at the bottom edge of a survey that spans 8 degrees of latitude down to 44 degrees
-south. The panel is 230 units wide and as tall as the survey needs, from 90 to 320 units, and the
+Away from it the east to west scale drifts: the error is at most 9 per cent, largest at the bottom
+edge of the panel, for any survey up to 8 degrees each way that ends no further south than 44 degrees.
+The panel is 230 units wide and as tall as the survey needs, from 90 to 320 units, and the
 survey is centred in it. The bar and its label sit on a backing in a bottom band that holds no
 station. A survey too small for a 1 km bar and its label to fit in the panel, under about 1 km east to
 west and 1.6 km north to south, carries no bar.

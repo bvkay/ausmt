@@ -613,9 +613,9 @@ def _footprint_svg(points, *, width=230) -> str:
     """Draw the station-grid zoom of a compact survey, with a scale bar.
 
     One scale holds in both directions, so a kilometre is the same length east to west and north to
-    south. The bar is exact at the footprint's mid latitude. The largest error on a panel of the
-    greatest height is 7.8 per cent: east to west lengths are drawn that much too long at the bottom
-    edge when the stations span 8 degrees of latitude down to 44 degrees south.
+    south. The bar is exact at the footprint's mid latitude. Away from it the error in an east to
+    west length is at most 9 per cent, largest at the bottom edge of the panel, for any footprint up
+    to 8 degrees each way that ends no further south than 44 degrees.
 
     A panel where the smallest step and its label do not fit carries no bar. The label is sized in
     user units: 10 renders at 12px or more on a 320px screen, and 9 does not."""

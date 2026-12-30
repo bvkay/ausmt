@@ -15,6 +15,7 @@ advertise a 404. Without the flag no pages directory exists and the build is byt
 earlier build.
 """
 import html
+import itertools
 import json
 import math
 import re
@@ -1736,17 +1737,26 @@ def test_the_zoom_draws_each_coast_segment_with_any_part_in_the_window(monkeypat
             assert (x, y) == pytest.approx((115 + east * scale, 153 - north * scale), abs=0.06)
 
 
-def test_the_tallest_zoom_keeps_its_east_to_west_error_under_eight_per_cent():
-    """The bar's scale against the true one at the edges of a panel 8 degrees of latitude tall."""
-    points = [(137.0, -36.0, "BBMT"), (138.0, -44.0, "BBMT")]
-    svg = _pages_module()._footprint_svg(points)
-    (_, north_y), (_, south_y) = _zoom_dots(svg)
-    height, per_unit = _zoom_height(svg), 8 / (south_y - north_y)
-    assert height == 320
-    mid = _km_per_degree(-40.0)[0]
-    errors = [abs(mid / _km_per_degree(-36.0 - (y - north_y) * per_unit)[0] - 1)
-              for y in (0, north_y, south_y, height)]
-    assert max(errors) == pytest.approx(0.078, abs=0.0005)
+def test_the_stated_east_to_west_error_covers_every_footprint_the_zoom_draws():
+    """The largest error at the top or bottom edge of a panel, rounded up, is the figure stated.
+
+    The sweep covers footprints from 1 to 8 degrees each way with a southern limit from 10 to 44
+    degrees south, and 8 degrees is the page's limit for drawing the panel."""
+    pages = _pages_module()
+    errors = {}
+    for south, tall, wide in itertools.product(range(-44, -9), range(1, 9), range(1, 9)):
+        svg = pages._footprint_svg([(130.0, south + tall, "BBMT"), (130.0 + wide, south, "BBMT")])
+        (_, north_y), (_, south_y) = _zoom_dots(svg)
+        per_unit = tall / (south_y - north_y)
+        mid = _km_per_degree(south + tall / 2)[0]
+        for y in (0, _zoom_height(svg)):
+            edge = south + (south_y - y) * per_unit
+            errors[south, tall, wide, y] = abs(mid / _km_per_degree(edge)[0] - 1)
+    worst = max(errors, key=errors.get)
+    assert worst[:3] == (-44, 8, 8) and worst[3] > 0, "the bottom edge of the largest footprint"
+    assert errors[worst] == pytest.approx(0.082, abs=0.001)
+    stated = f"at most {math.ceil(100 * errors[worst])} per cent"
+    assert stated in " ".join(pages._footprint_svg.__doc__.split())
 
 
 @pytest.mark.parametrize("points, height", [
