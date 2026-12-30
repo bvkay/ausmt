@@ -2,6 +2,9 @@
 site_name: AusMT Documentation
 validation:
   anchors: warn
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
 copyright: "Copyright © 2026 AuScope and the AusMT contributors. The AusMT framework (everything other than the survey data it serves) is licensed under Apache-2.0; the magnetotelluric survey data is licensed separately by its custodians (typically CC-BY-4.0)."
 nav:
   - Home: index.md
