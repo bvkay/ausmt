@@ -810,8 +810,8 @@ function submitFormFields(meta){
   return f;
 }
 function isSemver(s){ return /^\d+\.\d+\.\d+$/.test(String(s||"").trim()); }
-// slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator -
-// gateway/tests/fixtures/vendored_validation/validate_survey.py:331, which admits lower-case alphanumerics
+// slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator, the slug checks of validate() in
+// gateway/tests/fixtures/vendored_validation/validate_survey.py, which admit lower-case alphanumerics
 // in hyphen-separated groups, none of them the reserved word. See docs: portal internals, add-survey.html.
 const SLUG_MAX=40;
 const SLUG_RESERVED_WORD="processing";
@@ -845,9 +845,9 @@ function validateSurvey(meta, edis, mth5s, xmls){
     if(f==="license"&&String(meta.license||"").startsWith("TBD")) add("WARNING","metadata","licence is 'TBD', set a real licence before publication");
     else add(present?"PASS":"FAIL","metadata","required field '"+labels[f]+"' "+(present?"set":"missing"));
   });
-  // Slug gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a slug it refuses
-  // is caught HERE instead of after a full quarantine cycle. See docs: portal internals,
-  // add-survey.html.
+  // Slug gate, mirrors the authoritative server-side FAIL (the slug checks of validate() in
+  // validate_survey.py), so a slug it refuses is caught HERE instead of after a full quarantine cycle.
+  // See docs: portal internals, add-survey.html.
   if(meta.slug&&String(meta.slug).trim().length>SLUG_MAX)
     add("FAIL","slug","slug '"+meta.slug+"' is "+String(meta.slug).trim().length+" characters; the limit is "
       +SLUG_MAX+". A longer slug publishes, then silently withholds every station MTH5 at build time "

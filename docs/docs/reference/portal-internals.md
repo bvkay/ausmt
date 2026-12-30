@@ -1305,9 +1305,10 @@ note). Email/ORCID ride as multipart fields into sqlite only, never into the pac
 #### slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator ...
 
 ```text
-slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator -
-gateway/tests/fixtures/vendored_validation/validate_survey.py:331, which admits lower-case
-alphanumerics in hyphen-separated groups, none of them the reserved word "processing".
+slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator, the slug checks of validate() in
+gateway/tests/fixtures/vendored_validation/validate_survey.py (the charset gate, _has_reserved_word and
+SLUG_MAX_LEN), which admit lower-case alphanumerics in hyphen-separated groups, none of them the reserved
+word "processing".
 The slug becomes au.<slug>.<station> in every id/URL, so anything outside [a-z0-9-] (uppercase,
 spaces, underscores, dots, slashes, leading/trailing hyphens) is silently rewritten by the pipeline's
 safe_component() and forks the survey identity, a server-side hard FAIL. Mirroring it here catches
@@ -1357,9 +1358,10 @@ pre-submission check, not the authority: validate_survey.py in the pipeline deci
 #### Slug gate, mirrors the authoritative server-side FAIL ...
 
 ```text
-Slug gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a slug it refuses
-is caught HERE instead of after a full quarantine cycle. Only when a slug is present
-(the REQUIRED loop above already FAILs an empty slug; we do not double-report it).
+Slug gate, mirrors the authoritative server-side FAIL (the slug checks of validate() in
+validate_survey.py), so a slug it refuses is caught HERE instead of after a full quarantine cycle.
+Only when a slug is present (the REQUIRED loop above already FAILs an empty slug; we do not
+double-report it).
 The three rules are reported SEPARATELY: "too long", "wrong characters" and "carries the reserved word"
 are different mistakes with different fixes, and a single merged message sends the submitter hunting for
 a bad character that is not there. Length is checked first and hides the character rule; the reserved
@@ -1520,7 +1522,8 @@ INJECTION GUARD: the date line is UNQUOTED, and this is a pure export callable w
 (a browser's <input type=date> constrains values; a scripted DOM does not). Anything that is not
 strictly \d{4}-\d{2}-\d{2} collapses to null, a value with an embedded newline would otherwise
 smuggle an injected YAML key into the generated file. Mirrors the validator's ISO-date rule
-(validate_survey.py:303-308, date.fromisoformat) the same way slugValid mirrors the slug rule.
+(the access.embargo_until check of validate() in validate_survey.py, date.fromisoformat) the
+same way slugValid mirrors the slug rule.
 ```
 
 #### QUOTED ISO string (validated shape / tsUTC-derived)
