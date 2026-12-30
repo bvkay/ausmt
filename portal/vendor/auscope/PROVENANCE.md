@@ -24,8 +24,8 @@ another dark ground only.
 
 The AuScope and NCRIS lock-up at the right of every footer on the pages without the big map, in the
 map page's corner and in About's body is the kit's own colour PNG, and the link-preview cards crop
-it; the kit's white PNG ships beside it and nothing draws it. Both are kept one level up at the vendor root and never re-encoded,
-resized or recoloured:
+it; the kit's white PNG ships beside it and nothing draws it. Both are kept one level up at the
+vendor root and never re-encoded, resized or recoloured:
 `../auscope-ncris-colour.png` is `2025 AuScope-NCRIS Logo - Colour.png` and
 `../auscope-ncris-white.png` is `2025 AuScope-NCRIS Logo - White.png`, both 1919 by 325. The kit's
 only vector lock-up is an EPS this repository's tools do not read, so the PNGs are drawn as

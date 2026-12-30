@@ -33,7 +33,7 @@ def _member_colours(n):
     case. Past eight it stops cycling (which gave two surveys one colour and made the legend
     useless) and the whole set becomes an evenly spaced hue ramp instead: hue i/n so the widest
     gap possible for this many members, and lightness alternating between two bands so that two
-    neighbouring hues still separate on the dark ground. Same members in the same order, same
+    neighbouring hues still separate on the light maps. Same members in the same order, same
     colours, every build."""
     if n <= len(_COLL_PAL):
         return list(_COLL_PAL[:n])

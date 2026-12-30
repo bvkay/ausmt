@@ -209,8 +209,8 @@ jobs:
       #                                       script that derives it, run on made-up layers with no
       #                                       network, and the committed fine coast. Reads only
       #                                       engine/
-      # (the 50 enumerated above, plus tests/test_ci_check_skips.py which gates the
-      #  skip tripwire itself; the counts move with the suite.)
+      # (the files enumerated above, plus tests/test_ci_check_skips.py which gates the
+      #  skip tripwire itself.)
       # The last three are named by what they ASSERT ABOUT rather than by what they are called, and
       # engine/tests/test_station_invariants.py mechanises exactly that: any test file naming one of
       # the four time-series projection surfaces (ts_access.json, has_time_series, /go/ts/ and the
