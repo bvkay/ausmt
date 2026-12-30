@@ -256,10 +256,12 @@ the public sees then run on ausmt-serve, so the front-door step becomes the serv
 runs BEFORE the box pass: a route the table withdraws leaves the public edge before the data that
 stops naming it is published (the time-series rule above). The serve step pulls the portal and
 caddy images itself; `make up` alone would pull only a missing image. The one exception is a
-release whose portal reads a field the published data does not yet carry: its release note says
-so, and for that release the box pass runs first and the serve step after the publish has landed,
-because an edge that withdraws a route early is harmless and a page that asks for data that is not
-there yet is not.
+release whose portal reads a field, or names a file, that the published data does not yet carry (a
+file the build writes, such as the home card that the static portal pages name as their preview
+image): its release note says so, and for that release the box pass runs first and the serve step
+after the publish has landed, because an edge that withdraws a route early is harmless and a page
+that asks for data that is not there yet is not. The rule is stated under "Deploy order" in
+`docs/docs/developer/discoverability.md`.
 
 ```sh
 # 1. on ausmt-serve: fast-forward, pull both images, restart the portal, reload the front door

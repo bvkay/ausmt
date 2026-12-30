@@ -787,11 +787,12 @@ def _site_header(active="") -> str:
     the --sans stack the rest of the header is set in.
 
     VERSION SKEW. /vendor/* and /src/* are served from the portal image and the pages tree from the
-    data volume, so the two can be a deploy apart. A pages tree that names a file the running image
-    does not serve renders alt text in place of an image, so the portal image goes out first, and
-    /vendor/auscope/auscope-mark.svg (every header's mark and the collection figure's corner mark)
-    and /vendor/auscope-ncris-colour.png (every footer's lock-up) each answering 200 is the check
-    before the pages tree is swapped.
+    data volume, so the two can be a deploy apart. A pages tree that names a portal file the running
+    image does not serve renders alt text in place of an image, so for a pages tree that names one
+    the portal image goes out first, and /vendor/auscope/auscope-mark.svg (every header's mark and
+    the collection figure's corner mark) and /vendor/auscope-ncris-colour.png (every footer's
+    lock-up) each answering 200 is the check before the pages tree is swapped. The rule for both
+    directions is stated under "Deploy order" in docs/docs/developer/discoverability.md.
 
     The identity block sits inside the zero-basis .hleft zone, so it cannot move the centre tab
     group: a zero-basis side hands its leftover space out evenly whatever it holds
