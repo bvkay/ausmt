@@ -1591,6 +1591,27 @@ def test_the_zoom_bar_is_as_long_as_its_label_in_both_directions(size):
         assert x2 - x1 == pytest.approx(drawn / km * nice, abs=0.11 * (1 + nice / km))
 
 
+@pytest.mark.parametrize("size, inner_km, km", [
+    ((24, 24), 24.0, 10), ((40, 40), 40.0, 10), ((27, 5), 27.0, 10), ((10, 200), 124.0, 50),
+], ids=str)
+def test_the_zoom_bar_is_the_step_nearest_a_third_of_the_inner_width(size, inner_km, km):
+    """The inner width is the panel's 230 units less 12 per cent at each side, in km as drawn.
+
+    A quarter of the first width is nearer to 5 km, and half of the second is nearer to 20 km."""
+    svg = _pages_module()._footprint_svg(_footprint_km(*size))
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    assert 174.8 / (x2 - x1) * nice == pytest.approx(inner_km, rel=0.01)
+    assert nice == km
+
+
+def test_a_footprint_under_fifty_metres_is_not_spread_across_the_panel():
+    """A footprint under 50 m across is drawn at the scale of one 50 m across."""
+    for metres in (10, 40):
+        (ax, _), (bx, _) = _zoom_dots(
+            _pages_module()._footprint_svg(_footprint_km(metres / 1000, 0)))
+        assert bx - ax == pytest.approx(174.8 * metres / 50, abs=0.11)
+
+
 def test_a_tall_footprint_takes_its_scale_from_the_height_and_sits_in_the_middle():
     """The tallest panel is 320 units, and a footprint that fills it is centred east to west."""
     svg = _pages_module()._footprint_svg(_footprint_km(10, 200))
