@@ -356,6 +356,14 @@ class TheHelpText(SizeRatchetCase):
         output = " ".join(self.assert_run(0, "--help").split())
         self.assertIn("To let an item grow, raise its number in the baseline by hand", output)
 
+    def test_it_states_what_the_check_does_not_hold(self):
+        output = " ".join(self.assert_run(0, "--help").split())
+        for words in ("a long lambda, a class body and module-level code are not functions",
+                      "held only by the file limit",
+                      "read by their header line and closing brace",
+                      "a script whose function ends cannot be told is refused, not skipped"):
+            self.assertIn(words, output)
+
 
 if __name__ == "__main__":
     unittest.main()

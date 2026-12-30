@@ -72,7 +72,8 @@ and may only shrink. When one shrinks, moves or goes away the check fails until 
 and it lists a new item only in place of one at least as long that is no longer in the tree (a rename
 or a move): cutting a listed item makes no room for another. To let an item grow, edit its number in
 the baseline by hand. A raised number is a decision, and the diff of the pull request shows it to the
-reviewer. `python tools/size_ratchet.py --help` states what counts as a line.
+reviewer. `python tools/size_ratchet.py --help` states what counts as a line and what the check does
+not hold.
 
 Generated-file drift guards: `python contract/generate.py --check` and
 `python portal/tools/gen_config.py --check`.

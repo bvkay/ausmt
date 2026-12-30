@@ -31,6 +31,11 @@ still in the tree makes no room, however short it is now. To let an item grow, r
 the baseline by hand: the change then shows in the diff of the pull request, where it is a decision
 to review.
 
+What the check does not hold: a long lambda, a class body and module-level code are not functions
+and are held only by the file limit, so in test code by nothing. Shell functions are read by their
+header line and closing brace, and a script whose function ends cannot be told is refused, not
+skipped.
+
 Exit status: 0 clean, 1 a rule is broken, 2 a usage error or a file that cannot be measured.
 """
 
