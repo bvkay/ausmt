@@ -1485,7 +1485,7 @@ def test_the_zoom_scale_bar_is_drawn_at_the_scale_of_the_dots(km, lat):
 
 
 def test_stations_one_bar_apart_at_the_mid_latitude_sit_one_bar_length_apart():
-    """The bar measures east to west distance at the survey's mid latitude."""
+    """Two stations a bar's label apart along the mid latitude are drawn a bar's length apart."""
     pair = _parallel_pair(10.0, lat=-30.0, lon=137.1)
     corners = [(137.0, -29.8, "BBMT"), (137.4, -30.2, "BBMT")]
     svg = _pages_module()._footprint_svg(pair + corners)
@@ -1517,14 +1517,186 @@ def test_the_zoom_scale_bar_and_its_label_stay_inside_the_panel():
 
 
 @pytest.mark.parametrize("points", [
-    [(137.0, -30.0, "BBMT"), (137.0, -30.4, "BBMT")],
-    [(138.680, -27.99, "BBMT"), (138.6837, -27.85, "BBMT")],
-], ids=["one meridian", "narrow line"])
-def test_a_survey_too_narrow_for_the_smallest_step_draws_no_scale_bar(points):
+    [(137.0, -30.0, "BBMT"), (137.0, -30.0, "BBMT")],
+    [(137.0, -30.0, "BBMT"), (137.003, -30.003, "BBMT")],
+], ids=["one place", "300 m across"])
+def test_a_survey_too_small_for_the_smallest_step_draws_no_scale_bar(points):
     """A panel that cannot hold the 1 km step carries its dots and no bar."""
     svg = _pages_module()._footprint_svg(points)
     assert svg.count("<circle") == len(points), "the stations are still drawn"
     assert _zoom_bar(svg) is None, f"no bar fits this panel, got {_zoom_bar(svg)}"
+
+
+def _km_per_degree(lat):
+    """Kilometres in one degree of longitude and of latitude, from the WGS84 radii of curvature."""
+    a, e2 = 6378.137, 0.00669437999014
+    w = 1 - e2 * math.sin(math.radians(lat)) ** 2
+    return (math.radians(1) * a / math.sqrt(w) * math.cos(math.radians(lat)),
+            math.radians(1) * a * (1 - e2) / w ** 1.5)
+
+
+def _footprint_km(east_west, north_south, lat=-30.0, lon=137.0):
+    """Two stations at opposite corners of a footprint of this size, centred on `lat`."""
+    kx, ky = _km_per_degree(lat)
+    return [(lon, lat + north_south / 2 / ky, "BBMT"),
+            (lon + east_west / kx, lat - north_south / 2 / ky, "BBMT")]
+
+
+def _zoom_dots(svg):
+    """The drawn station centres, in the order the stations were given."""
+    return [(float(x), float(y)) for x, y in re.findall(r'<circle cx="([-\d.]+)" cy="([-\d.]+)"', svg)]
+
+
+def _zoom_height(svg):
+    return int(re.match(r'<svg viewBox="0 0 230 (\d+)"', svg).group(1))
+
+
+@pytest.mark.parametrize("lat", [-12.0, -30.0, -43.0])
+def test_the_zoom_draws_a_kilometre_the_same_length_in_both_directions(lat):
+    """Stations 10 km apart along a parallel and along a meridian are drawn equally far apart."""
+    kx, ky = _km_per_degree(lat)
+    dlon, dlat = 5 / kx, 5 / ky
+    svg = _pages_module()._footprint_svg([
+        (137 - dlon, lat, "BBMT"), (137 + dlon, lat, "BBMT"),
+        (137, lat - dlat, "BBMT"), (137, lat + dlat, "BBMT")])
+    west, east, south, north = _zoom_dots(svg)
+    # Each coordinate is rounded to 0.1, and the tolerance allows for that alone.
+    assert east[0] - west[0] == pytest.approx(south[1] - north[1], abs=0.11)
+
+
+@pytest.mark.parametrize("size", [(40, 40), (10, 200), (300, 30), (3, 2)], ids=str)
+def test_the_zoom_bar_is_as_long_as_its_label_in_both_directions(size):
+    """The bar is its label's distance at the scale of the dots, along either axis."""
+    svg = _pages_module()._footprint_svg(_footprint_km(*size))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    x1, x2, _label_x, nice = _zoom_bar(svg)
+    for drawn, km in ((bx - ax, size[0]), (by - ay, size[1])):
+        # Two coordinates rounded to 0.1 at each end, carried from the footprint to the bar.
+        assert x2 - x1 == pytest.approx(drawn / km * nice, abs=0.11 * (1 + nice / km))
+
+
+def test_a_tall_footprint_takes_its_scale_from_the_height_and_sits_in_the_middle():
+    """The tallest panel is 320 units, and a footprint that fills it is centred east to west."""
+    svg = _pages_module()._footprint_svg(_footprint_km(10, 200))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    assert _zoom_height(svg) == 320
+    assert (ay, by) == (12.0, 294.0), "the footprint fills the height between the two margins"
+    assert (ax + bx) / 2 == pytest.approx(115, abs=0.1)
+    assert bx - ax == pytest.approx(282 / 200 * 10, abs=0.11)
+
+
+def test_a_flat_footprint_takes_its_scale_from_the_width_and_sits_in_the_middle():
+    """The shortest panel is 90 units, and a footprint that needs less is centred north to south."""
+    svg = _pages_module()._footprint_svg(_footprint_km(200, 10))
+    (ax, ay), (bx, by) = _zoom_dots(svg)
+    assert _zoom_height(svg) == 90
+    assert (ax, bx) == (27.6, 202.4), "the footprint keeps 12 per cent of the width at each side"
+    assert (ay + by) / 2 == pytest.approx((12 + 90 - 26) / 2, abs=0.1)
+
+
+def test_the_zoom_height_between_its_limits_is_what_the_footprint_needs():
+    """A footprint as tall as it is wide needs the inner width plus the two margins, rounded up."""
+    assert _zoom_height(_pages_module()._footprint_svg(_footprint_km(50, 50))) == 213
+
+
+def test_the_zoom_keeps_every_station_and_its_bar_clear_of_each_other():
+    """Over a sweep of shapes, no station sits in a margin and the bar stays inside the panel.
+
+    The label is allowed 6.2 units a character at font size 10, which covers the monospace faces
+    the label names."""
+    pages = _pages_module()
+    spans = (0, 0.02, 0.3, 1, 1.7, 3.6, 8, 21, 47, 110, 260, 540, 870)
+    bars = 0
+    for size in [(ew, ns) for ew in spans for ns in spans]:
+        svg = pages._footprint_svg(_footprint_km(*size, lat=-25.0))
+        height = _zoom_height(svg)
+        assert 90 <= height <= 320, size
+        for x, y in _zoom_dots(svg):
+            assert 27.5 <= x <= 202.5 and 12 <= y <= height - 26, (size, x, y)
+        bar = _zoom_bar(svg)
+        if bar:
+            bars += 1
+            x1, x2, label_x, nice = bar
+            assert x1 == 27.6 and x1 < x2 <= label_x, (size, bar)
+            assert label_x + 6.2 * len(f"{nice} km") <= 230.05, (size, bar)
+        assert bool(bar) or max(size) < 1.7, f"{size} km carries no bar"
+    assert bars > 100, "sensitivity: the sweep must draw bars"
+
+
+def test_the_zoom_bar_and_label_sit_on_a_backing_rectangle():
+    """The backing covers the bar and its label, over the coastline and inside the frame."""
+    pages = _pages_module()
+    backing = re.compile(r'<rect class="mm-panel" x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" '
+                         r'height="([\d.]+)" opacity="\.85"/>')
+    # One kilometre on this narrow footprint pushes the label against the panel edge.
+    for points in (_footprint_km(40, 40), _footprint_km(1.05, 0.1)):
+        svg = pages._footprint_svg(points)
+        x1, x2, label_x, nice = _zoom_bar(svg)
+        rect = backing.search(svg)
+        assert rect, "a bar carries a backing rectangle"
+        x, y, w, h = map(float, rect.groups())
+        assert x < x1 and x + w >= label_x + 6.2 * len(f"{nice} km") - 0.1 and x + w <= 229.05
+        assert y < _zoom_height(svg) - 10 < y + h < _zoom_height(svg)
+        assert svg.index("</g>") < rect.start() < svg.index('<line class="mm-note"')
+    unbarred = pages._footprint_svg(_footprint_km(0.3, 0.3))
+    assert _zoom_bar(unbarred) is None and not backing.search(unbarred)
+
+
+def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
+    """A coast segment is drawn when an end is inside the panel, at the panel's own scale.
+
+    The footprint is 10 km by 200 km, so the panel shows about 75 km of country either side of it."""
+    pages = _pages_module()
+    points = _footprint_km(10, 200)
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon = 137 + 5 / kx
+
+    def ring(east_km, north_km=0.0):
+        """A small triangle whose nearest corner to the footprint is this far from its middle."""
+        lon, lat = mid_lon + east_km / kx, -30.0 + north_km / ky
+        return ((lon, lat), (lon + 900 / kx, lat), (lon + 900 / kx, lat + 1 / ky))
+
+    def drawn(*rings):
+        monkeypatch.setattr(pages.au, "COAST", rings)
+        return '<polyline class="mm-line"' in pages._footprint_svg(points)
+    # 115 units either side at 1.41 units a kilometre is 81.6 km.
+    assert drawn(ring(80)), "a coast the panel shows is drawn"
+    assert not drawn(ring(83)), "a coast beyond the panel edge is not"
+    # 153 units above the footprint's middle is 108.5 km, and 167 units below it is 118.4 km.
+    assert drawn(ring(0, 107)) and not drawn(ring(0, 110))
+    assert drawn(ring(0, -117)) and not drawn(ring(0, -120))
+
+
+def test_the_tallest_zoom_keeps_its_east_to_west_error_under_eight_per_cent():
+    """The bar's scale against the true one at the edges of a panel 8 degrees of latitude tall."""
+    points = [(137.0, -36.0, "BBMT"), (138.0, -44.0, "BBMT")]
+    svg = _pages_module()._footprint_svg(points)
+    (_, north_y), (_, south_y) = _zoom_dots(svg)
+    height, per_unit = _zoom_height(svg), 8 / (south_y - north_y)
+    assert height == 320
+    mid = _km_per_degree(-40.0)[0]
+    errors = [abs(mid / _km_per_degree(-36.0 - (y - north_y) * per_unit)[0] - 1)
+              for y in (0, north_y, south_y, height)]
+    assert max(errors) == pytest.approx(0.078, abs=0.0005)
+
+
+@pytest.mark.parametrize("points, height", [
+    ([(137.0, -30.0, "BBMT"), (137.0, -30.2, "BBMT"), (137.0, -30.4, "BBMT")], 320),
+    ([(137.0, -30.0, "BBMT"), (137.2, -30.0, "BBMT"), (137.4, -30.0, "BBMT")], 90),
+    ([(137.0, -30.0, "BBMT"), (137.0, -30.0, "BBMT")], 213),
+    ([(137.0, -30.0, "BBMT"), (137.4, -30.4, "BBMT")], 240),
+    ([(137.0, -36.0, "BBMT"), (138.0, -44.0, "BBMT")], 320),
+], ids=["one meridian", "one parallel", "one place", "two stations", "8 degrees tall"])
+def test_a_degenerate_footprint_is_drawn_inside_the_panel(points, height):
+    """Every station is drawn at a finite position clear of the margins."""
+    svg = _pages_module()._footprint_svg(points)
+    assert not re.search(r"\b(?:nan|inf)\b", svg)
+    assert _zoom_height(svg) == height
+    dots = _zoom_dots(svg)
+    assert len(dots) == len(points)
+    assert all(27.5 <= x <= 202.5 and 12 <= y <= height - 26 for x, y in dots), dots
+    mid = [(min(axis) + max(axis)) / 2 for axis in zip(*dots)]
+    assert mid == pytest.approx([115, (12 + height - 26) / 2], abs=0.5), "the footprint is centred"
 
 
 def test_the_page_palette_and_the_type_floor_follow_the_brief(tmp_path):

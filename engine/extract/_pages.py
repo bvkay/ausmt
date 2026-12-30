@@ -489,74 +489,121 @@ def _minimap_svg(points, *, width=230, compact=False, colours=None, labelled=Fal
             f'{_map_panel(width, height)}{outline}{dots}{marker}</svg>')
 
 
-def _footprint_svg(points, *, width=230) -> str:
-    """Draw the station-grid zoom of a compact survey, with a scale bar.
+# The station-grid zoom, in SVG user units. The margins hold station centres clear of the frame, and
+# the bottom one is the band the scale bar and its label sit in.
+_ZOOM_PAD = 0.12                  # share of the width kept clear at each side
+_ZOOM_TOP, _ZOOM_BOTTOM = 12, 26
+_ZOOM_MIN_HEIGHT, _ZOOM_MAX_HEIGHT = 90, 320
+# The least span the scale is computed for, in km, so stations on one line or in one place still
+# have a finite scale.
+_ZOOM_MIN_SPAN_KM = 0.05
+_ZOOM_BAR_STEPS_KM = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
-    The bar measures east to west distance at the survey's mid latitude, at the horizontal scale of
-    the dots. It states no north to south distance: the panel is fitted to the bounding box in
-    degrees and its height is clamped. A panel where the smallest step and its label do not fit
-    carries no bar. The label is sized in user units: 10 renders at 12px or more on a 320px screen,
-    and 9 does not."""
+
+def _km_per_degree(lat) -> tuple[float, float]:
+    """Kilometres in one degree of longitude and in one of latitude at `lat`, on WGS84."""
+    p = math.radians(lat)
+    return (111.41513 * math.cos(p) - 0.09455 * math.cos(3 * p) + 0.00012 * math.cos(5 * p),
+            111.13209 - 0.56605 * math.cos(2 * p) + 0.00120 * math.cos(4 * p))
+
+
+def _zoom_fit(points, width):
+    """Fit the stations to the zoom panel at one scale in both directions.
+
+    Returns:
+        The panel height, the drawn units per kilometre, a (lon, lat) -> (x, y) projection, and the
+        (west, east, south, north) window of degrees the whole panel shows."""
     lons = [pt[0] for pt in points]
     lats = [pt[1] for pt in points]
-    lo0, lo1, la0, la1 = min(lons), max(lons), min(lats), max(lats)
-    dlo, dla = max(lo1 - lo0, 1e-6), max(la1 - la0, 1e-6)
-    height = max(90, min(320, int(width * dla / dlo)))
-    pad = 0.12
+    mid_lon, mid_lat = (min(lons) + max(lons)) / 2, (min(lats) + max(lats)) / 2
+    kx, ky = _km_per_degree(mid_lat)
+    span_x = max((max(lons) - min(lons)) * kx, _ZOOM_MIN_SPAN_KM)
+    span_y = max((max(lats) - min(lats)) * ky, _ZOOM_MIN_SPAN_KM)
+    margins = _ZOOM_TOP + _ZOOM_BOTTOM
+    units_per_km = min((1 - 2 * _ZOOM_PAD) * width / span_x, (_ZOOM_MAX_HEIGHT - margins) / span_y)
+    # The outer min holds the ceiling where rounding puts a height-decided fit just above it.
+    height = min(_ZOOM_MAX_HEIGHT,
+                 max(_ZOOM_MIN_HEIGHT, math.ceil(span_y * units_per_km + margins)))
+    sx, sy = kx * units_per_km, ky * units_per_km
+    cx, cy = width / 2, (_ZOOM_TOP + height - _ZOOM_BOTTOM) / 2
 
-    def p(lon, lat):
-        x = (lon - lo0) / dlo * (1 - 2 * pad) * width + pad * width
-        y = (la1 - lat) / dla * (1 - 2 * pad) * height + pad * height
-        return round(x, 1), round(y, 1)
-    # Coastline where it crosses the panel: the shared outline clipped to the bbox, so a
-    # coastal survey's dots sit against land instead of floating in a void. Segments are kept
-    # when either endpoint is inside the (slightly padded) bbox; inland panels draw nothing.
-    mlo, mla = dlo * 0.2, dla * 0.2
+    def project(lon, lat):
+        return round(cx + (lon - mid_lon) * sx, 1), round(cy + (mid_lat - lat) * sy, 1)
+    window = (mid_lon - cx / sx, mid_lon + (width - cx) / sx,
+              mid_lat - (height - cy) / sy, mid_lat + cy / sy)
+    return height, units_per_km, project, window
 
-    def _inside(lon, lat):
-        return (lo0 - mlo) <= lon <= (lo1 + mlo) and (la0 - mla) <= lat <= (la1 + mla)
-    coast_parts = []
+
+def _zoom_coast(project, window) -> str:
+    """The shared outline where it crosses the zoom panel, so a coastal survey's stations sit
+    against land. A segment is kept when either end is inside the window; an inland panel draws
+    nothing."""
+    west, east, south, north = window
+
+    def inside(lon, lat):
+        return west <= lon <= east and south <= lat <= north
+    parts = []
     for ring in au.COAST:
         closed = list(ring) + [ring[0]]
         run = []
         for a, b in zip(closed, closed[1:]):
-            if _inside(*a) or _inside(*b):
+            if inside(*a) or inside(*b):
                 if not run:
                     run.append(a)
                 run.append(b)
             elif run:
-                coast_parts.append(run)
+                parts.append(run)
                 run = []
         if run:
-            coast_parts.append(run)
-    coast = "".join(
+            parts.append(run)
+    return "".join(
         '<polyline class="mm-line" points="'
-        + " ".join(f"{p(lo, la)[0]},{p(lo, la)[1]}" for lo, la in part)
-        + '" stroke-width="1.2"/>' for part in coast_parts)
-    dots = ('<g class="mm-dots">'
-            + "".join(f'<circle cx="{p(pt[0], pt[1])[0]}" cy="{p(pt[0], pt[1])[1]}" r="2.1" '
-                      f'fill="{_TYPE_COL.get(pt[2], _TYPE_FALLBACK)}"/>' for pt in points)
-            + "</g>")
-    # The dots span (1 - 2 * pad) of the width, and the bar shares that scale. Its step is a round
-    # number of km close to a quarter of the span.
-    span_km = dlo * 111.32 * math.cos(math.radians((la0 + la1) / 2))
-    target = span_km * (1 - 2 * pad) / 3
-    nice = min((1, 2, 5, 10, 20, 50, 100, 200, 500, 1000), key=lambda n: abs(n - target))
-    bar_px = nice / span_km * (1 - 2 * pad) * width
-    bar_end = pad * width + bar_px
+        + " ".join(f"{x},{y}" for x, y in (project(lo, la) for lo, la in part))
+        + '" stroke-width="1.2"/>' for part in parts)
+
+
+def _zoom_bar(units_per_km, width, height) -> str:
+    """The zoom panel's scale bar and label on their backing, or nothing where they do not fit."""
+    # A round number of km close to a third of the width the stations may use.
+    target = (1 - 2 * _ZOOM_PAD) * width / units_per_km / 3
+    nice = min(_ZOOM_BAR_STEPS_KM, key=lambda n: abs(n - target))
+    start = _ZOOM_PAD * width
+    end = start + nice * units_per_km
     label = f"{nice} km"
     # 6.2 units a character covers the advance of the monospace faces at font size 10. The label
     # sits 5 units after the bar, or closer where the panel edge leaves less room.
-    label_x = min(bar_end + 5, width - 6.2 * len(label))
+    label_width = 6.2 * len(label)
+    label_x = min(end + 5, width - label_width)
+    if end > label_x:
+        return ""
     y = height - 10
-    scale = ""
-    if bar_end <= label_x:
-        scale = (f'<line class="mm-note" x1="{pad * width:.1f}" y1="{y}" '
-                 f'x2="{bar_end:.1f}" y2="{y}" stroke-width="1.2"/>'
-                 f'<text class="mm-label" x="{label_x:.1f}" y="{y + 3.5}" '
-                 f'font-size="10" font-family="ui-monospace,Menlo,monospace">{label}</text>')
+    # The backing keeps a coastline from running through the bar, and stops at the panel's frame.
+    left, right = start - 3, min(label_x + label_width + 3, width - 1)
+    return (f'<rect class="mm-panel" x="{left:.1f}" y="{y - 8}" width="{right - left:.1f}" '
+            f'height="15" opacity=".85"/>'
+            f'<line class="mm-note" x1="{start:.1f}" y1="{y}" '
+            f'x2="{end:.1f}" y2="{y}" stroke-width="1.2"/>'
+            f'<text class="mm-label" x="{label_x:.1f}" y="{y + 3.5}" '
+            f'font-size="10" font-family="ui-monospace,Menlo,monospace">{label}</text>')
+
+
+def _footprint_svg(points, *, width=230) -> str:
+    """Draw the station-grid zoom of a compact survey, with a scale bar.
+
+    One scale holds in both directions, so a kilometre is the same length east to west and north to
+    south. The bar is exact at the footprint's mid latitude. The largest error on a panel of the
+    greatest height is 7.8 per cent: east to west lengths are drawn that much too long at the bottom
+    edge when the stations span 8 degrees of latitude down to 44 degrees south.
+
+    A panel where the smallest step and its label do not fit carries no bar. The label is sized in
+    user units: 10 renders at 12px or more on a 320px screen, and 9 does not."""
+    height, units_per_km, project, window = _zoom_fit(points, width)
+    dots = "".join(
+        f'<circle cx="{x}" cy="{y}" r="2.1" fill="{_TYPE_COL.get(kind, _TYPE_FALLBACK)}"/>'
+        for (x, y), kind in ((project(pt[0], pt[1]), pt[2]) for pt in points))
     return (f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Station grid detail">'
-            f'{_map_panel(width, height)}{coast}{dots}{scale}</svg>')
+            f'{_map_panel(width, height)}{_zoom_coast(project, window)}'
+            f'<g class="mm-dots">{dots}</g>{_zoom_bar(units_per_km, width, height)}</svg>')
 
 
 # --------------------------------------------------------------------------- page shell
