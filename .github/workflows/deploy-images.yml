@@ -131,7 +131,7 @@ jobs:
   # always reports its checks. Every heavy job below hangs off this one's single `matched` output.
   #
   # Implemented as a plain `git diff` in a run step, NOT a marketplace paths-filter action, to match
-  # house style: every `uses:` in this repo's four workflows is a first-party actions/* or docker/*
+  # house style: every `uses:` in this repo's workflows is a first-party actions/* or docker/*
   # action at a major-version tag. Adding a third-party action here would be the only one in the repo
   # and would widen the supply-chain surface of the release gate itself.
   #

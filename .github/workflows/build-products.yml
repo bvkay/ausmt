@@ -218,7 +218,7 @@ jobs:
       # rarely diverge: both install the same committed lock, so slipping through needs a
       # host-runner quirk the image misses AND that only an out-of-subset test can see. The full
       # host-env run still lands on every push to main and on workflow_dispatch: those are this
-      # repo's existing trigger conventions (none of the four workflows uses cron, and this one
+      # repo's existing trigger conventions (no workflow uses cron, and this one
       # already carries both triggers), so main coverage costs no new trigger surface.
       #
       # -n 4 on both forms: pytest-xdist from requirements-dev.txt (installed above, constrained by
