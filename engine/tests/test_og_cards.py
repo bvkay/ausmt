@@ -41,6 +41,7 @@ for, beside the hub cards' map. The portal's own pages name it, and so does a pa
 has no card of its own.
 """
 import hashlib
+import itertools
 import json
 import math
 import random
@@ -1061,6 +1062,69 @@ def test_the_survey_map_shows_sea_and_land_by_the_coast_and_land_alone_inland(tm
     assert seen[_COLOURS.land] > 180_000 and not seen[_COLOURS.sea] and not seen[_COLOURS.coast], seen
 
 
+def test_the_survey_maps_coast_is_kept_to_half_a_pixel(tmp_path, monkeypatch):
+    """One station is drawn at a pixel to the kilometre, over a straight coast with a headland on it.
+    A headland a little under half a pixel high leaves the coast as it was, and one a little over
+    half a pixel is drawn.
+
+    FAILS IF the coast is simplified to another tolerance, or in units other than the card's pixels."""
+    import _au_coast_fine as fine
+    cardmod = _cards_module()
+    kx, ky = _km_per_degree(-30.0)
+
+    def coast(headland):
+        shore = -30.0 + 100 / ky
+        ring = [(125.0, shore), (135.0 - 40 / kx, shore), (135.0, shore + headland / ky),
+                (135.0 + 40 / kx, shore), (145.0, shore), (145.0, -40.0), (125.0, -40.0)]
+        monkeypatch.setattr(fine, "COAST_FINE", (ring + ring[:1],))
+        return _survey_card(cardmod, tmp_path / "coast.png", [(135.0, -30.0, "BBMT")]).read_bytes()
+    straight = coast(0)
+    assert coast(0.45) == straight
+    assert coast(0.55) != straight
+
+
+def _strays(img, inks):
+    """The colours of an image that are not the average of four pixels of `inks`, as {colour: count},
+    and how many pixels are a mix of two or more of them.
+
+    A resample rounds twice, so a channel may be one off."""
+    mixes = [tuple(sum(channel) / 4 for channel in zip(*four))
+             for four in itertools.combinations_with_replacement(inks, 4)]
+    strays, mixed = {}, 0
+    for n, colour in img.getcolors(1 << 20):
+        mixed += n * (colour not in inks)
+        if not any(all(abs(a - b) <= 1 for a, b in zip(colour, mix)) for mix in mixes):
+            strays[colour] = n
+    return strays, mixed
+
+
+def test_every_map_with_a_coast_line_is_drawn_at_twice_its_size(tmp_path, monkeypatch):
+    """A map drawn at twice its size and averaged down holds quarters of its colours along its edges.
+    Drawn straight onto the card it holds its own colours alone, and at three or four times the size
+    it holds finer shares than quarters.
+
+    FAILS IF the survey card's map, or the one the hub and home cards share, is drawn at another
+    size."""
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    survey, hub, home_card = (tmp_path / name for name in ("survey.png", "hub.png", "home.png"))
+    _survey_card(cardmod, survey, [(147.1, -41.2, "BBMT")])
+    cardmod._og_hub_card(hub, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=("A", "B"),
+                         counts_line="", stations=[])
+    cardmod._og_home_card(home_card, colours=_COLOURS, stations=[])
+    continent = (_COLOURS.ground, _COLOURS.land, _COLOURS.coast)
+    # The survey's map is read above its one station, which is drawn on the card itself.
+    for card, box, inks in ((survey, (640, 70, 1150, 300), (_COLOURS.sea, *continent[1:])),
+                            (hub, cardmod._HUB_CARD_BOX, continent),
+                            (home_card, (_home_map_left(cardmod), *cardmod._HOME_CARD_BOX[1:]),
+                             continent)):
+        with Image.open(card) as im:
+            strays, mixed = _strays(im.convert("RGB").crop(box), inks)
+        assert mixed > 1_000, f"{card.name}: {mixed} pixels lie between two colours"
+        assert not strays, f"{card.name}: {strays} are not quarters of the map's colours"
+
+
 def test_the_survey_map_draws_the_state_borders_as_dashes(tmp_path):
     """The border of Western Australia runs down the middle of this map, on the 129th meridian."""
     cardmod = _cards_module()
@@ -1185,6 +1249,19 @@ def test_a_survey_with_no_extent_is_drawn_at_a_pixel_to_the_kilometre(tmp_path):
     assert all(n > 1_000 for n in seen.values()), "Tasmania and the mainland's south coast are in view"
 
 
+def test_the_insets_marker_is_a_dot_in_a_ring_both_in_the_heading_colour(tmp_path):
+    """The marker is read off a card whose stations are far from it: the ring gives its place, and the
+    dot fills the middle of it."""
+    from PIL import Image
+    card = _survey_card(_cards_module(), tmp_path / "card.png", [(135.0, -25.0, "BBMT")])
+    left, top, right, bottom = _drawn_box(card, (_COLOURS.heading,), _FRAME)
+    assert (right - left, bottom - top) == (28, 28), "the ring is 14 px in radius"
+    x, y = (left + right) // 2, (top + bottom) // 2
+    with Image.open(card) as im:
+        dot = im.convert("RGB").crop((x - 3, y - 3, x + 4, y + 4))
+    assert dot.getcolors() == [(49, _COLOURS.heading)]
+
+
 def _panel_geometry(cardmod):
     """(map box, panel frame box) for the collection card, REBUILT from the constants the emitter
     draws with rather than restated here, so a change to the map scale moves this with it. The pin
@@ -1251,6 +1328,28 @@ def test_the_collection_card_draws_its_members_in_their_own_colours_and_no_inset
     assert covered > 1000, (
         "the no-inset pin is vacuous unless an inset-bearing card fails it; the survey card showed "
         f"only {covered} composited pixels")
+
+
+def test_the_collection_card_draws_land_on_the_page_maps_sea(drawn):
+    """The panel is the sea's colour in open water and in the corner of its frame, and the land's in
+    the middle of the continent.
+
+    FAILS IF the panel takes the ground of the locator inset, which is a colour of its own."""
+    import _au_outline as au
+    cardmod = _cards_module()
+    from PIL import Image
+    card = next(path for path, _edge, word in drawn if word == "COLLECTION")
+    (px0, py0, pw, ph), frame = _panel_geometry(cardmod)
+    ext = au.EXTENT
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+
+    def at(lon, lat):
+        return px[round(px0 + (lon - ext["w"]) / (ext["e"] - ext["w"]) * pw),
+                  round(py0 + (ext["n"] - lat) / (ext["n"] - ext["s"]) * ph)]
+    assert _COLOURS.sea not in (_COLOURS.inset, _COLOURS.ground, _COLOURS.land)
+    assert at(130.0, -36.0) == at(114.0, -42.0) == px[frame[0] + 8, frame[1] + 8] == _COLOURS.sea
+    assert at(133.0, -28.0) == _COLOURS.land
 
 
 def test_the_collection_map_is_drawn_at_the_declared_scale(built):
@@ -1637,6 +1736,31 @@ def test_a_hub_card_draws_every_station_on_the_continent_in_its_types_colour(dra
         assert seen[_COLOURS.coast] > 100 and not seen[_COLOURS.sea], seen
         _size, gutter = _ink(card, (edge + 1, 0, box[0], cardmod._CARD_SIZE[1]))
         assert not gutter, f"{word}: the gutter carries ink at {gutter[:3]}"
+
+
+def test_a_station_on_the_continent_is_a_dot_2_4_pixels_in_radius(tmp_path):
+    """The dots are measured by the ink they add to the land under them, over stations that stand at
+    different places on the pixel grid.
+
+    Pillow paints both end pixels of an ellipse's box, which adds half a pixel to its width at twice
+    the size and so a quarter of a pixel to the radius on the card."""
+    cardmod = _cards_module()
+    from PIL import Image
+    stations = [(125.0 + 1.37 * i, -23.0 - 1.13 * j, "GDS") for i in range(10) for j in range(5)]
+    path = tmp_path / "hub.png"
+    cardmod._og_hub_card(path, colours=_COLOURS, kind="SURVEYS", title="Surveys", lines=("A", "B"),
+                         counts_line="", stations=stations)
+    ink, land = _type_ink("GDS"), _COLOURS.land
+    project = cardmod._continent_fit(cardmod._HUB_CARD_BOX)
+    covered = 0.0
+    with Image.open(path) as im:
+        px = im.convert("RGB").load()
+    for lon, lat, _ty in stations:
+        x, y = (int(v) for v in project(lon, lat))
+        covered += sum((land[1] - px[i, j][1]) / (land[1] - ink[1])
+                       for i in range(x - 6, x + 7) for j in range(y - 6, y + 7))
+    radius = math.sqrt(covered / len(stations) / math.pi)
+    assert radius == pytest.approx(2.4 + 0.25, abs=0.08)
 
 
 def test_a_station_off_the_continents_map_leaves_no_ink(tmp_path):
