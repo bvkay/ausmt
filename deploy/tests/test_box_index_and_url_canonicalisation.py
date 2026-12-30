@@ -1,6 +1,8 @@
-"""The box's serving rules for the two INDEX pages and for URL canonicalisation.
+"""The portal image's serving rules for the two INDEX pages and for URL canonicalisation.
 
-Four rules, all box-side, all proven here against a real Caddy over the SHIPPED directives.
+Four rules, all in the portal image's Caddyfile, all proven here against a real Caddy over the SHIPPED
+directives. The image runs on the box and on the serving host, so the public edge answers by the same
+rules.
 
   * /surveys and /collections had nothing to serve, so the front door 301'd both to the SPA root.
     The engine now emits pages/surveys/index.html and pages/collections/index.html; the box serves

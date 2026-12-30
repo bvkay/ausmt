@@ -494,8 +494,9 @@ The build draws it after the last survey page, because it needs every survey's s
 station and collection pages, because they may name it.
 
 Links already shared, and pages still in a cache, name `/vendor/social-card.png` as the site's
-preview image. No file is served there, so both box listeners answer it with a 301 to
-`/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). The portal image and the data build are
+preview image. No file is served there, so both listeners of the portal image answer it with a 301 to
+`/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). That image runs on the box and on the
+serving host, so the public edge answers with the redirect too. The portal image and the data build are
 deployed apart: until a build that holds the home card is published, both addresses end at a 404,
 and a shared link shows its title and description with no picture. [Deploy order](#deploy-order)
 says which of the two goes out first.

@@ -275,6 +275,24 @@ cd "$AUSMT_CODE_DIR" && git pull --ff-only && cd deploy && export AUSMT_DATA_DIR
 make publish
 ```
 
+For a release whose portal reads a field, or names a file, that the published data does not yet
+carry, the same commands run in this order, with a check that the public name answers for the file
+(here the home card) before the serve step:
+
+```sh
+# 1. on the box: the usual pass
+cd "$AUSMT_CODE_DIR" && git pull --ff-only && cd deploy && export AUSMT_DATA_DIR=/srv/ausmt \
+  && docker compose --profile jobs --profile gateway pull && docker compose -f compose.yaml up -d \
+  && docker compose -f compose.yaml --profile gateway up -d && make sync-surveys && make rebuild-data \
+  && make doctor && make doctor PROFILE=gateway
+# 2. required, on the box: send the new build, because the serve step waits for it
+make publish
+# 3. from anywhere: the named file answers 200 on the public name; go no further until it does
+curl -sS -o /dev/null -w '%{http_code}\n' -A ausmt-ops/1-manual https://ausmt.auscope.org.au/data/pages/og/home.png
+# 4. on ausmt-serve: fast-forward, pull both images, restart the portal, reload the front door
+sudo sh /srv/ausmt/code/deploy/nectar/provision-serve.sh && sudo ausmt-doctor-serve
+```
+
 The serve doctor prints the running portal image's RepoDigest; the box's is
 `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/<OWNER>/ausmt-portal:<TAG>`, and
 the two match after a pass.
