@@ -47,6 +47,12 @@ SH_HEADER = re.compile(
 # The brace that closes a one-line body follows a separator. Without one, "f() { x=${y}" would read
 # as a whole function and its real body would go unmeasured.
 SH_ONE_LINE = re.compile(SH_START.pattern + r"\s*(?:\(\s*\)\s*)?\{.*[;&]\s*\}\s*(?:#.*)?$")
+# A header that other text comes before on its line.
+SH_INNER_START = re.compile(
+    r"\S.*?(?:\bfunction\s+[\w:.-]+\s*(?:\(\s*\)\s*)?[{(]|(?<![\w$:.-])[\w:.-]+\s*\(\s*\)\s*(?:[{(]|$))")
+SH_COMMENT = re.compile(r"\s#.*")
+# Quoted text and expansions that end on their own line, whose braces are not the script's.
+SH_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\$\{[^{}]*\}")
 ARITHMETIC = re.compile(r"\$?\(\(.*?\)\)")
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
 
@@ -112,20 +118,63 @@ def measure_python(text) -> tuple:
     return len(code), functions
 
 
+def _unquoted(line) -> str:
+    """A shell line without its quoted text, its expansions and its comment."""
+    count = 1
+    while count:
+        line, count = SH_QUOTED.subn("", line)
+    return SH_COMMENT.sub("", line)
+
+
+def _open_braces(line) -> int:
+    """How many more braces a shell line opens than it closes."""
+    bare = _unquoted(line)
+    return bare.count("{") - bare.count("}")
+
+
+def _ends_in_quotes(text) -> bool:
+    """Whether shell text stops inside quotes. A substitution inside quotes starts afresh."""
+    stack = [""]
+    for token in re.findall(r"\\.|\$\(|[\"'()]", text):
+        if token == {"(": ")"}.get(stack[-1], stack[-1]):
+            stack.pop()
+        elif stack[-1] == "'" or token == ")":
+            continue
+        elif token in ('"', "$(") or (token in "'(" and stack[-1] != '"'):
+            stack.append(token[-1])
+    return stack[-1] in ("'", '"')
+
+
+def _here_documents(line, number) -> list:
+    """(strips tabs, end word) for each here-document a shell line opens."""
+    line = ARITHMETIC.sub("", line)
+    opened = list(HEREDOC.finditer(line))
+    for match in opened:
+        before = line[:match.start()]
+        if _ends_in_quotes(before) or re.search(r"\s#", SH_QUOTED.sub("", before)):
+            raise Unmeasurable(f"line {number}: cannot tell whether << opens a here-document or is text")
+    return [(match[1] == "-", match[2] or match[3] or match[4]) for match in opened]
+
+
 def measure_shell(text) -> tuple:
     """The filled lines of a shell script, and (name, code lines) for each function.
 
     A function closes at the first line that opens with its bracket at the indent of its header.
-    One written on a single line is within any limit and is left out.
+    One written on a single line is within any limit and is left out. A quoted program or an inner
+    group can hold such a line too, and then the bracket that ends the function is left over. A
+    bracket that closes nothing is refused, because a function before it may be measured short.
+
+    Raises:
+        Unmeasurable: The end of a function or of a here-document cannot be told.
     """
-    functions, current, heredoc = [], None, None
+    functions, current, heredocs, depth, subshells = [], None, [], 0, []
     for number, line in enumerate(text.split("\n"), 1):
-        if heredoc:
-            strip_tabs, word = heredoc
+        if heredocs:
+            strip_tabs, word = heredocs[0]
             if current and line.strip():
                 current["lines"] += 1
             if (line.lstrip("\t") if strip_tabs else line) == word:
-                heredoc = None
+                heredocs.pop(0)
             continue
         if not line.strip() or line.lstrip().startswith("#"):
             continue
@@ -133,18 +182,26 @@ def measure_shell(text) -> tuple:
             current["lines"] += 1
             if current["closes"].match(line):
                 functions.append((current["name"], current["lines"]))
+                if current["subshell"]:
+                    subshells.append(current["closes"])
                 current = None
-        elif SH_START.match(line) and not SH_ONE_LINE.match(line):
+        elif SH_START.match(line) and not (SH_ONE_LINE.match(line) and _open_braces(line) == 0):
             header = SH_HEADER.match(line)
             if not header:
                 raise Unmeasurable(f"line {number}: function header not understood")
-            closer = re.escape(header[1] + (")" if header[4] == "(" else "}"))
-            current = {"name": header[2] or header[3], "lines": 1, "closes": re.compile(closer + r"([\s;|&]|$)")}
-        opened = HEREDOC.search(ARITHMETIC.sub("", line))
-        if opened:
-            heredoc = (opened[1] == "-", opened[2] or opened[3] or opened[4])
-    if current or heredoc:
-        raise Unmeasurable("a function or a here-document is never closed")
+            subshell = header[4] == "("
+            closer = re.escape(header[1] + (")" if subshell else "}"))
+            current = {"name": header[2] or header[3], "lines": 1, "subshell": subshell,
+                       "closes": re.compile(closer + r"([\s;|&]|$)")}
+        else:
+            depth += _open_braces(line)
+            if depth < 0 or any(closes.match(line) for closes in subshells):
+                raise Unmeasurable(f"line {number}: a bracket closes nothing, so a function above may be measured short")
+        if not current and SH_INNER_START.match(_unquoted(line)):
+            raise Unmeasurable(f"line {number}: a function header follows other text on its line")
+        heredocs = _here_documents(line, number)
+    if current or heredocs or depth:
+        raise Unmeasurable("a function, a brace or a here-document is never closed")
     return measure_other(text)[0], functions
 
 

@@ -234,6 +234,40 @@ class ShellFunctions(SizeRatchetCase):
         self.assert_run(2, says=["a.sh", "never closed"])
 
 
+    def test_a_function_whose_end_cannot_be_told_exits_2(self):
+        body = "  echo x\n" * 200
+        awk = "  awk '\n/x/ {\n  n++\n}\n' file\n"
+        shapes = {
+            "a brace that ends a quoted program": "work() {\n" + awk + body + "}\n",
+            "the same, and a last line that ends the function": "work() {\n" + awk + body + "  echo x; }\n",
+            "a brace that ends an inner group": "work() {\n{\n  :\n}\n" + body + "}\n",
+            "an inner group on the header line": "work() { { :; }\n" + body + "}\n",
+            "a parenthesis that ends an inner subshell": "work() (\n(\n  :\n)\n" + body + ")\n",
+            "a header after other text": "true; work() {\n" + body + "}\n",
+            "a header after other text, its brace below": "true; work()\n{\n" + body + "}\n",
+            "a keyword header after other text": "true; function work {\n" + body + "}\n",
+            "a here-document opened inside quotes": 'echo "cat <<EOF"\n' + shell_function(200) + "cat <<EOF\nEOF\n",
+            "a here-document opened inside a comment": ": # see <<EOF\n" + shell_function(200) + "cat <<EOF\nEOF\n",
+        }
+        for shape, text in shapes.items():
+            with self.subTest(shape=shape):
+                self.put("a.sh", text)
+                self.assert_run(2, says=["a.sh: cannot be measured: line "])
+
+    def test_every_here_document_opened_on_a_line_is_read(self):
+        self.put("a.sh", "work() {\n  paste <<A - <<'B'\n}\nA\n}\nB\n" + "  echo x\n" * 200 + "}\n")
+        self.assert_run(1, says=["a.sh::work", "measured 207"])
+
+    def test_a_here_document_inside_a_quoted_substitution_is_read(self):
+        self.put("a.sh", "work() {\n  x=\"$(a='$1' \"$2\" - \"$(b \"c\")\" <<'EOF'\n}\nEOF\n)\"\n" + "  echo x\n" * 200 + "}\n")
+        self.assert_run(1, says=["a.sh::work", "measured 206"])
+
+    def test_braces_that_belong_to_no_function_are_accepted(self):
+        self.put("a.sh", "{\n  :\n} | sort\ntrue || {\n  echo ${x:-${y}}\n}\nawk '\n/x/ {\n  n++\n}\n' file\n"
+                         "x=$(\n  :\n)\necho '}' \"{\"\ncat <<EOF\n}\nEOF\n" + shell_function(101))
+        self.assert_run(1, says=["a.sh::work", "measured 101"])
+
+
 class WhatIsRead(SizeRatchetCase):
 
     def test_a_syntax_error_exits_2_and_the_update_writes_nothing(self):
