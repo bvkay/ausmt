@@ -1041,7 +1041,7 @@ def _panel_ink(card, inks):
 
 def test_the_survey_map_shows_sea_and_land_by_the_coast_and_land_alone_inland(tmp_path):
     """The map behind the stations is the country they stand in: water north of the Tamar mouth and
-    land south of it, and nothing but land where no coast is near.
+    land south of it, both read clear of the inset, and nothing but land where no coast is near.
 
     FAILS IF the coast is missing or misplaced, or a window all on land is drawn as sea."""
     cardmod = _cards_module()
@@ -1053,7 +1053,7 @@ def test_the_survey_map_shows_sea_and_land_by_the_coast_and_land_alone_inland(tm
     project, _locate = cardmod._card_footprint_fit(pts)
     with Image.open(coastal) as im:
         px = im.convert("RGB").load()
-    for place, want in (((146.80, -40.98), _COLOURS.sea), ((146.75, -41.30), _COLOURS.land)):
+    for place, want in (((146.80, -40.98), _COLOURS.sea), ((146.75, -41.25), _COLOURS.land)):
         x, y = project(*place)
         assert px[round(x), round(y)] == want, f"{place} is drawn {px[round(x), round(y)]}"
     inland = _survey_card(cardmod, tmp_path / "inland.png",
@@ -1262,6 +1262,24 @@ def test_the_inset_sits_in_the_corner_that_covers_the_fewest_stations(tmp_path):
         card = _survey_card(cardmod, tmp_path / "one.png", corners + crowds[crowded])
         assert _inset_corner(card) == want, f"a crowd in the {crowded}"
     assert _inset_corner(_survey_card(cardmod, tmp_path / "even.png", corners)) == "bottom right"
+
+
+def test_the_insets_panel_is_its_150_wide_map_and_its_outset_on_each_side(tmp_path, monkeypatch):
+    """The panel is what differs between a card with the inset and the same card without it. Its map
+    is 150 wide and 125 high, the shape of the extent it draws, and the outset is 10 on each side. The
+    outline takes one pixel more, because the last row and column are drawn.
+
+    FAILS IF the inset is drawn at another size or away from its place in the corner."""
+    from PIL import Image, ImageChops
+    cardmod = _cards_module()
+    pts = [(135.0, -25.0, "BBMT")]
+    paths = [_survey_card(cardmod, tmp_path / "with.png", pts)]
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    paths.append(_survey_card(cardmod, tmp_path / "without.png", pts))
+    with Image.open(paths[0]) as shown, Image.open(paths[1]) as bare:
+        left, top, right, bottom = ImageChops.difference(shown.convert("RGB"), bare.convert("RGB")).getbbox()
+    assert (right - left, bottom - top) == (150 + 2 * 10 + 1, 125 + 2 * 10 + 1)
+    assert (right - 1, bottom - 1) == (_FRAME[2] - 10, _FRAME[3] - 10), "ten pixels from the frame"
 
 
 def test_a_survey_centred_off_the_insets_map_gets_no_inset(tmp_path):

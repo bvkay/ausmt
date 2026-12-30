@@ -102,7 +102,7 @@ _CARD_MAP_BLEED = 8
 # panel keeps from the frame it sits in, and its opacity. The inset covers part of the map it is
 # explaining, so its panel and coastline let the stations under them show through and only the centre
 # marker is opaque.
-_CARD_INSET_WIDTH = 190
+_CARD_INSET_WIDTH = 150
 _CARD_INSET_OUTSET = 10
 _CARD_INSET_GAP = 10
 _CARD_INSET_ALPHA = 0.92

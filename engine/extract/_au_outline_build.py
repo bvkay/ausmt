@@ -72,7 +72,7 @@ NE_LICENCE = "public domain (Natural Earth terms of use; CC0-equivalent, no attr
 # scored on worst-case deviation from the full-resolution ring, per region and overall. 0.08 is the
 # coarsest tolerance whose worst error is still about ONE PIXEL at 560 px, the widest the outline is
 # ever drawn (the collection page scatter); at the 230 px survey minimap it is 0.41 px and at the
-# 190 px link-preview inset 0.34 px, both comfortably sub-pixel against a 1 px stroke. Going finer
+# 150 px link-preview inset 0.27 px, both comfortably sub-pixel against a 1 px stroke. Going finer
 # buys nothing a reader can see and costs bytes on 27 survey pages: 0.05 would add 110 points for a
 # 0.4 px improvement nobody can resolve. For scale, the hand-drawn outline this replaced was out by
 # 1.57 degrees, or 20 px at the same width.
