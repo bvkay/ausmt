@@ -172,6 +172,100 @@ class TheRule(SizeRatchetCase):
         self.assert_run(0)
 
 
+class NamesakesInOneFile(SizeRatchetCase):
+    """Functions of one name in one file, numbered from the second on by their place."""
+
+    def test_the_first_of_two_long_namesakes_removed(self):
+        self.put("a.py", function(102))
+        self.list_items("func 101 a.py::work", "func 102 a.py::work#2")
+        output = self.assert_run(1, says=[
+            "a.py::work#2: recorded 102, measured 102: an earlier function of that name has gone or moved",
+            "so it is now a.py::work; run --update",
+            "a.py::work: recorded 101, another function of this name has this number now; run --update"])
+        self.assertNotIn("grew", output)
+        self.assertNotIn("no longer in the tree", output)
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 102 a.py::work"])
+        self.assert_run(0)
+
+    def test_the_second_of_two_long_namesakes_removed(self):
+        self.put("a.py", function(101))
+        self.list_items("func 101 a.py::work", "func 102 a.py::work#2")
+        self.assert_run(1, says=["a.py::work#2: recorded 102, fewer functions have this name now; run --update"])
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 101 a.py::work"])
+        self.assert_run(0)
+
+    def test_a_third_long_namesake_is_refused_wherever_it_is_added(self):
+        for lengths, arrival in (((101, 102, 103), "work#3"), ((103, 101, 102), "work"), ((101, 103, 102), "work#2")):
+            with self.subTest(lengths=lengths):
+                self.put("a.py", "".join(function(length) for length in lengths))
+                self.list_items("func 101 a.py::work", "func 102 a.py::work#2")
+                self.assert_update_refused(f"a.py::{arrival}: not recorded, measured 103: over the limit")
+
+    def test_a_short_namesake_added_first_renumbers_the_others(self):
+        self.put("a.py", function(5) + function(101) + function(102))
+        self.list_items("func 101 a.py::work", "func 102 a.py::work#2")
+        self.assert_run(1, says=["a.py::work: recorded 101, measured 101: another function of that name now comes "
+                                 "before it, so it is now a.py::work#2; run --update"])
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 101 a.py::work#2", "func 102 a.py::work#3"])
+        self.assert_run(0)
+
+    def test_a_listed_namesake_that_moves_up_makes_no_room_for_an_unrelated_item(self):
+        self.list_items("func 160 a.py::work#2")
+        for length in (160, 80):
+            with self.subTest(length=length):
+                self.put("a.py", function(length) + function(150, "new"))
+                self.assert_run(1, says=["a.py::new: not recorded, measured 150: over the limit"])
+                self.assert_update_refused("a.py::new")
+        self.put("a.py", function(160))
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 160 a.py::work"])
+
+    def test_one_of_two_listed_namesakes_removed_makes_no_room_for_an_unrelated_item(self):
+        self.list_items("func 160 a.py::work", "func 160 a.py::work#2")
+        self.put("a.py", function(160) + function(150, "new"))
+        self.assert_update_refused("a.py::new")
+
+    def test_a_namesake_that_moves_up_may_shrink_and_may_not_grow(self):
+        self.list_items("func 110 a.py::work", "func 130 a.py::work#2")
+        self.put("a.py", function(131))
+        self.assert_update_refused("a.py::work: recorded 110, measured 131: it grew")
+        self.put("a.py", function(120))
+        self.assert_run(1, says=["a.py::work#2: recorded 130, measured 120: an earlier function"])
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 120 a.py::work"])
+
+    def test_a_short_namesake_may_not_grow_on_the_record_of_one_that_was_cut(self):
+        self.list_items("func 160 a.py::work#2")
+        self.put("a.py", function(150) + function(80))
+        self.assert_update_refused("a.py::work: not recorded, measured 150")
+
+    def test_two_namesakes_that_swap_places_are_not_said_to_be_fewer(self):
+        self.list_items("func 120 a.py::work", "func 110 a.py::work#2")
+        self.put("a.py", function(110) + function(80))
+        self.assertNotIn("fewer", self.assert_run(1, says=["a.py::work#2: recorded 110, measured 110"]))
+
+    def test_numbers_of_two_digits_are_taken_in_order(self):
+        self.list_items("func 120 a.py::work#10", "func 110 a.py::work#9")
+        self.put("a.py", function(5) * 7 + function(108) + function(108))
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 108 a.py::work#8", "func 108 a.py::work#9"])
+
+    def test_namesakes_in_a_file_that_has_gone_still_make_room_for_the_move(self):
+        self.list_items("func 101 a.py::work", "func 102 a.py::work#2")
+        self.put("b.py", function(101) + function(102))
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 101 b.py::work", "func 102 b.py::work#2"])
+
+    def test_shell_namesakes_are_renumbered_too(self):
+        self.list_items("func 160 a.sh::work#2")
+        self.put("a.sh", shell_function(160))
+        self.assert_run(0, "--update")
+        self.assertEqual(self.listed(), ["func 160 a.sh::work"])
+
+
 class WhatIsCounted(SizeRatchetCase):
 
     def test_a_function_of_100_lines_passes_and_one_of_101_fails(self):
@@ -398,6 +492,10 @@ class TheHelpText(SizeRatchetCase):
                       "read by their header line and closing brace",
                       "a script whose function ends cannot be told is refused, not skipped"):
             self.assertIn(words, output)
+
+    def test_it_states_how_namesakes_are_numbered(self):
+        output = " ".join(self.assert_run(0, "--help").split())
+        self.assertIn("A listed function is in the tree while any function of its name is measured in its file", output)
 
 
 if __name__ == "__main__":

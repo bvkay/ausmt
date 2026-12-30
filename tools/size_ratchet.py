@@ -31,6 +31,10 @@ still in the tree makes no room, however short it is now. To let an item grow, r
 the baseline by hand: the change then shows in the diff of the pull request, where it is a decision
 to review.
 
+Functions of one name in one file are numbered in file order: NAME, NAME#2, NAME#3. A listed
+function is in the tree while any function of its name is measured in its file, whatever its number.
+When the numbers shift, --update records each listed function under its new number.
+
 What the check does not hold: a long lambda, a class body and module-level code are not functions
 and are held only by the file limit, so in test code by nothing. Shell functions are read by their
 header line and closing brace, and a script whose function ends cannot be told is refused, not
@@ -64,6 +68,7 @@ SH_COMMENT = re.compile(r"\s#.*")
 # Quoted text and expansions that end on their own line, whose braces are not the script's.
 SH_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\$\{[^{}]*\}")
 ARITHMETIC = re.compile(r"\$?\(\(.*?\)\)")
+NUMBERED = re.compile(r"(.*?)(?:#([0-9]+))?", re.DOTALL)
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
 
 
@@ -252,16 +257,16 @@ def source_names(root) -> list:
 
 
 def measure_tree(root, excludes, listed) -> tuple:
-    """Every item over its limit, the listed items that are gone, the number of files read, and the faults.
+    """Every item over its limit, the items present at any length, the number of files read, and the faults.
 
-    The items are {(kind, key): length}. A listed item in an excluded file counts as still there,
-    because the file is not read.
+    The oversized items are {(kind, key): length}. A listed item in an excluded file counts as
+    present, because the file is not read.
     """
-    oversized, gone, faults, read = {}, set(listed), [], 0
+    oversized, present, faults, read = {}, set(), [], 0
     for name in source_names(root):
-        gone.discard(("file", name))
+        present.add(("file", name))
         if any(fnmatch.fnmatchcase(name, pattern) for pattern in excludes):
-            gone -= {item for item in gone if item[1].startswith(f"{name}::")}
+            present.update(item for item in listed if item[1].startswith(f"{name}::"))
             continue
         read += 1
         measure = {".py": measure_python, ".sh": measure_shell}.get(Path(name).suffix, measure_other)
@@ -277,12 +282,12 @@ def measure_tree(root, excludes, listed) -> tuple:
             seen[function] = seen.get(function, 0) + 1
             repeat = f"#{seen[function]}" if seen[function] > 1 else ""
             item = "func", f"{name}::{function}{repeat}"
-            gone.discard(item)
+            present.add(item)
             if lines > LIMITS["func"]:
                 oversized[item] = lines
     if not read:
         faults.append(f"{root}: no source file found")
-    return oversized, gone, read, faults
+    return oversized, present, read, faults
 
 
 def read_baseline(path) -> tuple:
@@ -303,22 +308,66 @@ def read_baseline(path) -> tuple:
     return notes, excludes, items
 
 
-def compare(listed, actual, gone) -> tuple:
+def _numbered(item) -> tuple:
+    """An item as ((kind, key without its number), number)."""
+    key, number = NUMBERED.fullmatch(item[1]).groups()
+    return (item[0], key), int(number or 1)
+
+
+def match_items(listed, actual, present) -> dict:
+    """The listed item that each oversized item is, as {oversized item: listed item}.
+
+    A number is a place among functions of one name, so it changes when an earlier one comes or
+    goes. An equal length is the best evidence of which is which. Failing that a function keeps its
+    number, or takes the record of a number that no function holds now.
+    """
+    found = {}
+    passes = (
+        lambda same, new, old, free: same and new == old,
+        lambda same, new, old, free: new == old,
+        lambda same, new, old, free: same and new < old,
+        lambda same, new, old, free: free and new < old,
+        lambda same, new, old, free: same,
+    )
+    for fits in passes:
+        for item in sorted(set(actual) - set(found), key=_numbered):
+            for record in sorted(set(listed) - set(found.values()), key=_numbered):
+                if (_numbered(record)[0] == _numbered(item)[0]
+                        and fits(record == item, actual[item], listed[record], record not in present)):
+                    found[item] = record
+                    break
+    return found
+
+
+def _compare_matched(record, recorded, item, length) -> tuple:
+    """Whether --update must refuse a listed item that is still over its limit, and the message if it changed."""
+    text = f"{record[0]} {record[1]}: recorded {recorded}, measured {length}"
+    if length > recorded:
+        return True, f"{text}: it grew; shorten it or raise its number by hand"
+    if item != record:
+        moved = ("an earlier function of that name has gone or moved" if _numbered(item) < _numbered(record)
+                 else "another function of that name now comes before it")
+        return False, f"{text}: {moved}, so it is now {item[1]}; run --update"
+    return False, f"{text}: it shrank; run --update" if length < recorded else ""
+
+
+def compare(listed, actual, present) -> tuple:
     """What --update must refuse, and what it settles, as one message an item.
 
     A new item is a move when a listed item of its kind is gone from the tree and was at least as
     long. Longest is matched with longest, so each departure accounts for one arrival at most.
     """
     refused, settled = [], []
-    for (kind, key), length in actual.items():
-        recorded = listed.get((kind, key), length)
-        if length > recorded:
-            refused.append(f"{kind} {key}: recorded {recorded}, measured {length}: it grew; shorten it or raise its number by hand")
-        elif length < recorded:
-            settled.append(f"{kind} {key}: recorded {recorded}, measured {length}: it shrank; run --update")
+    found = match_items(listed, actual, present)
+    for item, record in found.items():
+        refuse, message = _compare_matched(record, listed[record], item, actual[item])
+        if message:
+            (refused if refuse else settled).append(message)
+    names = {_numbered(item)[0] for item in present}
+    gone = {item for item in listed if _numbered(item)[0] not in names}
     for kind, limit in LIMITS.items():
         room = sorted((listed[item] for item in gone if item[0] == kind), reverse=True)
-        new = sorted(((n, item[1]) for item, n in actual.items() if item[0] == kind and item not in listed),
+        new = sorted(((n, item[1]) for item, n in actual.items() if item[0] == kind and item not in found),
                      reverse=True)
         for length, key in new:
             text = f"{kind} {key}: not recorded, measured {length}"
@@ -327,8 +376,15 @@ def compare(listed, actual, gone) -> tuple:
                 settled.append(f"{text}: it takes the place of an item that has gone; run --update")
             else:
                 refused.append(f"{text}: over the limit of {limit}; shorten it or list it by hand")
-    for item in set(listed) - set(actual):
-        state = "no longer in the tree" if item in gone else f"now within the limit of {LIMITS[item[0]]} or excluded"
+    for item in set(listed) - set(found.values()):
+        if item in gone:
+            state = "no longer in the tree"
+        elif item not in present:
+            state = "fewer functions have this name now"
+        elif item in actual:
+            state = "another function of this name has this number now"
+        else:
+            state = f"now within the limit of {LIMITS[item[0]]} or excluded"
         settled.append(f"{item[0]} {item[1]}: recorded {listed[item]}, {state}; run --update")
     return sorted(refused), sorted(settled)
 
@@ -350,14 +406,14 @@ def main(argv=None) -> int:
 
     try:
         notes, excludes, listed = read_baseline(args.baseline)
-        actual, gone, read, faults = measure_tree(args.root, excludes, listed)
+        actual, present, read, faults = measure_tree(args.root, excludes, listed)
     except (OSError, UnicodeDecodeError, Unmeasurable) as err:
         faults = [str(err)]
     if faults:
         print("\n".join(f"size ratchet: {fault}" for fault in faults), file=sys.stderr)
         return 2
 
-    refused, settled = compare(listed, actual, gone)
+    refused, settled = compare(listed, actual, present)
     problems = refused if args.update else refused + settled
     if problems:
         print("\n".join(f"size ratchet: {problem}" for problem in problems), file=sys.stderr)
