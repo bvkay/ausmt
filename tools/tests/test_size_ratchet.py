@@ -285,6 +285,41 @@ class ShellFunctions(SizeRatchetCase):
                 self.put("a.sh", text)
                 self.assert_run(2, says=["a.sh: cannot be measured: line "])
 
+    def test_an_indented_header_after_other_text_exits_2_and_names_its_line(self):
+        body = "    echo x\n" * 200
+        shapes = {
+            "after a command": "  true; work() {\n" + body + "  }\n",
+            "after a tab and a command": "\ttrue; work() {\n" + body + "\t}\n",
+            "its brace below": "  true; work()\n  {\n" + body + "  }\n",
+            "a subshell body": "  true; work() (\n" + body + "  )\n",
+            "a keyword header": "  true; function work {\n" + body + "  }\n",
+            "a keyword header with parentheses": "  true; function work() {\n" + body + "  }\n",
+            "a keyword header with parentheses, its brace below": "  true; function work()\n  {\n" + body + "  }\n",
+            "after a one-line function": "  log() { :; }; work() {\n" + body + "  }\n",
+            "after a one-line keyword function": "  function log() { :; }; work() { :; }\n",
+        }
+        for shape, text in shapes.items():
+            for place, script in (("indented", text), ("unindented", text.lstrip())):
+                with self.subTest(shape=shape, place=place):
+                    self.put("a.sh", "if true; then\n" + script + "fi\n")
+                    self.assert_run(2, says=["a.sh: cannot be measured: line 2: "])
+
+    def test_an_indented_line_that_only_looks_like_a_header_is_accepted(self):
+        program = "    state = read()\n    if state: state = state.strip()\n"
+        shapes = {
+            "a here-document": "  python3 - <<'EOF'\n" + program + "    state = (state or 1).lower()\n    true; work() {\nEOF\n",
+            "a here-document that strips tabs": "\tpython3 - <<-EOF\n" + program + "\tEOF\n",
+            "a quoted program": '  python3 -c "\n' + program + '"\n',
+            "a one-line function": "  log() { echo x; }\n",
+            "a one-line keyword function": "  function log() { echo x; }\n",
+            "quoted text": "  echo 'true; work() {'\n",
+            "a comment": "  true  # then work() {\n",
+        }
+        for shape, text in shapes.items():
+            with self.subTest(shape=shape):
+                self.put("a.sh", "if true; then\n" + text + "fi\n" + shell_function(101))
+                self.assert_run(1, says=["a.sh::work", "measured 101"])
+
     def test_every_here_document_opened_on_a_line_is_read(self):
         self.put("a.sh", "work() {\n  paste <<A - <<'B'\n}\nA\n}\nB\n" + "  echo x\n" * 200 + "}\n")
         self.assert_run(1, says=["a.sh::work", "measured 207"])

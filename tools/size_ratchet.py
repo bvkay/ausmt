@@ -55,9 +55,11 @@ SH_HEADER = re.compile(
 # The brace that closes a one-line body follows a separator. Without one, "f() { x=${y}" would read
 # as a whole function and its real body would go unmeasured.
 SH_ONE_LINE = re.compile(SH_START.pattern + r"\s*(?:\(\s*\)\s*)?\{.*[;&]\s*\}\s*(?:#.*)?$")
-# A header that other text comes before on its line.
+# A header that other text comes before on its line. A name after "= " is a call in a quoted program,
+# which no shell reads as a header, and a name after "function " belongs to the keyword form.
 SH_INNER_START = re.compile(
-    r"\S.*?(?:\bfunction\s+[\w:.-]+\s*(?:\(\s*\)\s*)?[{(]|(?<![\w$:.-])[\w:.-]+\s*\(\s*\)\s*(?:[{(]|$))")
+    r"\s*\S.*?(?:\bfunction\s+[\w:.-]+\s*(?:\(\s*\)\s*(?:[{(]|$)|[{(])"
+    r"|(?<![\w$:.-])(?<!= )(?<!\bfunction )[\w:.-]+\s*\(\s*\)\s*(?:[{(]|$))")
 SH_COMMENT = re.compile(r"\s#.*")
 # Quoted text and expansions that end on their own line, whose braces are not the script's.
 SH_QUOTED = re.compile(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"|\$\{[^{}]*\}")
