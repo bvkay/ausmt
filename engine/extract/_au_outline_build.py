@@ -29,10 +29,11 @@ never opens this script.
 import argparse
 import hashlib
 import json
-import math
 import sys
 import urllib.request
 from pathlib import Path
+
+from _mapgeom import _ring_area, _simplify_ring
 
 HERE = Path(__file__).resolve().parent               # engine/extract/
 REPO = HERE.parent.parent                            # the ausmt monorepo root
@@ -123,63 +124,11 @@ def fetch(source: str | None) -> bytes:
     return raw
 
 
-def _ring_area(ring) -> float:
-    """Shoelace area in square degrees. Used only to RANK rings, so a planar area is the right
-    measure: it is comparing like with like over one small latitude band."""
-    s = 0.0
-    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
-        s += x1 * y2 - x2 * y1
-    return abs(s) / 2
-
-
 def _within_extent(ring) -> bool:
     lons = [p[0] for p in ring]
     lats = [p[1] for p in ring]
     return (min(lons) >= EXTENT["w"] and max(lons) <= EXTENT["e"]
             and min(lats) >= EXTENT["s"] and max(lats) <= EXTENT["n"])
-
-
-def douglas_peucker(pts, tol):
-    """Iterative Douglas-Peucker over an open polyline. Iterative rather than recursive because a
-    1,154-point ring at a fine tolerance can nest deeper than the interpreter's stack allows."""
-    if len(pts) < 3:
-        return list(pts)
-    keep = [False] * len(pts)
-    keep[0] = keep[-1] = True
-    stack = [(0, len(pts) - 1)]
-    while stack:
-        a, b = stack.pop()
-        if b <= a + 1:
-            continue
-        (x1, y1), (x2, y2) = pts[a], pts[b]
-        dx, dy = x2 - x1, y2 - y1
-        den = math.hypot(dx, dy)
-        worst, idx = -1.0, -1
-        for i in range(a + 1, b):
-            x0, y0 = pts[i]
-            d = (math.hypot(x0 - x1, y0 - y1) if den == 0
-                 else abs(dy * x0 - dx * y0 + x2 * y1 - y2 * x1) / den)
-            if d > worst:
-                worst, idx = d, i
-        if worst > tol:
-            keep[idx] = True
-            stack.append((a, idx))
-            stack.append((idx, b))
-    return [p for p, k in zip(pts, keep) if k]
-
-
-def simplify_ring(ring, tol):
-    """Douglas-Peucker on a CLOSED ring. The ring is first rotated to its western-most vertex so the
-    seam sits at a fixed, data-determined point: Douglas-Peucker pins the two endpoints it is handed,
-    so an arbitrary seam would pin an arbitrary vertex and make the output depend on where the source
-    file happened to start the ring."""
-    body = ring[:-1] if ring[0] == ring[-1] else list(ring)
-    k = min(range(len(body)), key=lambda i: body[i])
-    body = body[k:] + body[:k]
-    out = douglas_peucker(body + [body[0]], tol)
-    if out[0] != out[-1]:
-        out.append(out[0])
-    return out
 
 
 def derive(raw: bytes):
@@ -198,7 +147,7 @@ def derive(raw: bytes):
     out = []
     for ring, a in kept:
         simp = [(round(x, PRECISION), round(y, PRECISION))
-                for x, y in simplify_ring(ring, TOLERANCE_DEG)]
+                for x, y in _simplify_ring(ring, TOLERANCE_DEG)]
         # Rounding can collide adjacent vertices; drop the duplicates but keep the closing repeat.
         dedup = [simp[0]]
         for p in simp[1:]:
