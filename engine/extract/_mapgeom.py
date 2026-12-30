@@ -2,12 +2,11 @@
 """The geometry of the station maps on the entity pages and the link-preview cards: kilometres in a
 degree on WGS84, the fit of a station footprint to a panel at one scale, the projection of a fixed
 extent of degrees onto a panel, the cutting of a coast to a window for stroking and for filling, its
-simplification, the join of a border to a coast, and the choice of the box that covers the fewest
-points.
+simplification, and the choice of the box that covers the fewest points.
 
 Numbers in, numbers out. Drawing belongs to _pages and _cards, which import this module, as the
-outline's build script does for the simplification and the borders; nothing here knows about svg
-text, page classes, pixels or colours. Stdlib only, and it imports none of them.
+outline's build script does for the simplification, the areas and the kilometres; nothing here knows
+about svg text, page classes, pixels or colours. Stdlib only, and it imports none of them.
 """
 from __future__ import annotations
 
@@ -225,49 +224,6 @@ def _simplify_ring(ring, tolerance) -> list:
     body = ring[:-1] if ring[0] == ring[-1] else list(ring)
     k = min(range(len(body)), key=lambda i: body[i])
     return _simplify_line(body[k:] + body[:k + 1], tolerance)
-
-
-def _coast_along(start, step, rings, limit):
-    """How many of `step` the nearest crossing of any ring lies from `start`, or None beyond
-    `limit` steps."""
-    (x, y), (dx, dy) = start, step
-    nearest = None
-    for ring in rings:
-        for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
-            ex, ey = x2 - x1, y2 - y1
-            cross = dx * ey - dy * ex
-            if cross == 0:
-                continue
-            along = ((x1 - x) * ey - (y1 - y) * ex) / cross
-            across = ((x1 - x) * dy - (y1 - y) * dx) / cross
-            if 0 <= along <= limit and 0 <= across <= 1 and (nearest is None or along < nearest):
-                nearest = along
-    return nearest
-
-
-def _meet_coast(line, rings, reach_km) -> list:
-    """Bring the ends of a border to the coast.
-
-    An end on land is run on along its own last segment to the first coast it crosses, and an end at
-    sea is cut back along that segment to the first coast behind it. An end with no such crossing
-    within reach stays where it is, as a corner where borders meet inland must, and so does an end
-    given twice, which has no direction to run on in.
-
-    Args:
-        line: The border, as (lon, lat).
-        rings: The closed rings of the coast, as (lon, lat).
-        reach_km: The furthest an end may move, in km."""
-    def met(end, before):
-        if end == before:
-            return end
-        dx, dy = end[0] - before[0], end[1] - before[1]
-        kx, ky = _km_per_degree(end[1])
-        limit = reach_km / math.hypot(dx * kx, dy * ky)
-        if not any(_in_ring(end, ring) for ring in rings):
-            dx, dy, limit = -dx, -dy, min(limit, 1)
-        along = _coast_along(end, (dx, dy), rings, limit)
-        return end if along is None else (end[0] + along * dx, end[1] + along * dy)
-    return [met(line[0], line[1]), *line[1:-1], met(line[-1], line[-2])]
 
 
 def _emptiest_box(points, boxes) -> int:

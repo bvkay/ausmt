@@ -141,47 +141,6 @@ def test_a_ring_with_nothing_in_the_window_simplifies_to_nothing():
     assert geom._simplify_ring(geom._clip_ring(far, WINDOW), 0.5) == []
 
 
-# ------------------------------------------------------------------ borders and the coast
-
-
-# A square of land one degree a side, with an islet of sea and land beyond its northern coast.
-_LAND = [(130.0, -21.0), (131.0, -21.0), (131.0, -20.0), (130.0, -20.0), (130.0, -21.0)]
-_ISLET = [(130.4, -19.8), (130.6, -19.8), (130.6, -19.7), (130.4, -19.7), (130.4, -19.8)]
-
-
-def test_a_border_end_short_of_the_coast_is_run_on_to_the_first_crossing():
-    """The end runs on along its own last segment, and stops at the first coast it meets."""
-    line = [(130.5, -20.8), (130.4, -20.6), (130.5, -20.3)]
-    out = geom._meet_coast([(130.5, -20.9), (130.5, -20.3)], [_LAND, _ISLET], 50)
-    assert out[-1] == pytest.approx((130.5, -20.0))
-    bent = geom._meet_coast(line, [_LAND, _ISLET], 50)
-    assert bent[1] == line[1]
-    assert bent[-1] == pytest.approx((130.6, -20.0)), "the last segment's own direction"
-
-
-def test_a_border_end_past_the_coast_is_cut_back_to_it():
-    out = geom._meet_coast([(130.5, -20.5), (130.5, -19.9)], [_LAND, _ISLET], 50)
-    assert out[0] == (130.5, -20.5) and out[-1] == pytest.approx((130.5, -20.0))
-    assert len(out) == 2
-
-
-def test_a_border_end_with_no_coast_within_reach_is_left_alone():
-    """A corner where borders meet inland is an end too, and it does not move."""
-    line = [(130.5, -20.5), (130.5, -20.3)]
-    assert geom._meet_coast(line, [_LAND], 20) == line
-    # The northern end is 33.2 km short of the coast and the southern end 55.4 km short.
-    north_only = geom._meet_coast(line, [_LAND], 40)
-    assert north_only[0] == line[0] and north_only[-1] == pytest.approx((130.5, -20.0))
-    past = [(130.5, -20.5), (130.5, -19.5)]
-    assert geom._meet_coast(past, [_LAND], 20) == past
-
-
-def test_a_border_end_given_twice_has_no_direction_and_is_left_alone():
-    line = [(130.5, -20.8), (130.5, -20.3), (130.5, -20.3)]
-    out = geom._meet_coast(line, [_LAND], 50)
-    assert out[1:] == line[1:] and out[0] == pytest.approx((130.5, -21.0))
-
-
 # ------------------------------------------------------------------ the emptiest box
 
 
