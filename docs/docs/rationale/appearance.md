@@ -55,9 +55,9 @@ its own, and on the surveys catalogue the counts beside it can wrap to a second 
 page the lock-up is in the map's corner instead, and the footer keeps its live counts.
 About also shows the lock-up in its "Who enables AusMT" section.
 
-The AusMT symbol stays AusMT's product mark: the documentation sidebar and the social card carry it,
-and the brand page offers it for talks and papers. The browser tab and the home-screen icons carry
-the AuScope mark, and so do the collection maps.
+The AusMT symbol stays AusMT's product mark: the documentation sidebar carries it, and
+the brand page offers it for talks and papers. The browser tab and the home-screen icons carry the
+AuScope mark, and so do the collection maps.
 
 The files are the 2025 AuScope brand kit's own (Owner decision 2026-10-13). The kit's mark carries
 Tasmania; the cuts first taken from the style guide's page did not, so they were retired rather than

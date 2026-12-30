@@ -6007,8 +6007,9 @@ async function bootFreshWindow(dataMap, url, preBoot, src) {
   // ---- Link-preview metadata (Open Graph + Twitter card) ------------------------------------------
   // Pasting the portal URL into Slack/Teams/X produced a bare link: the shipped head carried a
   // <title> and nothing else. These pins hold the preview surface: a real description, the og
-  // quartet, the twitter card, and the card image as an actual PNG on disk. The og:image/og:url are
-  // ABSOLUTE on the institutional name: preview crawlers resolve nothing relative.
+  // quartet and the twitter card. The card image is the home card, which every data build draws, so no
+  // file of it is on disk here. The og:image/og:url are ABSOLUTE on the institutional name: preview
+  // crawlers resolve nothing relative.
   {
     const _m = sel => { const el = doc.querySelector(sel); return el ? (el.getAttribute("content") || "") : null; };
     ok((_m('meta[name="description"]') || "").length > 60,
@@ -6019,13 +6020,12 @@ async function bootFreshWindow(dataMap, url, preBoot, src) {
       "og: og:description must be a real sentence, got " + JSON.stringify(_m('meta[property="og:description"]')));
     ok(_m('meta[property="og:url"]') === "https://ausmt.auscope.org.au/",
       "og: og:url must be the absolute institutional URL, got " + JSON.stringify(_m('meta[property="og:url"]')));
-    ok(_m('meta[property="og:image"]') === "https://ausmt.auscope.org.au/vendor/social-card.png",
+    ok(_m('meta[property="og:image"]') === "https://ausmt.auscope.org.au/data/pages/og/home.png",
       "og: og:image must be the absolute card URL, got " + JSON.stringify(_m('meta[property="og:image"]')));
     ok(_m('meta[name="twitter:card"]') === "summary_large_image",
       "og: twitter:card must request the large-image preview, got " + JSON.stringify(_m('meta[name="twitter:card"]')));
-    const _card = fs.readFileSync(path.join(PORTAL, "vendor", "social-card.png"));
-    ok(_card.length > 20000 && _card[0] === 0x89 && _card[1] === 0x50,
-      "og: vendor/social-card.png must be a real PNG with content, got " + _card.length + " bytes");
+    ok(_m('meta[name="twitter:image"]') === _m('meta[property="og:image"]'),
+      "og: twitter:image must name the card og:image names, got " + JSON.stringify(_m('meta[name="twitter:image"]')));
   }
 
   // ---- Basemap config plumbing (the CARTO key rides config, never code) ---------------------------

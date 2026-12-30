@@ -22,10 +22,11 @@ numeric ranges take a spaced hyphen, absent cells are plain hyphens, and availab
 data (sizes).
 
 The link-preview cards (og:image) are drawn by _cards, with Pillow, which a corpus with surveys
-REQUIRES: emit_pages refuses to build one without it rather than shipping pages whose previews all
-fall back to the portal's root card. A corpus with no surveys draws no card and builds without it. A
-page advertises a card only where emit_pages has written that file. What the page maps share with the
-cards lives in _mapgeom (geometry) and _mapstyle (data colours).
+REQUIRES: emit_pages refuses to build one without it rather than shipping pages with no previews.
+Without it a corpus with no surveys still builds, and its pages name no image. A page advertises a
+card only where emit_pages has written that file, and one that has no card of its own advertises the
+home card. What the page maps share with the cards lives in _mapgeom (geometry) and _mapstyle (data
+colours).
 
 Structured data is emitted per page kind: the entity node (Dataset) first where a page has one,
 then a BreadcrumbList matching the visible crumb. Station pages carry neither, because they are
@@ -45,8 +46,8 @@ from urllib.parse import quote
 import _au_coast_fine as fine
 import _au_outline as au
 import _stationcheck as stcheck
-from _cards import (_HUB_CARD_LINES, _HUB_CARDS, _card_colours, _og_available, _og_card,
-                    _og_collection_card, _og_hub_card)
+from _cards import (_HOME_CARD, _HUB_CARD_LINES, _HUB_CARDS, _RESERVED_CARDS, _card_colours, _og_available,
+                    _og_card, _og_collection_card, _og_home_card, _og_hub_card)
 from _contract import LICENSES  # sibling-import house pattern; the licence instrument is single-sourced
 from _mapgeom import _ZOOM_PAD, _clip_line, _proj, _simplify_line, _zoom_fit
 from _mapstyle import _COLL_INDEX_MAP_WIDTH, _TYPE_COL, _TYPE_FALLBACK, _member_colours
@@ -868,8 +869,7 @@ def _site_footer(status="") -> str:
 
 
 def _shell(*, title, description, canonical, body, jsonld=None, noindex=False,
-           og_image=None, base="", extra_css="", nav="",
-           status="", scripts=()) -> str:
+           og_image=None, extra_css="", nav="", status="", scripts=()) -> str:
     # `jsonld` is ONE node or a list of nodes, emitted in order as one script element each. Order is
     # load-bearing: the entity node stays first on every page that carries one, so anything reading
     # "the page's structured data" gets the record the page is about and not its breadcrumb. A
@@ -891,25 +891,25 @@ def _shell(*, title, description, canonical, body, jsonld=None, noindex=False,
     # whose script-src is 'self' alone, so an inline block here would never run.
     scripts_html = "".join(f'<script src="{_e(s)}"></script>\n' for s in (scripts or ()))
     # Link previews: crawlers resolve nothing relative, so og:url/og:image are absolute.
-    image = og_image or (f"{base}/vendor/social-card.png" if base else None)
-    og = ""
-    if image:
-        og = (f'<meta property="og:type" content="website">\n'
-              # The SITE's name, not the publisher's. Every page states it, station pages included:
-              # a preview card that names the wrong site is wrong wherever it is shared, and the
-              # station pages are exactly the ones an inbound link is most likely to land on.
-              f'<meta property="og:site_name" content="{_SITE_NAME}">\n'
-              f'<meta property="og:title" content="{_e(title)}">\n'
-              f"{og_desc}"
-              f'<meta property="og:url" content="{_e(canonical)}">\n'
-              f'<meta property="og:image" content="{_e(image)}">\n'
-              # X, Slack and Teams read the twitter namespace before falling back to og:*, so a
-              # consumer reading only that namespace found an image with no title. The mirrors are
-              # spent from the SAME strings the og tags take, so neither surface can go stale alone.
-              f'<meta name="twitter:card" content="summary_large_image">\n'
-              f'<meta name="twitter:title" content="{_e(title)}">\n'
-              f"{tw_desc}"
-              f'<meta name="twitter:image" content="{_e(image)}">\n')
+    # A page handed no card names no image, and states the rest of its preview all the same.
+    og_img = f'<meta property="og:image" content="{_e(og_image)}">\n' if og_image else ""
+    tw_img = f'<meta name="twitter:image" content="{_e(og_image)}">\n' if og_image else ""
+    og = (f'<meta property="og:type" content="website">\n'
+          # The SITE's name, not the publisher's. Every page states it, station pages included:
+          # a preview card that names the wrong site is wrong wherever it is shared, and the
+          # station pages are exactly the ones an inbound link is most likely to land on.
+          f'<meta property="og:site_name" content="{_SITE_NAME}">\n'
+          f'<meta property="og:title" content="{_e(title)}">\n'
+          f"{og_desc}"
+          f'<meta property="og:url" content="{_e(canonical)}">\n'
+          f"{og_img}"
+          # X, Slack and Teams read the twitter namespace before falling back to og:*, so a
+          # consumer reading only that namespace found an image with no title. The mirrors are
+          # spent from the SAME strings the og tags take, so neither surface can go stale alone.
+          f'<meta name="twitter:card" content="summary_large_image">\n'
+          f'<meta name="twitter:title" content="{_e(title)}">\n'
+          f"{tw_desc}"
+          f"{tw_img}")
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en">\n<head>\n<meta charset="UTF-8">\n'
@@ -1327,8 +1327,8 @@ def _other_processing_section(records, docs) -> str:
 def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_access,
                 base, extent=None, discovery=None, og_image=None, other_processing=None) -> str:
     """`og_image` is the absolute URL of the card the EMITTER has already written for this survey,
-    or None for the portal's root card. It must never be derived from "is Pillow importable", which is
-    a claim about the environment rather than about the file: a card whose write failed would leave the
+    or None for no preview image. It must never be derived from "is Pillow importable", which is a
+    claim about the environment rather than about the file: a card whose write failed would leave the
     page advertising it, and a link preview would then fetch a 404.
 
     `other_processing` is this survey's page records of built sets of other processing. They render
@@ -1774,8 +1774,7 @@ def survey_page(*, slug, label, sm_doc, smeta, station_docs, bundle_rows, ts_acc
                   description=desc_meta, canonical=url, body=body,
                   jsonld=[ld, _breadcrumb(base, [(_SITE_NAME, "/"), ("surveys", "/surveys"),
                                                  (title, f"/surveys/{slug}")])],
-                  og_image=og_image, base=base, nav="navSurveys",
-                  extra_css=(_FETCH_CSS if has_fetch else ""),
+                  og_image=og_image, nav="navSurveys", extra_css=(_FETCH_CSS if has_fetch else ""),
                   scripts=(_FETCH_SCRIPTS if has_fetch else ()))
 
 
@@ -1908,7 +1907,7 @@ def _station_kind(dtype) -> str:
     return "geomagnetic depth sounding" if dtype == "GDS" else "magnetotelluric"
 
 
-def station_page(*, doc, survey_slug, base, ts_levels=None) -> str:
+def station_page(*, doc, survey_slug, base, ts_levels=None, og_image=None) -> str:
     aid = doc["ausmt_id"]
     st = doc.get("station") or aid
     survey = doc.get("survey") or survey_slug
@@ -1952,8 +1951,7 @@ def station_page(*, doc, survey_slug, base, ts_levels=None) -> str:
     return _shell(title=f"{st} - {survey} - AusMT",
                   description=f"{kind_lead} station {st} from the {survey} survey: "
                               "transfer function data, metadata and downloads on AusMT.",
-                  canonical=url, body=body, noindex=True, base=base,
-                  nav="navSurveys")
+                  canonical=url, body=body, noindex=True, og_image=og_image, nav="navSurveys")
 
 
 def _collection_scatter(member_labels, member_points, title, *, width=560, legend=True,
@@ -2052,8 +2050,9 @@ def collection_page(*, cid, coll, member_slugs, member_smeta, base, member_point
     sections those rollups would fill are simply not written.
 
     `og_image` is the absolute URL of the card the emitter has already written for this collection,
-    or None for the portal's root card. A collection whose members disclose no position gets no card
-    and therefore no URL: an empty coastline would read as a collection with no coverage.
+    the home card's where it has none of its own, or None for no preview image. A collection whose
+    members disclose no position gets no card: an empty coastline would read as a collection with no
+    coverage.
 
     `member_datasets` ({slug: the stub survey_dataset_stub built for that survey}) is the rollup that
     lets each hasPart member state what it is. The emitter builds it from the same inputs the member
@@ -2223,7 +2222,7 @@ def collection_page(*, cid, coll, member_slugs, member_smeta, base, member_point
                   # record carrying no description ships no line at all.
                   description=_meta_summary(_first_sentences(record_desc, limit=1,
                                                              budget=_META_LIMIT)),
-                  canonical=url, body=body, base=base,
+                  canonical=url, body=body,
                   jsonld=[ld, _breadcrumb(base, [(_SITE_NAME, "/"),
                                                  ("collections", "/collections"),
                                                  (title, f"/collections/{cid}")])],
@@ -2468,7 +2467,7 @@ def surveys_index_page(*, rows, base, og_image=None) -> str:
         f"{defs}\n"
         f'<div class="idxlist">{"".join(cards)}</div>\n')
     return _shell(title="Surveys - magnetotelluric survey data - AusMT",
-                  description=desc, canonical=url, body=body, base=base,
+                  description=desc, canonical=url, body=body,
                   jsonld=[_hub_catalogue(name="AusMT surveys", description=desc, url=url,
                                         base=base),
                           _breadcrumb(base, [(_SITE_NAME, "/"), ("surveys", "/surveys")])],
@@ -2516,7 +2515,7 @@ def collections_index_page(*, rows, base, og_image=None) -> str:
         f"{defs}\n"
         f'<div class="idxgrid">{"".join(cards)}</div>\n')
     return _shell(title="Collections - Australian magnetotelluric data - AusMT",
-                  description=desc, canonical=url, body=body, base=base,
+                  description=desc, canonical=url, body=body,
                   jsonld=[_hub_catalogue(name="AusMT collections", description=desc, url=url,
                                         base=base),
                           _breadcrumb(base, [(_SITE_NAME, "/"), ("collections", "/collections")])],
@@ -2539,12 +2538,20 @@ def _card_url(base, ogdir, cardpath) -> str:
     return f"{base}/data/pages/og/{cardpath.relative_to(ogdir).as_posix()}"
 
 
-def _write_hub_cards(ogdir, base, index_rows, counts) -> dict:
-    """Draw the hub pages' cards over every position the survey rows disclose.
+def _write_home_card(ogdir, base, stations) -> str:
+    """Draw the site's own card over every published station, and return its address.
+
+    The portal's pages name this address too (og:image in portal/*.html), so its form is fixed."""
+    cardpath = ogdir / f"{_HOME_CARD}.png"
+    _og_home_card(cardpath, colours=_CARD_COLOURS, stations=stations)
+    return _card_url(base, ogdir, cardpath)
+
+
+def _write_hub_cards(ogdir, base, stations, counts) -> dict:
+    """Draw the hub pages' cards over every published station.
 
     Returns:
         {hub name: the address of its card}."""
-    stations = [point for row in index_rows for point in row["points"]]
     urls = {}
     for name, kind, title in _HUB_CARDS:
         cardpath = ogdir / f"{name}.png"
@@ -2557,8 +2564,8 @@ def _write_hub_cards(ogdir, base, index_rows, counts) -> dict:
 def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collections,
                bundle_formats, survey_extent, survey_coll,
                bundle_rows=None, ts_access=None, mtcat=None, other_processing=None) -> int:
-    """Write every entity page under <out>/pages/ (and, when Pillow is importable, the per-survey
-    link-preview cards under <out>/pages/og/ and the per-collection cards under
+    """Write every entity page under <out>/pages/ (and, when Pillow is importable, the per-survey, hub
+    and home link-preview cards under <out>/pages/og/ and the per-collection cards under
     <out>/pages/og/collections/). Inputs are the served documents and rollups the build already
     produced; the return value is the page count the caller reconciles against the sitemap (the two
     must always agree, pinned in tests).
@@ -2578,14 +2585,12 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
         raise ValueError(f"survey slug 'index' collides with the surveys index page: {_clash}")
     if "index" in (collections or {}):
         raise ValueError("collection id 'index' collides with the collections index page")
-    # The hub cards sit in the same flat og tree the per-survey cards do, so a survey slugged like a
-    # hub would replace that hub's card and the hub page would then advertise a survey.
-    _hub_names = {name for name, _kind, _title in _HUB_CARDS}
-    _card_clash = sorted(((m or {}).get("slug") or lbl)
-                         for lbl, m in (surveys_meta or {}).items()
-                         if ((m or {}).get("slug") or lbl) in _hub_names)
+    # The hub cards and the home card sit in the same flat og tree the per-survey cards do, so a survey
+    # slugged like one would replace it, and the page that names it would then advertise a survey.
+    _card_clash = sorted(_RESERVED_CARDS & {(m or {}).get("slug") or lbl
+                                            for lbl, m in (surveys_meta or {}).items()})
     if _card_clash:
-        raise ValueError(f"survey slug collides with a hub card in pages/og/: {_card_clash}")
+        raise ValueError(f"survey slug collides with a hub or home card in pages/og/: {_card_clash}")
     slug_by_label = {}
     index_rows = []
     # {slug: the Dataset stub a collection page states for that member}, built in the survey loop
@@ -2610,8 +2615,8 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
     ogdir = out / "pages" / "og"
     draw_cards = _og_available()
     # A missing renderer is a BUILD failure wherever there is a card to draw: gated on
-    # importability alone the loss was silent, every page falling back to the portal's root card
-    # while the build still returned 0. A corpus with no surveys draws no card and still builds.
+    # importability alone the loss was silent, every page losing its preview while the build still
+    # returned 0. A corpus with no surveys still builds, and its pages then name no image.
     if surveys_meta and not draw_cards:
         raise RuntimeError("the link-preview card renderer (Pillow) is not importable, and a corpus "
                            "with surveys cannot ship pages without their own previews")
@@ -2708,11 +2713,16 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
             "doi": _drow.get("doi") or smeta.get("doi"),
             "points": _pts})
 
+    # The home card is drawn here because it needs the stations of every survey and because the pages
+    # below that have no card of their own name it.
+    stations = [point for row in index_rows for point in row["points"]]
+    home_og = _write_home_card(ogdir, base, stations) if draw_cards else None
+
     stdir = out / "pages" / "stations"
     stdir.mkdir(parents=True, exist_ok=True)
     for doc in station_docs.values():
         (stdir / f"{doc['ausmt_id']}.html").write_text(
-            station_page(doc=doc, survey_slug=doc.get("survey_id"), base=base,
+            station_page(doc=doc, survey_slug=doc.get("survey_id"), base=base, og_image=home_og,
                          ts_levels=(ts_access or {}).get(doc["ausmt_id"])), encoding="utf-8")
         n += 1
 
@@ -2748,8 +2758,8 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
                     level_counts[level] = level_counts.get(level, 0) + 1
         coll = collections[cid] or {}
         # The card first, on the same rule the survey cards follow. A collection whose members
-        # disclose no position writes none, and the page then carries the portal's root card.
-        coll_og = None
+        # disclose no position writes none, and the page then carries the home card.
+        coll_og = home_og
         if draw_cards:
             cardpath = cogdir / f"{cid}.png"
             n_st = int(coll.get("n_stations") or 0)
@@ -2797,7 +2807,7 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
             _plural(sum(int(r.get("n_stations") or 0) for r in index_rows), "station")) if x),
         "collections": _plural(len(coll_index_rows), "collection"),
     }
-    hub_og = _write_hub_cards(ogdir, base, index_rows, hub_counts) if draw_cards else {}
+    hub_og = _write_hub_cards(ogdir, base, stations, hub_counts) if draw_cards else {}
     (sdir / "index.html").write_text(
         surveys_index_page(rows=index_rows, base=base, og_image=hub_og.get("surveys")), encoding="utf-8")
     n += 1

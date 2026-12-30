@@ -102,6 +102,10 @@
 	# the flag from location.search, so a bare target meant the tour could never start from there.
 	redir /index.html /{ausmt_qs} 301
 
+	# The site's link-preview image is the home card the data build draws. Links already shared, and
+	# pages still in a cache, name the static file that came before it.
+	redir /vendor/social-card.png /data/pages/og/home.png{ausmt_qs} 301
+
 	# ---- URL canonicalisation for the published entity shapes ------------------------------------
 	# Nothing on the site emits a trailing-slash entity URL, but readers, mail clients, CMSs and
 	# reference managers add one habitually - and @entityPage below is $-anchored, so every one of
@@ -394,6 +398,10 @@
 	# only guided-tour entry point outside the intro panel is /index.html?tour=1, and the SPA reads
 	# the flag from location.search, so a bare target meant the tour could never start from there.
 	redir /index.html /{ausmt_qs} 301
+
+	# The site's link-preview image is the home card the data build draws. Links already shared, and
+	# pages still in a cache, name the static file that came before it.
+	redir /vendor/social-card.png /data/pages/og/home.png{ausmt_qs} 301
 
 	# ---- URL canonicalisation for the published entity shapes ------------------------------------
 	# Nothing on the site emits a trailing-slash entity URL, but readers, mail clients, CMSs and

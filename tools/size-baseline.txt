@@ -4,7 +4,7 @@ exclude node_modules/*
 exclude */node_modules/*
 exclude portal/vendor/*
 exclude */fixtures/*
-file 1838 engine/extract/_pages.py
+file 1837 engine/extract/_pages.py
 file 4254 engine/extract/build_portal.py
 file 2332 gateway/app.py
 file 5677 gateway/curatorpage.py
@@ -18,7 +18,7 @@ func 125 engine/ausmt_science/ingest/normalize.py::condition_tf
 func 139 engine/extract/_conventions.py::frame_disposition
 func 130 engine/extract/_pages.py::collection_page
 func 200 engine/extract/_pages.py::emit_pages
-func 348 engine/extract/_pages.py::survey_page
+func 347 engine/extract/_pages.py::survey_page
 func 1043 engine/extract/build_portal.py::_main_build
 func 148 engine/extract/build_portal.py::_mini_yaml
 func 127 engine/extract/build_portal.py::mtcat_document

@@ -94,7 +94,7 @@ def test_surveys_index_is_a_document_with_the_hub_chrome(built):
     assert f'<link rel="canonical" href="{BASE}/surveys">' in page, "canonical must be the bare path"
     assert f'<meta property="og:url" content="{BASE}/surveys">' in page
     assert f'<meta property="og:image" content="{BASE}/data/pages/og/surveys.png">' in page, \
-        "the hub carries a card of its own, drawn by this build, not the portal's root card"
+        "the hub carries a card of its own, drawn by this build, not the home card"
     assert '<meta name="robots" content="noindex">' not in page, "the hub page must be indexable"
     m = re.search(r'<meta name="description" content="([^"]+)">', page)
     assert m and m.group(1).endswith("."), "the description must be a structured sentence"
@@ -318,7 +318,7 @@ def test_collections_index_explains_the_concept_and_lists_the_rollup(built):
         "the hub names the national holding it indexes, not the record kind"
     assert f'<link rel="canonical" href="{BASE}/collections">' in page
     assert f'<meta property="og:image" content="{BASE}/data/pages/og/collections.png">' in page, \
-        "the hub carries a card of its own, drawn by this build, not the portal's root card"
+        "the hub carries a card of its own, drawn by this build, not the home card"
     assert '<meta name="robots" content="noindex">' not in page
     assert "<h1>Collections</h1>" in page
     assert ("Collections group related surveys for discovery and exploration. A collection may "
@@ -1334,8 +1334,8 @@ def test_no_page_kind_carries_the_auscope_org_mark_in_its_header(built):
         assert f"  {HEADER_RIGHT}\n" in head, f"{rel}: the right zone stays, holding the tagline"
 
 
-# The site's raster AuScope icon. It stays committed for the consumers that need it (the docs
-# sidebar copy and the social card are made from it), and no page in this tier names it: the header
+# The site's raster AuScope icon. It stays committed for the consumer that needs it (the docs
+# sidebar copy is made from it), and no page in this tier names it: the header
 # and the collection figure draw the vector mark under /vendor/auscope/ and the footer the lock-up
 # PNG.
 LEGACY_ORG_ASSETS = ("auscope-icon-white.png",)

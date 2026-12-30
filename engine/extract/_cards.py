@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The link-preview cards: one 1200 by 630 PNG for each survey, each collection and each hub page.
+"""The link-preview cards: one 1200 by 630 PNG for each survey, each collection, each hub page and the
+site's home page.
 
 _pages.emit_pages decides which cards a build writes and hands each its text and stations; nothing
 here knows about a page. The page's own colours come in as an argument, so a card and the page it
@@ -117,9 +118,7 @@ _COLL_CARD_MAP_PX = round(_COLL_CARD_MAP_WIDTH * _COLL_CARD_MAP_SCALE)
 _COLL_CARD_TEXT_WIDTH = (_CARD_SIZE[0] - _CARD_PANEL_AIR - 2 * _CARD_PANEL_INSET
                          - _COLL_CARD_MAP_PX - _CARD_PANEL_AIR - _CARD_MARGIN)
 
-# The hub cards, as (the name their card and their reserved slot take, the kind label they carry,
-# the title they set). A survey slugged like one of these would overwrite that hub's card, so the
-# emitter refuses the slug rather than letting a hub page advertise a survey.
+# The hub cards, as (the name their card takes, the kind label they carry, the title they set).
 _HUB_CARDS = (("surveys", "SURVEYS", "Surveys"),
               ("collections", "COLLECTIONS", "Collections"))
 # The line under each hub card's title, as the lines it is set on. The surveys hub sets the site's
@@ -138,9 +137,24 @@ _CONTINENT_DOT = 2.4
 # The order the types are drawn in, which decides what shows where surveys overlap: the types with the
 # most stations first, so that they do not cover the rest. A type not named here goes under them all.
 _CONTINENT_ORDER = ("AMT", "BBMT", "LPMT", "GDS")
-# What one card may weigh. Crawlers fetch these on every share, and the map is a field of resampled
-# edges, which is the one thing a PNG cannot pack down.
-_HUB_CARD_BUDGET = 300 * 1024
+# What a hub card or the home card may weigh. Crawlers fetch these on every share, and the map is a
+# field of resampled edges, which is the one thing a PNG cannot pack down.
+_STATION_MAP_CARD_BUDGET = 300 * 1024
+
+# The home card: the wordmark's band and type size, the site's tagline and what the site is for, each
+# set one line to a row as (first row, step, type size). The text column stops short of the west edge
+# of the drawing extent in the box, which is where the map can first carry ink.
+_HOME_CARD = "home"
+_HOME_CARD_BOX = (520, 20, 1190, 610)
+_HOME_CARD_TEXT_WIDTH = 468
+_HOME_CARD_WORDMARK = {"y": 70, "band": 92, "size": 71}
+_HOME_CARD_TAGLINE = (214, 46, 38)
+_HOME_CARD_ABOUT = (336, 34, 24)
+_HOME_CARD_LINES = ("Discover, explore and access", "magnetotelluric data from across Australia",
+                    "with station metadata and provenance.")
+# The names in the flat card tree that belong to no survey. A survey slugged like one would overwrite
+# that card, so the emitter refuses the slug.
+_RESERVED_CARDS = frozenset({_HOME_CARD, *(name for name, _kind, _title in _HUB_CARDS)})
 
 # The AuScope lockup that closes the left column: its drawn height, and the clear space it keeps
 # above the card's bottom edge.
@@ -189,14 +203,14 @@ def _card_mark(path, height):
         return mark.resize((round(height * mark.width / mark.height), height), Image.LANCZOS)
 
 
-def _card_wordmark(d, colours):
+def _card_wordmark(d, colours, y=_CARD_WORDMARK_Y, band=_CARD_WORDMARK_BAND, size=_CARD_WORDMARK_SIZE):
     """The site name, on the text margin at the top of the column: type alone, with no mark beside it.
 
     The first part is Inter Bold and the second the library's regular face, set on one cap line."""
-    bold, regular = _card_address_font(_CARD_WORDMARK_SIZE), _card_font(_CARD_WORDMARK_SIZE)
+    bold, regular = _card_address_font(size), _card_font(size)
     first, second = _CARD_WORDMARK
     _left, top, _right, bottom = d.textbbox((0, 0), first, font=bold)
-    caps_y = _CARD_WORDMARK_Y + round((_CARD_WORDMARK_BAND - (bottom - top)) / 2)
+    caps_y = y + round((band - (bottom - top)) / 2)
     d.text((_CARD_MARGIN, caps_y - top), first, font=bold, fill=colours.heading)
     d.text((_CARD_MARGIN + d.textlength(first, font=bold),
             caps_y - d.textbbox((0, 0), second, font=regular)[1]),
@@ -707,4 +721,25 @@ def _og_hub_card(path, *, colours, kind, title, lines, counts_line, stations):
     rows[-1] = (lines[-1], 29, colours.text, 42)
     rows.append((counts_line, 29, colours.muted, 42))
     _draw_left_column(img, d, colours, kind, title, rows, _CARD_TEXT_WIDTH, 2)
+    img.save(path, "PNG", optimize=True)
+
+
+def _og_home_card(path, *, colours, stations):
+    """The 1200x630 link-preview card for the site itself: the wordmark set large, the tagline and what
+    the site is for, beside a map of every station the build published.
+
+    Args:
+        stations: (lon, lat, data type) of each one."""
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", _CARD_SIZE, colours.ground)
+    img.paste(_station_map(colours, _HOME_CARD_BOX, stations), _HOME_CARD_BOX[:2])
+    d = ImageDraw.Draw(img)
+    _card_wordmark(d, colours, **_HOME_CARD_WORDMARK)
+    for lines, (y, step, size), ink in (
+            (_HUB_CARD_LINES["surveys"], _HOME_CARD_TAGLINE, colours.heading),
+            (_HOME_CARD_LINES, _HOME_CARD_ABOUT, colours.muted)):
+        for n, line in enumerate(lines):
+            d.text((_CARD_MARGIN, y + n * step), line, font=_card_font(size), fill=ink)
+    _card_address_line(d, colours)
+    _card_auscope_lockup(img)
     img.save(path, "PNG", optimize=True)

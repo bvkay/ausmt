@@ -178,7 +178,7 @@ the scale bar are `mm-note` and `mm-label` in `--muted`.
 
 Two outlines serve them, both derived from Natural Earth by `engine/extract/_au_outline_build.py`.
 Every map of the whole continent draws the schematic one (`engine/extract/_au_outline.py`, 1:50m,
-simplified): both Australia locators, the hub and collection maps, the collection and hub cards and
+simplified): both Australia locators, the hub and collection maps, the collection, hub and home cards and
 the web app's own maps. Only the two maps that show one survey's stations draw the fine one
 (`engine/extract/_au_coast_fine.py`, 1:10m, unsimplified): the station-grid zoom, and the station map
 of the survey card, which is described under [What each card shows](#what-each-card-shows). The zoom cuts that coast to its panel, simplifies it at 0.3 of a drawn unit and
@@ -301,21 +301,21 @@ that the field is emitted only where it is true.
 
 ## Link-preview cards
 
-Four card families, all 1200 by 630 PNGs, all declared as `og:image` on the page they belong to. The
-three the build draws stand on the page's own ground, `--bg`.
+Four card families, all 1200 by 630 PNGs, all drawn by the build on the page's own ground, `--bg`, and
+all declared as `og:image` on the page they belong to.
 
 | Card | Written to | Served at | Drawn by |
 |---|---|---|---|
 | survey | `pages/og/<slug>.png` | `/data/pages/og/<slug>.png` | `_og_card` |
 | collection | `pages/og/collections/<id>.png` | `/data/pages/og/collections/<id>.png` | `_og_collection_card` |
 | hub | `pages/og/surveys.png`, `pages/og/collections.png` | `/data/pages/og/surveys.png`, `/data/pages/og/collections.png` | `_og_hub_card` |
-| root | not generated per build | `/vendor/social-card.png` | `portal/tools/gen_social_card.py`, hand-run |
+| home | `pages/og/home.png` | `/data/pages/og/home.png` | `_og_home_card` |
 
 The collection cards take a subdirectory of their own: `pages/og/` is flat, and a collection id equal
 to a survey slug would otherwise overwrite that survey's card, silently and only for the pair that
-collided. The two hub cards share that flat tree by name, so a survey slugged `surveys` or
-`collections` is refused before the build writes anything: it would replace a hub's card, and the hub
-page would then advertise a survey.
+collided. The two hub cards and the home card share that flat tree by name, so a survey slugged
+`surveys`, `collections` or `home` is refused before the build writes anything: it would replace that
+card, and the pages that name it would then advertise a survey.
 
 The cards live in the data volume, which is served under `/data/*`. The `pages/` tree has no bare
 route of its own, so `{base}/data/pages/og/...` is the only URL at which a card is reachable; a
@@ -324,13 +324,14 @@ route of its own, so `{base}/data/pages/og/...` is the only URL at which a card 
 A page is handed its card URL only after the file is on disk. The survey pages used to derive the URL
 from "is Pillow importable", which is a claim about the environment rather than about the file, so a
 failed write shipped an `og:image` that resolved to nothing. A card that was drawn but not written
-now fails the build; a page with no card falls back to the root card.
+now fails the build. A page with no card of its own names the home card: that is every station page,
+and a collection whose members disclose no position.
 
 Pillow is required wherever the corpus has surveys, and the build refuses without it. Gated on
-importability alone the loss was silent: every card vanished, every page fell back to the root card
-and the build still returned 0, so the whole preview surface could regress into a deployment with
-nothing failing. A corpus with no surveys draws no card and builds without Pillow, which is what a
-machine that only needs the products needs.
+importability alone the loss was silent: every card vanished and the build still returned 0, so the
+whole preview surface could regress into a deployment with nothing failing. A corpus with no surveys
+builds without Pillow, which is what a machine that only needs the products needs. Its pages then leave
+out `og:image` and `twitter:image` and keep every other preview tag.
 
 ### What each card shows
 
@@ -392,8 +393,8 @@ and the counts this build computed, summed from the same rows the hub page rende
 that grows renders its own numbers.
 
 The map is drawn at twice its size and averaged down, so the dots are round rather than stepped. That
-also makes these the heaviest cards the build writes. They carry a declared budget of 300 KB, held
-by a test that draws a made-up card of 16,000 scattered stations.
+also makes the hub cards and the home card the heaviest the build writes. They carry a declared budget
+of 300 KB, held by a test that draws each over 16,000 made-up stations.
 
 ### The text column
 
@@ -414,8 +415,8 @@ leaves at the same air it keeps against the card's own edge.
 
 ### The left column
 
-Every generated card carries one column on the text margin, top to bottom: the wordmark, the kind
-label, the title and its facts, the address, the AuScope lockup.
+Every card but the home card carries one column on the text margin, top to bottom: the wordmark, the
+kind label, the title and its facts, the address, the AuScope lockup.
 
 The wordmark is the site name as type alone, with no mark beside it: "Aus" in Inter Bold and "MT" in
 the library's regular face, on one cap line, in the heading colour.
@@ -463,33 +464,37 @@ portal's copy in tests: `engine/extract/_auscope_lockup.png` against the crop of
 compares DECODED pixels, because a re-encoded crop's bytes move between Pillow builds while its
 picture does not; the font's is a byte pin on a file nothing re-encodes. The engine image carries
 no portal tree, so an emitter that reached across to the portal would draw an unsigned card in
-exactly the environment that serves the corpus. These three files are listed under
+exactly the environment that serves the corpus. Both, and the font's licence, are listed under
 `[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the engine
 editable everywhere it runs, so the list declares the intent rather than repairing a live break, but
 a card asset added beside the emitter belongs on it.
 
-### The root card is a composite, not a render
+### The home card
 
-`portal/vendor/social-card.png` is hand-made artwork. Nothing in this repository draws its
-dot-Australia, so the signature row could not be changed by re-rendering the card.
-`portal/tools/gen_social_card.py` clears the one band the address occupies, sets the address again
-in the artwork's own face at the size the design asks for, and composites the mark onto the text
-margin beside it; the untouched artwork ships beside the card as
-`portal/vendor/social-card-source.png` and is what `gen_brand.py` records as the palette's source.
+The home card previews the site itself, for the portal's own pages and for every page of the build that
+has no card of its own. Its column is the wordmark set large, the site's tagline on the lines the
+surveys hub card declares, three lines saying what the site is for (`_HOME_CARD_LINES`), the address and
+the AuScope lockup. It has no kind label and no counts. Beside it is the hub cards' map, drawn by the same
+function in a larger box, so the picture follows the catalogue. The column's width is declared, and it
+ends before the west edge of the map's extent, which is where the map can first carry ink.
 
-The tool verifies its assumptions before it writes: it refuses if the band it is about to clear
-carries anything but address ink, or if the row it is about to draw would not fit inside that band.
-It is hand-run and deliberately not wired into `gen_brand.py --check`, which compares pixels exactly; a
-resampled paste is the one artefact whose bytes could legitimately move under a Pillow upgrade with
-no brand decision behind it. `portal/tests/test_social_card.py` holds it with the same
-tolerance-based geometry pins the generated cards answer to, and runs
-`gen_social_card.py --check` so the committed card and its generator cannot drift apart in silence.
+The build draws it after the last survey page, because it needs every survey's stations, and before the
+station and collection pages, because they may name it.
+
+The site's preview image used to be a static file at `/vendor/social-card.png`. Links already shared,
+and pages still in a cache, name that address, so both box listeners answer it with a 301 to
+`/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). The portal image and the data build are
+deployed apart: until a build that holds the home card is published, both addresses end at a 404, and a
+shared link shows its title and description with no picture. Publish such a build before the portal
+image.
 
 ## Static portal pages
 
-`portal/*.html` are shipped, not generated. `index.html`, `about.html`, `releases.html` and
-`add-survey.html` each carry a canonical, a meta description and the Open Graph set; `brand.html`
-carries a canonical, a description and `robots noindex`.
+`portal/*.html` are shipped, not generated, and all of them that preview name the home card, by its
+absolute address `https://ausmt.auscope.org.au/data/pages/og/home.png`; `index.html` names it as its
+`twitter:image` too. `index.html`, `about.html`, `releases.html` and `add-survey.html` each carry a
+canonical, a meta description and the Open Graph set; `brand.html` carries a canonical, a description
+and `robots noindex`.
 
 Descriptions are the page's own lede, word for word, and `og:title` is the page's own `<title>`. An
 invented summary is a second wording of the page that nobody maintains and that drifts the first time

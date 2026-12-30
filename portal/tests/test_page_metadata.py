@@ -21,7 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]          # portal/
 SITE = "https://ausmt.auscope.org.au"
-CARD = f"{SITE}/vendor/social-card.png"
+# The home card, which every data build draws (engine/extract/_cards.py) and the web server serves with
+# the data. This portal ships no picture of its own, so there is no file here to look for.
+CARD = f"{SITE}/data/pages/og/home.png"
 
 # page -> (canonical path, the selector its lede is written in)
 PAGES = {
@@ -82,8 +84,22 @@ def test_every_static_page_previews_as_itself():
         assert _meta(text, "property", "og:image:width") == "1200", name
         assert _meta(text, "property", "og:image:height") == "630", name
         assert _meta(text, "name", "twitter:card") == "summary_large_image", name
-        assert (ROOT / "vendor" / "social-card.png").is_file(), \
-            "the card every page previews with must be a file this portal ships"
+
+
+def test_the_root_page_previews_with_the_built_card_in_both_vocabularies():
+    """index.html states the image twice, and a consumer reads one or the other."""
+    text = _text("index.html")
+    assert _meta(text, "property", "og:image") == CARD
+    assert _meta(text, "name", "twitter:image") == CARD
+    assert _meta(text, "property", "og:image:width") == "1200"
+    assert _meta(text, "property", "og:image:height") == "630"
+
+
+def test_no_page_names_a_static_preview_image():
+    """FAILS IF a page's preview image is a file of the portal's own again, which no build redraws."""
+    for page in ROOT.glob("*.html"):
+        images = re.findall(r'(?:og|twitter):image" content="([^"]*)"', page.read_text(encoding="utf-8"))
+        assert set(images) <= {CARD}, f"{page.name}: {images}"
 
 
 def test_the_root_page_names_the_site_and_not_only_its_publisher():

@@ -35,6 +35,10 @@ through it, and only its centre marker stays solid.
 THE HUB CARDS. /surveys and /collections carry cards of their own. They take the same left column,
 beside a map of every published station on the schematic outline of the continent, each in its data
 type's colour.
+
+THE HOME CARD. It previews the site itself: the wordmark set large, the tagline and what the site is
+for, beside the hub cards' map. The portal's own pages name it, and so does a page of the build that
+has no card of its own.
 """
 import hashlib
 import json
@@ -189,6 +193,14 @@ def drawn(tmp_path_factory):
              "COLLECTION"),
             (out / "surveys.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "SURVEYS"),
             (out / "collections.png", cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH, "COLLECTIONS"))
+
+
+@pytest.fixture(scope="module")
+def home(tmp_path_factory):
+    """The home card over the hub cards' stations, drawn straight through its emitter."""
+    card = tmp_path_factory.mktemp("home") / "home.png"
+    _cards_module()._og_home_card(card, colours=_COLOURS, stations=_HUB_STATIONS)
+    return card
 
 
 def _hex_rgb(value):
@@ -448,11 +460,10 @@ def test_every_card_names_the_kind_of_thing_it_previews(drawn):
 def _survey_cards(built):
     """The per-survey cards the build wrote.
 
-    The flat og tree also holds the two HUB cards, which are a different family sharing the
-    directory rather than a survey each, so they are named out of this by the emitter's own list."""
-    cardmod = _cards_module()
-    hubs = {f"{name}.png" for name, _kind, _title in cardmod._HUB_CARDS}
-    return sorted(p for p in (built / "pages" / "og").glob("*.png") if p.name not in hubs)
+    The flat og tree also holds the two HUB cards and the HOME card, which share the directory
+    without being a survey each, so they are named out of this by the emitter's own list."""
+    reserved = {f"{name}.png" for name in _cards_module()._RESERVED_CARDS}
+    return sorted(p for p in (built / "pages" / "og").glob("*.png") if p.name not in reserved)
 
 
 def test_the_survey_cards_identity_line_counts_stations_and_names_the_type(built):
@@ -725,9 +736,9 @@ def test_the_generated_cards_stand_on_the_pages_ground(built):
                 f"{card.name}: the field at {probe} is {px[probe]}, not {_COLOURS.ground}"
 
 
-def test_no_card_carries_a_colour_of_the_dotted_australia(drawn):
+def test_no_card_carries_a_colour_of_the_dotted_australia(drawn, home):
     from PIL import Image
-    for card, _edge, _word in drawn:
+    for card in (*(entry[0] for entry in drawn), home):
         with Image.open(card) as im:
             size = im.size
         found = _count(card, (0, 0, *size), _OLD_MARK_INKS)
@@ -768,6 +779,7 @@ def test_every_card_family_signs_itself_with_the_address_and_the_auscope_lockup(
 def _card_edge(cardmod, card):
     """The declared column edge of the family the card at this path belongs to."""
     width = (cardmod._COLL_CARD_TEXT_WIDTH if card.parent.name == "collections"
+             else cardmod._HOME_CARD_TEXT_WIDTH if card.name == "home.png"
              else cardmod._CARD_TEXT_WIDTH)
     return cardmod._CARD_MARGIN + width
 
@@ -1389,6 +1401,9 @@ def test_no_card_lets_its_text_cross_its_declared_column_edge(built):
         over = _column_overrun(cardmod, card, cardmod._CARD_MARGIN + cardmod._COLL_CARD_TEXT_WIDTH,
                                _panel_geometry(cardmod)[1][0])
         assert not over, f"{card.name}: text ink past the collection column edge at {over[:3]}"
+    card = built / "pages" / "og" / "home.png"
+    over = _column_overrun(cardmod, card, _card_edge(cardmod, card), _home_map_left(cardmod))
+    assert not over, f"{card.name}: text ink past the home column edge at {over[:3]}"
 
 
 def test_the_column_scan_catches_a_title_that_crosses_the_edge(tmp_path):
@@ -1429,11 +1444,15 @@ def test_the_known_offender_fits_the_column_by_stepping_down_and_wrapping(tmp_pa
 def test_a_page_only_ever_advertises_a_card_that_was_written(built):
     """FAILS IF a page names a card URL with no file behind it. The page once derived the URL from
     "is Pillow importable", which is a claim about the environment and not about the file, so a
-    failed write shipped an og:image that every link-preview fetcher resolved to a 404."""
+    failed write shipped an og:image that every link-preview fetcher resolved to a 404.
+
+    A station page has no card of its own, so it names the home card."""
+    station = min(page.stem for page in (built / "pages" / "stations").glob("*.html"))
     for rel, want in (("surveys/card-a.html", "/data/pages/og/card-a.png"),
                       ("collections/cardcoll.html", "/data/pages/og/collections/cardcoll.png"),
                       ("surveys/index.html", "/data/pages/og/surveys.png"),
-                      ("collections/index.html", "/data/pages/og/collections.png")):
+                      ("collections/index.html", "/data/pages/og/collections.png"),
+                      (f"stations/{station}.html", "/data/pages/og/home.png")):
         page = (built / "pages" / rel).read_text(encoding="utf-8")
         m = re.search(r'property="og:image" content="([^"]+)"', page)
         assert m, f"{rel}: og:image required"
@@ -1446,7 +1465,7 @@ def test_a_page_only_ever_advertises_a_card_that_was_written(built):
 
 def test_a_collection_with_no_disclosed_positions_gets_no_card(tmp_path):
     """A bare coastline would read as a collection with no coverage, which is a claim about the data
-    rather than about the map. Nothing is written, and the page falls back to the root card."""
+    rather than about the map. Nothing is written, and the page falls back to the home card."""
     cardmod = _cards_module()
     card = tmp_path / "empty.png"
     wrote = cardmod._og_collection_card(card, colours=_COLOURS, kind="COLLECTION", title="Empty",
@@ -1465,7 +1484,7 @@ def test_every_collection_whose_members_place_them_gets_its_own_card(built):
     which is why the fixture carries two: a pin over a single collection cannot tell an automatic
     rule from a special case.
 
-    FAILS IF a collection whose members disclose positions reaches its page with the root card's
+    FAILS IF a collection whose members disclose positions reaches its page with the home card's
     URL, or if a card is written for a collection no page names."""
     cards = {p.stem for p in (built / "pages" / "og" / "collections").glob("*.png")}
     named = {}
@@ -1567,7 +1586,7 @@ def test_the_cards_are_reachable_at_the_url_the_pages_name(built):
     for page in (built / "pages").rglob("*.html"):
         text = page.read_text(encoding="utf-8")
         for url in re.findall(r'property="og:image" content="([^"]+)"', text):
-            assert url.startswith(f"{BASE}/data/") or url == f"{BASE}/vendor/social-card.png", \
+            assert url.startswith(f"{BASE}/data/pages/og/"), \
                 f"{page.name}: og:image must be a served URL, got {url}"
 
 
@@ -1636,7 +1655,7 @@ def test_a_station_off_the_continents_map_leaves_no_ink(tmp_path):
         "stations of different types that do not touch are drawn alike in any order"
 
 
-def test_the_hub_cards_are_handed_every_published_position(tmp_path, monkeypatch):
+def test_the_hub_and_home_cards_are_handed_every_published_position(tmp_path, monkeypatch):
     """The stations come from the served documents, and from the public discovery rows for a survey
     whose documents withhold their positions, as the hub page's own maps take them."""
     handed = {}
@@ -1645,6 +1664,7 @@ def test_the_hub_cards_are_handed_every_published_position(tmp_path, monkeypatch
         handed[path.name] = sorted(stations)
         path.write_bytes(b"card")
     monkeypatch.setattr(_pages, "_og_hub_card", hub)
+    monkeypatch.setattr(_pages, "_og_home_card", hub)
     docs = {f"au.{sid}.1": {"ausmt_id": f"au.{sid}.1", "station": "1", "survey_id": sid,
                             "survey": sid.upper(), "location": loc, "data": {"type": "BBMT"}}
             for sid, loc in (("a", {"lat": -30.0, "lon": 135.0}), ("b", {}))}
@@ -1655,7 +1675,7 @@ def test_the_hub_cards_are_handed_every_published_position(tmp_path, monkeypatch
                           {"survey_id": "b", "longitude": 146.0, "latitude": -42.0,
                            "data_type": "GDS"}]})
     want = [(135.0, -30.0, "BBMT"), (146.0, -42.0, "GDS")]
-    assert handed == {"surveys.png": want, "collections.png": want}
+    assert handed == {"surveys.png": want, "collections.png": want, "home.png": want}
 
 
 def test_the_collections_hub_card_says_what_a_collection_is(drawn):
@@ -1830,13 +1850,13 @@ def test_the_survey_and_collection_cards_are_byte_identical_when_drawn_twice(tmp
         "the comparison is vacuous: a collection card did not change when its membership did"
 
 
-def test_a_survey_slug_that_would_overwrite_a_hub_card_is_refused(tmp_path):
-    """The hub cards share the flat og tree with the per-survey cards, so a survey slugged like a
-    hub would silently replace that hub's card and the hub page would then advertise a survey.
+def test_a_survey_slug_that_would_overwrite_a_hub_card_or_the_home_card_is_refused(tmp_path):
+    """The hub cards and the home card share the flat og tree with the per-survey cards, so a survey
+    slugged like one would silently replace it and the page that names it would advertise a survey.
 
     The build refuses instead, loudly and before it writes anything."""
     cardmod, pages = _cards_module(), _pages
-    for name, _kind, _title in cardmod._HUB_CARDS:
+    for name in (*(name for name, _kind, _title in cardmod._HUB_CARDS), "home"):
         with pytest.raises(ValueError) as raised:
             pages.emit_pages(tmp_path, BASE, surveys_meta={"lbl": {"slug": name}},
                              survey_docs={}, station_docs={}, collections={},
@@ -1845,9 +1865,9 @@ def test_a_survey_slug_that_would_overwrite_a_hub_card_is_refused(tmp_path):
             f"the refusal must name the slug it refused, it said {raised.value}"
 
 
-def test_a_hub_card_of_the_whole_corpus_stays_inside_the_preview_fetchers_budget(tmp_path):
+def test_a_card_of_the_whole_corpus_stays_inside_the_preview_fetchers_budget(tmp_path):
     """A card is fetched by a crawler on every share, and a field of resampled dots is what a PNG
-    packs down worst. The card here is made up: 16,000 stations scattered over the mainland at random
+    packs down worst. The cards here are made up: 16,000 stations scattered over the mainland at random
     with their types mixed, which no real corpus of lines and grids is hard enough to match.
 
     The dots' edges are held to few blends as well, because that is what a box average gives and
@@ -1864,25 +1884,27 @@ def test_a_hub_card_of_the_whole_corpus_stays_inside_the_preview_fetchers_budget
         place = (rng.uniform(113.0, 154.0), rng.uniform(-39.0, -11.0))
         if _in_ring(place, au.COAST[0]):
             stations.append((*place, rng.choice(("LPMT", "BBMT", "AMT", "GDS"))))
-    card = tmp_path / "corpus.png"
-    cardmod._og_hub_card(card, colours=_COLOURS, kind="SURVEYS", title="Surveys",
+    hub, home_card = tmp_path / "hub.png", tmp_path / "home.png"
+    cardmod._og_home_card(home_card, colours=_COLOURS, stations=stations)
+    cardmod._og_hub_card(hub, colours=_COLOURS, kind="SURVEYS", title="Surveys",
                          lines=cardmod._HUB_CARD_LINES["surveys"],
                          counts_line="161 surveys · 16,000 stations", stations=stations)
-    assert cardmod._HUB_CARD_BUDGET == 300 * 1024
-    assert card.stat().st_size <= cardmod._HUB_CARD_BUDGET, (
-        f"the card weighs {card.stat().st_size:,} bytes against the "
-        f"{cardmod._HUB_CARD_BUDGET:,} a preview fetcher is asked to pay")
+    assert cardmod._STATION_MAP_CARD_BUDGET == 300 * 1024
     from PIL import Image
-    with Image.open(card) as im:
-        colours = im.convert("RGB").crop(cardmod._HUB_CARD_BOX).getcolors(1 << 20)
-    assert len(colours) <= 1_000, f"the map holds {len(colours)} colours"
+    for card, left in ((hub, cardmod._HUB_CARD_BOX[0]), (home_card, _home_map_left(cardmod))):
+        assert card.stat().st_size <= cardmod._STATION_MAP_CARD_BUDGET, (
+            f"{card.name} weighs {card.stat().st_size:,} bytes against the "
+            f"{cardmod._STATION_MAP_CARD_BUDGET:,} a preview fetcher is asked to pay")
+        with Image.open(card) as im:
+            colours = im.convert("RGB").crop((left, 0, *im.size)).getcolors(1 << 20)
+        assert len(colours) <= 1_000, f"{card.name}: the map holds {len(colours)} colours"
 
 
 def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_path, monkeypatch):
     """The renderer is a build requirement, not an optional extra.
 
-    Gated on importability alone, a lost Pillow made every card vanish, every page fall back to the
-    portal's hand-made root card and the build still return 0, so the whole preview surface could
+    Gated on importability alone, a lost Pillow made every card vanish and the build still return
+    0, so the whole preview surface could
     regress into a deployment without one failing check. A corpus that has surveys to draw now
     stops the build instead. A corpus with none has no card to draw and still builds: that is the
     escape hatch a machine without Pillow needs, and it is what the importability gate is for.
@@ -1901,6 +1923,107 @@ def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_pat
     assert n == 2, f"a corpus with no surveys still writes its two hub pages, got {n}"
     assert not (tmp_path / "without" / "pages" / "og").exists(), \
         "no card tree is written where no card can be drawn"
+    for hub in (tmp_path / "without" / "pages").glob("*/index.html"):
+        text = hub.read_text(encoding="utf-8")
+        assert "og:image" not in text and "twitter:image" not in text, \
+            f"{hub}: a page names no image where no card was written"
+        for tag in ('property="og:title"', 'property="og:url"', 'property="og:site_name"',
+                    'name="twitter:title"', 'name="twitter:card"'):
+            assert tag in text, f"{hub}: {tag} does not depend on a card"
+
+
+# ==================================================================================================
+# The home card
+# ==================================================================================================
+
+def _home_map_left(cardmod):
+    """Where the home card's map can first carry ink: the west edge of the drawing extent."""
+    import _au_outline as au
+    return round(cardmod._continent_fit(cardmod._HOME_CARD_BOX)(au.EXTENT["w"], 0)[0])
+
+
+def test_the_home_card_says_what_the_site_is_beside_every_station(home):
+    """The wordmark large and alone at the top of the column, the site's tagline on the lines the
+    surveys hub declares, what the site is for, the address and the AuScope logo, and the hub cards'
+    map: every station in its data type's colour over land with a coast and no sea colour.
+
+    FAILS IF a line of it is not set, a second mark joins the wordmark, or a station is left out."""
+    cardmod = _cards_module()
+    from PIL import Image, ImageDraw
+    with Image.open(home) as im:
+        img = im.convert("RGB")
+    want = Image.new("RGB", cardmod._CARD_SIZE, _COLOURS.ground)
+    d = ImageDraw.Draw(want)
+    bold, regular = cardmod._card_address_font(71), cardmod._card_font(71)
+    _left, top, _right, bottom = d.textbbox((0, 0), "Aus", font=bold)
+    caps = 70 + round((92 - (bottom - top)) / 2)
+    d.text((60, caps - top), "Aus", font=bold, fill=_COLOURS.heading)
+    d.text((60 + d.textlength("Aus", font=bold),
+            caps - d.textbbox((0, 0), "MT", font=regular)[1]), "MT", font=regular, fill=_COLOURS.heading)
+    head = (0, 0, _home_map_left(cardmod), 200)
+    assert img.crop(head).tobytes() == want.crop(head).tobytes(), \
+        "the top of the column holds something other than the wordmark alone"
+    for lines, size, ink in ((cardmod._HUB_CARD_LINES["surveys"], 38, _COLOURS.heading),
+                             (("Discover, explore and access", "magnetotelluric data from across Australia",
+                               "with station metadata and provenance."), 24, _COLOURS.muted)):
+        for line in lines:
+            stamp, offset = _line_stamp(cardmod, line, cardmod._card_font(size), ink)
+            assert _sets_line(img, stamp, offset, (200, cardmod._CARD_ADDRESS_Y)) is not None, \
+                f"the home card must set {line!r} at {size} px"
+    edge = _card_edge(cardmod, home)
+    _assert_address_line(home, edge)
+    _assert_auscope_lockup(home, edge)
+    project = cardmod._continent_fit(cardmod._HOME_CARD_BOX)
+    px = img.load()
+    for lon, lat, ty in _HUB_STATIONS:
+        x, y = project(lon, lat)
+        assert px[int(x), int(y)] == _type_ink(ty), f"the {ty} station at {(lon, lat)}"
+    x, y = project(133.0, -28.0)
+    assert px[round(x), round(y)] == _COLOURS.land
+    seen = _count(home, cardmod._HOME_CARD_BOX, (_COLOURS.coast, _COLOURS.sea))
+    assert seen[_COLOURS.coast] > 100 and not seen[_COLOURS.sea], seen
+
+
+def test_the_home_cards_text_stays_inside_its_declared_column(home):
+    """FAILS IF a line is reworded or enlarged past the width the card declares, or the column is
+    widened into the map. The gutter is measured to the first column the map can put ink in."""
+    cardmod = _cards_module()
+    edge, left = _card_edge(cardmod, home), _home_map_left(cardmod)
+    assert (cardmod._HOME_CARD_TEXT_WIDTH, edge) == (468, 528)
+    assert left - edge >= 16, f"the column ends at {edge} and the map can start at {left}"
+    _size, gutter = _ink(home, (edge + 1, 0, left, cardmod._CARD_SIZE[1]))
+    assert not gutter, f"the gutter carries ink at {gutter[:3]}"
+
+
+def test_the_home_card_is_byte_identical_when_drawn_twice_and_follows_its_stations(tmp_path, home):
+    cardmod = _cards_module()
+
+    def draw(name, stations):
+        cardmod._og_home_card(tmp_path / name, colours=_COLOURS, stations=stations)
+        return (tmp_path / name).read_bytes()
+    assert draw("again.png", _HUB_STATIONS) == home.read_bytes()
+    assert draw("fewer.png", _HUB_STATIONS[1:]) != home.read_bytes()
+    assert draw("far.png", [*_HUB_STATIONS, (166.0, -38.0, "GDS")]) == home.read_bytes(), \
+        "a station off the continent's map leaves no ink"
+
+
+def test_a_home_card_that_was_not_written_stops_the_build(tmp_path, monkeypatch):
+    """FAILS IF a page could name the home card where its write left no file."""
+    monkeypatch.setattr(_pages, "_og_home_card", lambda path, **_kw: None)
+    with pytest.raises(ValueError, match="home.png was not written"):
+        _pages.emit_pages(tmp_path, BASE, surveys_meta={}, survey_docs={}, station_docs={},
+                          collections={}, bundle_formats={}, survey_extent={}, survey_coll={})
+
+
+def test_a_collection_with_no_card_of_its_own_names_the_home_card(tmp_path):
+    _pages.emit_pages(tmp_path, BASE, surveys_meta={}, survey_docs={}, station_docs={},
+                      collections={"bare": {"title": "Bare"}}, bundle_formats={}, survey_extent={},
+                      survey_coll={})
+    page = (tmp_path / "pages" / "collections" / "bare.html").read_text(encoding="utf-8")
+    url = f"{BASE}/data/pages/og/home.png"
+    assert f'<meta property="og:image" content="{url}">' in page
+    assert f'<meta name="twitter:image" content="{url}">' in page
+    assert (tmp_path / "pages" / "og" / "home.png").is_file()
 
 
 # The maps that show one survey's stations, and so read the fine coastline. The survey card's inset
@@ -1923,6 +2046,7 @@ def _every_map(out):
         cardmod._og_hub_card(out / f"{name} hub card", colours=_COLOURS, kind=kind, title=title,
                              lines=cardmod._HUB_CARD_LINES[name], counts_line="2 surveys",
                              stations=pts)
+    cardmod._og_home_card(out / "home card", colours=_COLOURS, stations=pts)
     maps = {path.name: path.read_bytes() for path in out.iterdir()}
     for name, svg in (("station-grid zoom", pages._footprint_svg(pts)),
                       ("survey page locator", pages._minimap_svg(pts, compact=True)),
@@ -1944,7 +2068,7 @@ def test_only_a_map_of_one_surveys_stations_reads_the_fine_coastline(tmp_path, m
     # At sea in both outlines, so that a map which draws it shows land where it had none.
     marker = [(126.0, -36.0), (131.0, -36.0), (131.0, -34.4), (126.0, -34.4), (126.0, -36.0)]
     plain = _every_map(tmp_path / "plain")
-    assert len(plain) == 8 and _every_map(tmp_path / "again") == plain
+    assert len(plain) == 9 and _every_map(tmp_path / "again") == plain
 
     def changed(name):
         return {key for key, drawn in _every_map(tmp_path / name).items() if drawn != plain[key]}
