@@ -128,9 +128,8 @@ INDEX_STATUS = ('<div class="counts" id="footerCounts"><span id="countSlot" titl
 # right zone, before the lock-up.
 ENGINE_STATUS = '<span class="counts">probe status</span>'
 
-# The white lock-up, committed as its rights holder published it because the raster cards draw a crop
-# of it (engine/tests/test_og_cards.py); portal/vendor/README.md records the same facts. No footer
-# names it: it was drawn only on a dark ground.
+# The white lock-up, committed as its rights holder published it; portal/vendor/README.md records the
+# same facts. It is for a dark ground, so no footer names it.
 LOGO_SRC = "/vendor/auscope-ncris-white.png"
 LOGO_SHA256 = "595a564ece1151d94347331c1521381df987da437aa3080cff47a5280cf818f6"
 LOGO_BYTES = 35628

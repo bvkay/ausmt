@@ -357,8 +357,8 @@ def test_the_mark_ships_for_every_header_the_figures_and_the_icons():
 
 
 # The lock-up files as the AuScope brand kit published them ("2025 AuScope Logos"): each file's
-# SHA-256 and byte count. The colour file is the one every surface draws; the white file ships for the
-# raster cards, which draw a crop of it (engine/tests/test_og_cards.py).
+# SHA-256 and byte count. The colour file is the one every surface draws, the link-preview cards
+# among them, which draw a crop of it (engine/tests/test_og_cards.py). Nothing draws the white file.
 WHITE_LOCKUP = "/vendor/auscope-ncris-white.png"
 LOCKUP_FILES = {
     LOCKUP_LIGHT: ("2025 AuScope-NCRIS Logo - Colour.png",

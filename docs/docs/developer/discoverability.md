@@ -203,9 +203,10 @@ legible on the light panel.
 The collection map's corner mark is the AuScope mark, the file every header opens with, placed and
 sized as before.
 
-The link-preview cards are PNGs and read no stylesheet. They keep their navy ground, the one their
-white wordmark and tagline inks are chosen for, and the collection card's map states its own colours
-(`_MAP_PANEL`, `_MAP_PANEL_LINE`, `_COAST_FILL` and `_COAST_LINE` in `engine/extract/_cards.py`).
+The link-preview cards are PNGs and read no stylesheet, so `_pages.py` reads the tokens out of its own
+`:root` block and hands them to the card functions. `_CARD_TOKENS` in `engine/extract/_cards.py` says
+which token each part of a card is drawn in, and a token it names that the block does not declare
+stops the import. No card states a page colour of its own.
 
 ### Deploy order
 
@@ -299,9 +300,8 @@ that the field is emitted only where it is true.
 
 ## Link-preview cards
 
-Four card families, all 1200 by 630 PNGs on one ground, all declared as `og:image` on the page they
-belong to. The ground is the root card artwork's own, so the families a link preview can land on read
-at one brightness rather than as several slightly different dark blues.
+Four card families, all 1200 by 630 PNGs, all declared as `og:image` on the page they belong to. The
+three the build draws stand on the page's own ground, `--bg`.
 
 | Card | Written to | Served at | Drawn by |
 |---|---|---|---|
@@ -399,16 +399,11 @@ leaves at the same air it keeps against the card's own edge.
 
 ### The left column
 
-Every generated card carries one column on the text margin, top to bottom: the AusMT lockup, the
-kind label, the title and its facts, the address, the AuScope lockup. The root card carries no
-lockup of its own: its artwork IS the mark, at full size.
+Every generated card carries one column on the text margin, top to bottom: the wordmark, the kind
+label, the title and its facts, the address, the AuScope lockup.
 
-The AusMT lockup is the mark with the word beside it. The word's size, its gap from the mark and its
-ink are read from `contract/brand.json` at draw time and scaled by the mark's height, so the lockup
-on a card and the lockup on every other surface are one set of proportions rather than two that
-happen to agree; no number of the lockup's is restated in the emitter. `contract/` is a sibling of
-`engine/` and the engine image ships it, so the read resolves in the image as well as in a source
-tree.
+The wordmark is the site name as type alone, with no mark beside it: "Aus" in Inter Bold and "MT" in
+the library's regular face, on one cap line, in the heading colour.
 
 The kind label names what the reader has landed on before the title does: tracked caps in a muted
 ink, saying SURVEY, COLLECTION, or the plural a hub carries. The card emitters take that word as an
@@ -430,44 +425,30 @@ after the title's whole ladder has run out does the block's type give, which is 
 still fits everything on the card. The title and the block are therefore chosen together, and the
 last step of both ladders holds the most a card can carry, so the walk always has an answer.
 
-The engine draws the mark from a small pinned derivative,
-`portal/vendor/brand/ausmt-mark-168.png`, emitted by `gen_brand.py` from the same lattice as every
-other brand export and gated by `gen_brand.py --check`. It exists because the engine image ships no
-portal tree and so must carry its own copy of whatever it draws with; the 1024 px mark would put a
-third of a megabyte in that image to be shown at a fraction of the size. 168 is a whole multiple of
-the height the card draws at, so the resample is a clean box rather than an arbitrary ratio.
-
 ### The address and the AuScope lockup
 
 The address `ausmt.auscope.org.au` closes the block on a line of its own, on the card's text margin,
-in the coral accent read from `contract/brand.json`. It carries no mark beside it: the column
-already opens with one lockup and closes with another, and a third mark on that line reads as a logo
-with a caption.
+in the heading colour, with no mark beside it.
 
-The AuScope lockup is last, on the same margin, keeping a declared clear space against the card's
-bottom edge so the column ends on one line across every family whatever the block above it does. It
-is the AuScope half of `portal/vendor/auscope-ncris-white.png`, cut at column 1200 of that 1919 by
-325 image and trimmed to its alpha bbox: the columns to the right carry a second organisation's mark
-and a descriptor line that is unreadable at card height, and the site footer already carries the full
-lock-up. It is drawn no taller than the AusMT mark above it, which is how the acknowledgement is kept
-from outweighing the resource identity it acknowledges. The site's chrome draws the colour twin of
-that PNG, `portal/vendor/auscope-ncris-colour.png`, on its light ground; the white file ships for
-the cards alone.
+The AuScope logo with its name is last, in colour, on the same margin, keeping a declared clear space
+against the card's bottom edge so the column ends on one line across every family whatever the block
+above it does. It is the only logo on a card and it appears once. It is the AuScope half of
+`portal/vendor/auscope-ncris-colour.png`, cut at column 1200 of that 1919 by 325 image and trimmed to
+its alpha bbox: the columns to the right carry a second organisation's mark and a descriptor line that
+is unreadable at card height, and the site footer already carries the full lock-up.
 
-The address is set in Inter Bold on all three families. The root card's artwork is set in that face,
-so the generated cards adopting it is what makes the three addresses one line rather than three that
-happen to say the same thing; the rest of a generated card's type stays in Pillow's bundled face,
-which ships with the library and so cannot go missing.
+The address, the kind label and the first part of the wordmark are set in Inter Bold. The rest of a
+generated card's type is in Pillow's bundled face, which ships with the library and so cannot go
+missing.
 
 The engine ships its own copy of everything it draws with, beside the emitter and pinned against the
 portal's copy in tests: `engine/extract/_auscope_lockup.png` against the crop of
-`portal/vendor/auscope-ncris-white.png` described above, `engine/extract/_ausmt_mark.png` against
-`portal/vendor/brand/ausmt-mark-168.png`, and `engine/extract/_inter_bold.ttf` against
+`portal/vendor/auscope-ncris-colour.png` described above, and `engine/extract/_inter_bold.ttf` against
 `portal/tools/brand_font/Inter-Bold.ttf`, whose Open Font Licence ships beside it. The lockup's pin
 compares DECODED pixels, because a re-encoded crop's bytes move between Pillow builds while its
-picture does not; the other two are byte pins on files nothing re-encodes. The engine image carries
+picture does not; the font's is a byte pin on a file nothing re-encodes. The engine image carries
 no portal tree, so an emitter that reached across to the portal would draw an unsigned card in
-exactly the environment that serves the corpus. These four files are listed under
+exactly the environment that serves the corpus. These three files are listed under
 `[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the engine
 editable everywhere it runs, so the list declares the intent rather than repairing a live break, but
 a card asset added beside the emitter belongs on it.
@@ -546,7 +527,7 @@ bytes (`@iconAssets` in `deploy/docker/caddy/Caddyfile`, which names `/vendor/fa
 reaches a home screen on its next fetch instead of a month later.
 
 The AusMT mark stays the product mark. `portal/tools/gen_brand.py` writes every AusMT export
-under `portal/vendor/brand/`, held by `gen_brand.py --check` in CI; the brand page offers them and
-the link-preview cards carry the mark. Its three app icons (`ausmt-icon-180.png`, `-192.png` and
+under `portal/vendor/brand/`, held by `gen_brand.py --check` in CI, and the brand page offers
+them. Its three app icons (`ausmt-icon-180.png`, `-192.png` and
 `-512.png`, the mark on a navy disc) remain brand-kit files for anyone placing the AusMT mark on a
 tile, and no page links them.

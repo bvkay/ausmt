@@ -62,8 +62,8 @@ the AuScope mark, and so do the collection maps.
 The files are the 2025 AuScope brand kit's own (Owner decision 2026-10-13). The kit's mark carries
 Tasmania; the cuts first taken from the style guide's page did not, so they were retired rather than
 corrected by hand. The mark is the kit's vector icon, in the colours the kit file states, and the
-lock-up is the kit's colour PNG, used as published. The kit's white files ship beside them for
-the link-preview cards, which keep their navy ground; no page draws them.
+lock-up is the kit's colour PNG, used as published; the link-preview cards draw its AuScope half. The
+kit's white files ship beside them, and nothing draws them.
 
 The header carries four controls: Map, Surveys, Collections and About. Contributing a survey is
 reached from About, where a contributor reads what a submission involves before starting one.

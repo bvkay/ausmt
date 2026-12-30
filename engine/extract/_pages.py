@@ -45,8 +45,8 @@ from urllib.parse import quote
 import _au_coast_fine as fine
 import _au_outline as au
 import _stationcheck as stcheck
-from _cards import (_HUB_CARD_LINES, _HUB_CARDS, _og_available, _og_card, _og_collection_card,
-                    _og_hub_card)
+from _cards import (_HUB_CARD_LINES, _HUB_CARDS, _card_colours, _og_available, _og_card,
+                    _og_collection_card, _og_hub_card)
 from _contract import LICENSES  # sibling-import house pattern; the licence instrument is single-sourced
 from _mapgeom import _ZOOM_PAD, _clip_line, _proj, _simplify_line, _zoom_fit
 from _mapstyle import _COLL_INDEX_MAP_WIDTH, _TYPE_COL, _TYPE_FALLBACK, _member_colours
@@ -699,6 +699,11 @@ _CSS = """
   @media (pointer:coarse){body{padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}footer{padding-bottom:max(7px,env(safe-area-inset-bottom,0px))}}
 """
 
+
+# The cards draw in the page's own colours, read from the :root block above so that no colour is
+# stated twice.
+_ROOT_TOKENS = dict(re.findall(r"(--[\w-]+):([^;]+);", re.search(r":root\{(.*?)\}", _CSS, re.S).group(1)))
+_CARD_COLOURS = _card_colours(_ROOT_TOKENS)
 
 # The index pages' own rules, appended to _CSS for those two documents only (the entity pages stay
 # byte-identical). One card grammar for both hubs: a small map, a linked title, one facts line.
@@ -2520,6 +2525,21 @@ def collections_index_page(*, rows, base, og_image=None) -> str:
 
 # --------------------------------------------------------------------------- the emitter
 
+def _card_url(base, ogdir, cardpath) -> str:
+    """The address a page gives link-preview fetchers for a card this build wrote under `ogdir`.
+
+    The card lives in the DATA volume, which is served under /data/*. The pages/ tree has no bare
+    route of its own (the entity rewrite matches the two-segment shapes only), so this is the one
+    address at which the card is reachable.
+
+    Raises:
+        ValueError: The card is not on disk. A page must not advertise a card that does not exist."""
+    if not cardpath.is_file():
+        raise ValueError(f"card {cardpath} was not written; the page must not advertise a card that "
+                         "does not exist")
+    return f"{base}/data/pages/og/{cardpath.relative_to(ogdir).as_posix()}"
+
+
 def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collections,
                bundle_formats, survey_extent, survey_coll,
                bundle_rows=None, ts_access=None, mtcat=None, other_processing=None) -> int:
@@ -2615,19 +2635,13 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
             period_line = (f'{_range(_fmt_period(pmin), _fmt_period(pmax))} s'
                            if pmin is not None and pmax is not None else "")
             cardpath = ogdir / f"{slug}.png"
-            _og_card(cardpath, kind="SURVEY", title=label,
+            _og_card(cardpath, colours=_CARD_COLOURS, kind="SURVEY", title=label,
                      # A raster card carries the interpunct as the CHARACTER, never as the entity
                      # the HTML slots use: nothing here goes through a markup parser.
                      subtitle=f"{len(docs)} stations · {tdesc}",
                      region_year=" · ".join(x for x in (smeta.get("region"), years) if x),
                      period_line=period_line, points=points)
-            if not cardpath.is_file():
-                raise ValueError(f"survey card {cardpath} was not written; the page must not "
-                                 "advertise a card that does not exist")
-            # The card lives in the DATA volume, which is served under /data/*; the pages/ tree has
-            # no bare route of its own (the entity rewrite matches the two-segment shapes only), so
-            # this is the one URL at which the rendered card is reachable.
-            og_image = f"{base}/data/pages/og/{slug}.png"
+            og_image = _card_url(base, ogdir, cardpath)
         htmlpage = survey_page(slug=slug, label=label, sm_doc=survey_docs.get(slug),
                                smeta=smeta, station_docs=docs,
                                bundle_rows=rows or [], ts_access=ts_access,
@@ -2727,7 +2741,7 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
             cardpath = cogdir / f"{cid}.png"
             n_st = int(coll.get("n_stations") or 0)
             if _og_collection_card(
-                    cardpath, kind="COLLECTION",
+                    cardpath, colours=_CARD_COLOURS, kind="COLLECTION",
                     title=coll.get("title") or cid,
                     # A raster card carries the interpunct as the CHARACTER, never as the entity
                     # the HTML slots use: nothing here goes through a markup parser.
@@ -2739,10 +2753,7 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
                     coverage_line=_collection_coverage(coll),
                     member_labels=[lbl for lbl, _s in members],
                     member_points=member_points):
-                if not cardpath.is_file():
-                    raise ValueError(f"collection card {cardpath} was not written; the page must "
-                                     "not advertise a card that does not exist")
-                coll_og = f"{base}/data/pages/og/collections/{cid}.png"
+                coll_og = _card_url(base, ogdir, cardpath)
         (cdir / f"{cid}.html").write_text(
             collection_page(cid=cid, coll=collections[cid], member_slugs=members,
                             member_smeta=member_smeta, base=base,
@@ -2777,12 +2788,9 @@ def emit_pages(out, base, *, surveys_meta, survey_docs, station_docs, collection
     if draw_cards:
         for name, kind, title in _HUB_CARDS:
             cardpath = ogdir / f"{name}.png"
-            _og_hub_card(cardpath, kind=kind, title=title, lines=_HUB_CARD_LINES[name],
-                         counts_line=hub_counts[name])
-            if not cardpath.is_file():
-                raise ValueError(f"hub card {cardpath} was not written; the page must not "
-                                 "advertise a card that does not exist")
-            hub_og[name] = f"{base}/data/pages/og/{name}.png"
+            _og_hub_card(cardpath, colours=_CARD_COLOURS, kind=kind, title=title,
+                         lines=_HUB_CARD_LINES[name], counts_line=hub_counts[name])
+            hub_og[name] = _card_url(base, ogdir, cardpath)
     (sdir / "index.html").write_text(
         surveys_index_page(rows=index_rows, base=base,
                            og_image=hub_og.get("surveys")), encoding="utf-8")

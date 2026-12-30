@@ -2,7 +2,8 @@
 """The link-preview cards: one 1200 by 630 PNG for each survey, each collection and each hub page.
 
 _pages.emit_pages decides which cards a build writes and hands each its text and stations; nothing
-here knows about a page. Pillow is imported inside the functions that draw, so a build with no
+here knows about a page. The page's own colour tokens come in as an argument, so a card and the page
+it previews are drawn in one set of colours. Pillow is imported inside the functions that draw, so a build with no
 surveys runs without it.
 """
 from __future__ import annotations
@@ -10,18 +11,16 @@ from __future__ import annotations
 import functools
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import _au_outline as au
 from _mapgeom import _km_per_degree, _proj
-from _mapstyle import _COLL_INDEX_MAP_WIDTH, _member_colours
+from _mapstyle import _COLL_INDEX_MAP_WIDTH, _TYPE_COL, _TYPE_FALLBACK, _member_colours
 
-# The raster collection card's map colours. The SVG panels take the tokens through their classes
-# (.mm-panel, .mm-rule, .mm-coast, .mm-line); a PNG reads no stylesheet, so the card states its own
-# navy ground here, the ground its white wordmark and tagline inks are chosen for.
-_MAP_PANEL = "#18213D"
-_MAP_PANEL_LINE = "#222C4E"
-_COAST_FILL = "#1D3140"
-_COAST_LINE = "#3A5266"
+# The page token behind each colour a card draws in.
+_CARD_TOKENS = {"ground": "--bg", "text": "--text", "muted": "--muted", "heading": "--heading",
+                "line": "--map-line", "sea": "--map-bg", "land": "--coast-fill",
+                "coast": "--coast-line", "dot_edge": "--dot-edge", "inset": "--map-panel"}
 
 
 def _og_available() -> bool:
@@ -36,16 +35,21 @@ def _og_available() -> bool:
 
 _CARD_SIZE = (1200, 630)
 _CARD_MARGIN = 60                 # the text margin every card's left column sits on
-_CARD_WORDMARK = "ausmt.auscope.org.au"
-_CARD_WORDMARK_Y = 470
-_CARD_WORDMARK_SIZE = 34
+# The site name that opens the left column, as the part set bold and the part set regular. It is
+# centred by its capitals in a band of this height from _CARD_WORDMARK_Y.
+_CARD_WORDMARK = ("Aus", "MT")
+_CARD_WORDMARK_Y = 44
+_CARD_WORDMARK_BAND = 52
+_CARD_WORDMARK_SIZE = 40
+_CARD_ADDRESS = "ausmt.auscope.org.au"
+_CARD_ADDRESS_Y = 470
+_CARD_ADDRESS_SIZE = 34
 
-# The kind label between the lockup and the title: it names what the reader has landed on before the
-# title does. Tracked caps, in an ink muted enough to sit under the title without competing with it.
+# The kind label between the wordmark and the title: it names what the reader has landed on before
+# the title does. Tracked caps, muted so that they do not compete with the title.
 _CARD_KIND_SIZE = 22
 _CARD_KIND_Y = 138
 _CARD_KIND_TRACKING = 2
-_CARD_KIND_INK = (150, 165, 195)
 
 _CARD_TITLE_SIZES = (70, 57, 48, 40)
 _CARD_TITLE_Y = 168
@@ -61,9 +65,6 @@ _CARD_BLOCK_CLEAR = 16
 # card can carry clear of the address and the walk always has an answer.
 _CARD_BLOCK_FITS = ((1.0, 1.0), (1.0, 0.9), (1.0, 0.8),
                     (0.9, 0.9), (0.9, 0.8), (0.8, 0.8), (0.7, 0.8))
-# The card's flat field: the root card artwork's own ground, so the three families a link preview
-# can land on read at one brightness rather than as two slightly different dark blues.
-_CARD_GROUND = (7, 22, 47)
 # The SURVEY card's text column. It stops well short of the map panel's outset edge, because the
 # gutter between a 70 px title and a bordered panel has to read as space rather than as a near miss;
 # the ladder above steps the type down inside this width, it does not widen the column.
@@ -79,12 +80,6 @@ _CARD_PANEL = (640, 70, 1150, 560)
 # The share of the panel kept clear on every side. A station on the frame reads as a footprint that
 # runs off the card, so the extent is fitted inside this band rather than up against the rule.
 _CARD_PANEL_PAD = 0.10
-
-# The AusMT mark opening the card's left column, and the height it is drawn at. It is square, so the
-# height is the whole geometry; the pinned export is a whole multiple of it (see gen_brand.py), so
-# the resample is a clean box rather than an arbitrary ratio.
-_CARD_CORNER_SIZE = 52
-_CARD_CORNER_Y = 44
 
 # The Australia locator inset's opacity. The inset covers part of the footprint it is explaining,
 # and an opaque panel hides exactly the stations a reader is trying to count, so the panel and its
@@ -107,9 +102,8 @@ _COLL_CARD_TEXT_WIDTH = (_CARD_SIZE[0] - _CARD_PANEL_AIR - 2 * _CARD_PANEL_INSET
 # emitter refuses the slug rather than letting a hub page advertise a survey.
 _HUB_CARDS = (("surveys", "SURVEYS", "Surveys"),
               ("collections", "COLLECTIONS", "Collections"))
-# The line under each hub card's title, as the lines it is set on. The surveys hub sets the brand
-# tagline, broken where the root card breaks it; the join of those two lines must equal the brand
-# file's tagline. The collections hub says what a collection is instead of repeating the tagline.
+# The line under each hub card's title, as the lines it is set on. The surveys hub sets the
+# site's tagline, on two lines so that no word is left to wrap on its own. The collections hub says what a collection is instead of repeating the tagline.
 _HUB_CARD_LINES = {"surveys": ("Australia's Magnetotelluric", "Data Portal"),
                    "collections": ("Curated programmes, regions,", "provinces and thematic datasets")}
 # The hub card's artwork lattice, as columns x rows over the drawing extent. It is a whole multiple
@@ -132,8 +126,7 @@ _HUB_CARD_SUPERSAMPLE = 2
 _HUB_CARD_BUDGET = 300 * 1024
 
 # The AuScope lockup that closes the left column: its drawn height, and the clear space it keeps
-# above the card's bottom edge. It is never taller than the AusMT mark that opens the column, so the
-# acknowledgement cannot outweigh the resource identity it acknowledges.
+# above the card's bottom edge.
 _CARD_LOCKUP_SIZE = 46
 _CARD_LOCKUP_BASE = 44
 # Where the shipped lockup is cut out of the wider vendored artwork. The columns to the right of it
@@ -146,10 +139,9 @@ _AUSCOPE_CROP_X = 1200
 # the portal would draw an unsigned card in exactly the environment that serves the corpus. Each is
 # pinned against the portal's own copy, so there is still one asset behind each of them.
 _CARD_LOCKUP = Path(__file__).resolve().parent / "_auscope_lockup.png"
-_CARD_CORNER_MARK = Path(__file__).resolve().parent / "_ausmt_mark.png"
 _CARD_ADDRESS_FACE = Path(__file__).resolve().parent / "_inter_bold.ttf"
 
-# The brand's declared geometry, palette and proportions. contract/ is a SIBLING of engine/ and the
+# The geometry and palette of the hub cards' artwork. contract/ is a SIBLING of engine/ and the
 # engine image ships it, so this resolves in the image as well as in a source tree.
 _BRAND_JSON = Path(__file__).resolve().parents[2] / "contract" / "brand.json"
 
@@ -158,19 +150,10 @@ _BRAND_JSON = Path(__file__).resolve().parents[2] / "contract" / "brand.json"
 def _brand() -> dict:
     """The brand file, read once per process.
 
-    Every number the cards take from it is read HERE at draw time rather than restated as a card
-    literal: a card that carried its own copy of the accent hex or of the wordmark's proportion
-    could drift from every other surface that renders the same brand."""
+    Every number the artwork takes from it is read HERE at draw time rather than restated as a card
+    literal, so the artwork cannot drift from the other surfaces that render the same figure."""
     with open(_BRAND_JSON, encoding="utf-8") as fh:
         return json.load(fh)
-
-
-def _brand_stop(name: str):
-    """One palette stop's (r, g, b), by the name the brand file gives it."""
-    for stop in _brand()["palette"]["stops"]:
-        if stop["name"] == name:
-            return _rgb(stop["hex"])
-    raise KeyError(name)
 
 
 def _rgb(colour):
@@ -178,6 +161,21 @@ def _rgb(colour):
     previews can share one declared colour instead of each carrying its own literal."""
     h = str(colour).lstrip("#")
     return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _card_colours(tokens) -> SimpleNamespace:
+    """The colours of a card as (r, g, b), one attribute for each use in _CARD_TOKENS.
+
+    Args:
+        tokens: The page's colour tokens, as {"--name": "#RRGGBB"}.
+
+    Raises:
+        KeyError: A token the cards need is not among them. There is no default, because a card in a
+            colour of its own would look like a page of another site."""
+    missing = sorted(set(_CARD_TOKENS.values()) - set(tokens))
+    if missing:
+        raise KeyError(f"the page declares no {', '.join(missing)}, which the link-preview cards draw in")
+    return SimpleNamespace(**{use: _rgb(tokens[token]) for use, token in _CARD_TOKENS.items()})
 
 
 def _brand_ramp(t):
@@ -251,37 +249,29 @@ def _card_mark(path, height):
         return mark.resize((round(height * mark.width / mark.height), height), Image.LANCZOS)
 
 
-def _card_ausmt_lockup(img, d):
-    """The AusMT lockup opening the card's left column, on the same text margin the title sits on.
+def _card_wordmark(d, colours):
+    """The site name, on the text margin at the top of the column: type alone, with no mark beside it.
 
-    It leads rather than trails because it names the site the card belongs to. The word's size, its
-    gap from the mark and its ink are read from the brand file and scaled by the mark's height, so
-    the lockup here and the lockup on every other surface are one set of proportions rather than two
-    that happen to agree. The word centres on the mark's INK box, not on its em box, which would pay
-    out a descent this string does not use and sit the word high."""
-    prop = _brand()["proportions"]
-    mark = _card_mark(_CARD_CORNER_MARK, _CARD_CORNER_SIZE)
-    img.paste(mark, (_CARD_MARGIN, _CARD_CORNER_Y), mark)
-    word = _brand()["brand"]
-    font = _card_address_font(round(prop["wordmark_font_size"] * _CARD_CORNER_SIZE))
-    gap = round(prop["gap_mark_to_wordmark"] * _CARD_CORNER_SIZE)
-    box = d.textbbox((0, 0), word, font=font)
-    d.text((_CARD_MARGIN + mark.width + gap,
-            _CARD_CORNER_Y + round((_CARD_CORNER_SIZE - (box[3] - box[1])) / 2) - box[1]),
-           word, font=font, fill=_rgb(_brand()["palette"]["wordmark_ink"]["on_dark"]))
+    The first part is Inter Bold and the second the library's regular face, set on one cap line."""
+    bold, regular = _card_address_font(_CARD_WORDMARK_SIZE), _card_font(_CARD_WORDMARK_SIZE)
+    first, second = _CARD_WORDMARK
+    _left, top, _right, bottom = d.textbbox((0, 0), first, font=bold)
+    caps_y = _CARD_WORDMARK_Y + round((_CARD_WORDMARK_BAND - (bottom - top)) / 2)
+    d.text((_CARD_MARGIN, caps_y - top), first, font=bold, fill=colours.heading)
+    d.text((_CARD_MARGIN + d.textlength(first, font=bold),
+            caps_y - d.textbbox((0, 0), second, font=regular)[1]),
+           second, font=regular, fill=colours.heading)
 
 
-def _card_address_line(d):
-    """The address, on a line of its own on the card's text margin, in the brand's coral accent.
-
-    It carries no mark beside it: the column already opens with the AusMT lockup and closes with the
-    AuScope one, and a third mark on this line would read as a logo with a caption."""
-    d.text((_CARD_MARGIN, _CARD_WORDMARK_Y), _CARD_WORDMARK,
-           font=_card_address_font(_CARD_WORDMARK_SIZE), fill=_brand_stop("coral"))
+def _card_address_line(d, colours):
+    """The address, on a line of its own on the card's text margin, with no mark beside it."""
+    d.text((_CARD_MARGIN, _CARD_ADDRESS_Y), _CARD_ADDRESS,
+           font=_card_address_font(_CARD_ADDRESS_SIZE), fill=colours.heading)
 
 
 def _card_auscope_lockup(img):
-    """The AuScope lockup, white, last in the card's left column.
+    """The AuScope logo with its name, in colour, last in the card's left column and the only logo on
+    the card.
 
     It sits on the same text margin every line above it does, and its clear space against the card's
     bottom edge is declared rather than derived, so the column ends on one line across every card
@@ -300,12 +290,10 @@ def _card_font(size):
 
 
 def _card_address_font(size):
-    """Inter Bold, the one face the address is set in on every card family.
+    """Inter Bold, the face of the address, the kind label and the bold part of the wordmark.
 
-    The generated cards draw the rest of their type in Pillow's bundled face, which ships with the
-    library and so cannot go missing; the ADDRESS is the string the root card's hand-made artwork
-    also carries, and that artwork is set in Inter Bold. Sharing the face is what makes the three
-    families' signature rows one row rather than three that happen to say the same thing.
+    The rest of a card's type is in Pillow's bundled face, which ships with the library and so cannot
+    go missing.
 
     BASIC layout is pinned, not defaulted: Pillow picks Raqm when its wheel bundles libraqm and
     Basic when it does not, and the two shape text differently, so the same call would render
@@ -369,8 +357,8 @@ def _card_block_ceiling() -> int:
     cannot drift apart when either of them moves."""
     from PIL import Image, ImageDraw
     d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    top = d.textbbox((0, _CARD_WORDMARK_Y), _CARD_WORDMARK,
-                     font=_card_address_font(_CARD_WORDMARK_SIZE))[1]
+    top = d.textbbox((0, _CARD_ADDRESS_Y), _CARD_ADDRESS,
+                     font=_card_address_font(_CARD_ADDRESS_SIZE))[1]
     return top - _CARD_BLOCK_CLEAR
 
 
@@ -445,10 +433,31 @@ def _card_tracked(d, xy, text, font, ink, tracking):
     return x
 
 
-def _card_kind_label(d, kind):
-    """The word for what the card previews, between the lockup and the title."""
+def _card_kind_label(d, colours, kind):
+    """The word for what the card previews, between the wordmark and the title."""
     _card_tracked(d, (_CARD_MARGIN, _CARD_KIND_Y), kind,
-                  _card_address_font(_CARD_KIND_SIZE), _CARD_KIND_INK, _CARD_KIND_TRACKING)
+                  _card_address_font(_CARD_KIND_SIZE), colours.muted, _CARD_KIND_TRACKING)
+
+
+def _draw_left_column(img, d, colours, kind, title, rows, width, max_title_lines):
+    """The column every card carries, top to bottom: the wordmark, the kind label, the title, the
+    block of `rows`, the address and the AuScope lockup.
+
+    Args:
+        rows: The lines under the title, each as (text, type size, ink, step to the next line).
+        width: The declared width. Nothing steps outside it: the title walks the size ladder and
+            wraps, and the rows wrap, so no name however long runs into the map beside it."""
+    _card_wordmark(d, colours)
+    _card_kind_label(d, colours, kind)
+    size, lines, block = _card_left_column(d, title, rows, width, max_title_lines)
+    y = _CARD_TITLE_Y
+    for line in lines:
+        d.text((_CARD_MARGIN, y), line, font=_card_font(size), fill=colours.heading)
+        y += round(size * 1.18)
+    for row_y, line, font, ink in block:
+        d.text((_CARD_MARGIN, row_y), line, font=font, fill=ink)
+    _card_address_line(d, colours)
+    _card_auscope_lockup(img)
 
 
 def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
@@ -476,16 +485,13 @@ def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
     return project
 
 
-def _og_card(path, *, kind, title, subtitle, region_year, period_line, points):
-    """One 1200x630 link-preview card in the portal card's design language: footprint dots,
-    Australia locator inset, the survey's key numbers."""
+def _og_card(path, *, colours, kind, title, subtitle, region_year, period_line, points):
+    """One 1200x630 link-preview card for a survey: its stations, an Australia locator inset and the
+    survey's key numbers."""
     from PIL import Image, ImageDraw
     W, H = _CARD_SIZE
-    ink, panel, line = _CARD_GROUND, (17, 26, 51), (43, 53, 87)
-    text, muted, copper, cyan = (255, 255, 255), (143, 163, 176), (239, 114, 86), (79, 195, 217)
-    img = Image.new("RGB", (W, H), ink)
+    img = Image.new("RGB", (W, H), colours.ground)
     d = ImageDraw.Draw(img)
-    font = _card_font
 
     # footprint panel, right side
     if points:
@@ -496,12 +502,12 @@ def _og_card(path, *, kind, title, subtitle, region_year, period_line, points):
         px0, py0, px1, py1 = _CARD_PANEL
         d.rounded_rectangle([px0 - _CARD_PANEL_INSET, py0 - _CARD_PANEL_INSET,
                              px1 + _CARD_PANEL_INSET, py1 + _CARD_PANEL_INSET], radius=12,
-                            fill=panel, outline=line, width=2)
+                            fill=colours.land, outline=colours.line, width=2)
         pr = 4 if len(points) <= 60 else (3 if len(points) <= 200 else 2.2)
         fit = _card_footprint_fit(points)
-        for lo, la, _ty in points:
+        for lo, la, ty in points:
             x, y = fit(lo, la)
-            d.ellipse([x - pr, y - pr, x + pr, y + pr], fill=cyan)
+            d.ellipse([x - pr, y - pr, x + pr, y + pr], fill=_rgb(_TYPE_COL.get(ty, _TYPE_FALLBACK)))
         # Australia locator inset, bottom-right over the panel. It is drawn on its own layer and
         # composited at _CARD_INSET_ALPHA, because the inset sits over the footprint it is
         # explaining and an opaque panel hides exactly the stations a reader is trying to count.
@@ -514,45 +520,32 @@ def _og_card(path, *, kind, title, subtitle, region_year, period_line, points):
         inset = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         idr = ImageDraw.Draw(inset)
         idr.rounded_rectangle([ix - 10, iy - 10, ix + iw + 10, iy + ih + 10], radius=10,
-                              fill=ink + (255,), outline=line + (255,), width=2)
+                              fill=colours.inset, outline=colours.line, width=2)
 
         def ip(lon, lat):
             return (ix + (lon - ext["w"]) / (ext["e"] - ext["w"]) * iw,
                     iy + (ext["n"] - lat) / (ext["n"] - ext["s"]) * ih)
         for ring in au.COAST:
             idr.polygon([ip(lo, la) for lo, la in ring],
-                        fill=(20, 29, 54, 255), outline=(49, 64, 107, 255))
+                        fill=colours.land, outline=colours.coast)
         # The layer's own alpha channel, scaled: scaling the CHANNEL rather than each fill keeps
         # the anti-aliased edges the shapes were drawn with instead of re-cutting them.
         img.paste(inset, (0, 0),
                   inset.getchannel("A").point(lambda a: round(a * _CARD_INSET_ALPHA)))
         cx, cy = ip((lo0 + lo1) / 2, (la0 + la1) / 2)
-        d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=copper)
-        d.ellipse([cx - 14, cy - 14, cx + 14, cy + 14], outline=copper, width=2)
+        d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=colours.heading)
+        d.ellipse([cx - 14, cy - 14, cx + 14, cy + 14], outline=colours.heading, width=2)
 
-    _card_ausmt_lockup(img, d)
-    _card_kind_label(d, kind)
-    # The text column, on the declared width. Nothing steps outside it: the title walks the ladder
-    # and wraps, and the fact lines wrap, so a long survey name or a three-state region never runs
-    # into the footprint panel beside it.
-    tsize, lines, block = _card_left_column(
-        d, title, ((subtitle, 29, muted, 42), (region_year, 29, muted, 42),
-                   (period_line, 26, (201, 212, 232), 40)), _CARD_TEXT_WIDTH, 2)
-    y = _CARD_TITLE_Y
-    for ln in lines:
-        d.text((_CARD_MARGIN, y), ln, font=font(tsize), fill=text)
-        y += round(tsize * 1.18)
-    for by, line, bfont, bink in block:
-        d.text((_CARD_MARGIN, by), line, font=bfont, fill=bink)
-    _card_address_line(d)
-    _card_auscope_lockup(img)
+    _draw_left_column(img, d, colours, kind, title,
+                      ((subtitle, 29, colours.muted, 42), (region_year, 29, colours.muted, 42),
+                       (period_line, 26, colours.text, 40)), _CARD_TEXT_WIDTH, 2)
     img.save(path, "PNG", optimize=True)
 
 
-def _og_collection_card(path, *, kind, title, facts_line, taxonomy_line, coverage_line,
-                        member_labels, member_points) -> bool:
-    """One 1200x630 link-preview card per collection: the member-coloured footprint the collections
-    hub card draws, at raster scale. Returns whether a card was written.
+def _og_collection_card(path, *, colours, kind, title, facts_line, taxonomy_line,
+                        coverage_line, member_labels, member_points) -> bool:
+    """One 1200x630 link-preview card per collection: the member-coloured map the collections hub page
+    draws, at raster scale, on the page maps' own sea and land. Returns whether a card was written.
 
     The palette and the member ORDER are the hub card's, byte for byte (_member_colours over the
     members that declare a position), so one survey carries the same colour on the hub, on the
@@ -579,9 +572,7 @@ def _og_collection_card(path, *, kind, title, facts_line, taxonomy_line, coverag
         return False
 
     W, H = _CARD_SIZE
-    ink = _CARD_GROUND
-    text, muted = (255, 255, 255), (143, 163, 176)
-    img = Image.new("RGB", (W, H), ink)
+    img = Image.new("RGB", (W, H), colours.ground)
     d = ImageDraw.Draw(img)
 
     # ---- the member footprint, enlarged into the slack the survey card's panel slot leaves ----
@@ -595,36 +586,23 @@ def _og_collection_card(path, *, kind, title, facts_line, taxonomy_line, coverag
     py0 = 70 + ((560 - 70) - ph) // 2
     d.rounded_rectangle([px0 - _CARD_PANEL_INSET, py0 - _CARD_PANEL_INSET,
                          px0 + pw + _CARD_PANEL_INSET, py0 + ph + _CARD_PANEL_INSET], radius=12,
-                        fill=_rgb(_MAP_PANEL), outline=_rgb(_MAP_PANEL_LINE), width=2)
+                        fill=colours.sea, outline=colours.line, width=2)
     # The hub card's own projection, with its 8 unit pad scaled by the width ratio so the coastline
     # sits in the panel exactly as it does at the hub's width.
     p = _proj(ext)(pw, ph, 8 * pw / _COLL_INDEX_MAP_WIDTH)
     for ring in au.COAST:
         d.polygon([(px0 + x, py0 + y) for x, y in (p(lo, la) for lo, la in ring)],
-                  fill=_rgb(_COAST_FILL), outline=_rgb(_COAST_LINE))
+                  fill=colours.land, outline=colours.coast)
     r = 4 if len(pts) <= 60 else (3 if len(pts) <= 200 else 2.2)
     for lon, lat, colour in pts:
         x, y = p(lon, lat)
         d.ellipse([px0 + x - r, py0 + y - r, px0 + x + r, py0 + y + r], fill=colour)
 
-    # ---- the text column, stepped down until the WHOLE title fits ----
-    _card_ausmt_lockup(img, d)
-    _card_kind_label(d, kind)
-    # The survey card's own fact slots, at its scale: a single-line title lands on the same
-    # baselines there, so the two families read as one card design. The coverage row ranks with the
-    # two above it; a record disclosing no start year passes none and the block closes up.
-    tsize, lines, block = _card_left_column(
-        d, title, ((facts_line, 29, muted, 42), (taxonomy_line, 29, muted, 42),
-                   (coverage_line, 29, muted, 42)),
-        _COLL_CARD_TEXT_WIDTH, 3)
-    y = _CARD_TITLE_Y
-    for ln in lines:
-        d.text((_CARD_MARGIN, y), ln, font=_card_font(tsize), fill=text)
-        y += round(tsize * 1.18)
-    for by, line, bfont, bink in block:
-        d.text((_CARD_MARGIN, by), line, font=bfont, fill=bink)
-    _card_address_line(d)
-    _card_auscope_lockup(img)
+    # The coverage row ranks with the two above it; a record disclosing no start year passes none and
+    # the block closes up.
+    _draw_left_column(img, d, colours, kind, title,
+                      ((facts_line, 29, colours.muted, 42), (taxonomy_line, 29, colours.muted, 42),
+                       (coverage_line, 29, colours.muted, 42)), _COLL_CARD_TEXT_WIDTH, 3)
     img.save(path, "PNG", optimize=True)
     return True
 
@@ -652,7 +630,7 @@ def _hub_artwork_dots(box=_HUB_CARD_BOX, grid=_HUB_CARD_GRID):
             for c, r in cells]
 
 
-def _og_hub_card(path, *, kind, title, lines, counts_line):
+def _og_hub_card(path, *, colours, kind, title, lines, counts_line):
     """One 1200x630 link-preview card for a hub page: the card's own left column beside the
     pixelated Australia the brand is drawn from.
 
@@ -664,12 +642,12 @@ def _og_hub_card(path, *, kind, title, lines, counts_line):
     under the title, set one per row so no word is left to wrap on its own."""
     from PIL import Image, ImageDraw
     W, H = _CARD_SIZE
-    img = Image.new("RGB", (W, H), _CARD_GROUND)
+    img = Image.new("RGB", (W, H), colours.ground)
     # The artwork is drawn large and resampled down: a disc this size drawn straight onto the card
     # has stepped edges, and a lattice of them reads as a screen door rather than as the artwork.
     s = _HUB_CARD_SUPERSAMPLE
     x0, y0, x1, y1 = _HUB_CARD_BOX
-    layer = Image.new("RGB", ((x1 - x0) * s, (y1 - y0) * s), _CARD_GROUND)
+    layer = Image.new("RGB", ((x1 - x0) * s, (y1 - y0) * s), colours.ground)
     ld = ImageDraw.Draw(layer)
     for cx, cy, r, colour in _hub_artwork_dots():
         dx, dy, dr = (cx - x0) * s, (cy - y0) * s, r * s
@@ -679,18 +657,8 @@ def _og_hub_card(path, *, kind, title, lines, counts_line):
     img.paste(layer.resize((x1 - x0, y1 - y0), Image.BOX), (x0, y0))
 
     d = ImageDraw.Draw(img)
-    _card_ausmt_lockup(img, d)
-    _card_kind_label(d, kind)
-    ink = _rgb(_brand()["palette"]["tagline_ink"]["on_dark"])
-    rows = tuple((line, 29, ink, 36) for line in tuple(lines)[:-1])
-    rows += ((tuple(lines)[-1], 29, ink, 42), (counts_line, 29, (143, 163, 176), 42))
-    tsize, title_lines, block = _card_left_column(d, title, rows, _CARD_TEXT_WIDTH, 2)
-    y = _CARD_TITLE_Y
-    for ln in title_lines:
-        d.text((_CARD_MARGIN, y), ln, font=_card_font(tsize), fill=(255, 255, 255))
-        y += round(tsize * 1.18)
-    for by, line, bfont, bink in block:
-        d.text((_CARD_MARGIN, by), line, font=bfont, fill=bink)
-    _card_address_line(d)
-    _card_auscope_lockup(img)
+    rows = [(line, 29, colours.text, 36) for line in lines]
+    rows[-1] = (lines[-1], 29, colours.text, 42)
+    rows.append((counts_line, 29, colours.muted, 42))
+    _draw_left_column(img, d, colours, kind, title, rows, _CARD_TEXT_WIDTH, 2)
     img.save(path, "PNG", optimize=True)
