@@ -13,7 +13,8 @@ import colorsys
 # The portal's own data-type ramp (portal/src/state.js TYPE_COL and the --lpmt, --bbmt, --amt and
 # --gds tokens), byte for byte, so the page maps and the SPA map speak one colour language. It is a
 # data encoding, not chrome. On the page maps every mark drawn in it takes a var(--dot-edge) stroke
-# (.mm-dots), which is what keeps the lighter hues legible on the light map panel.
+# (.mm-dots), which is what keeps the lighter hues legible on the light map panel; a survey card's
+# marks take the same edge where they are large enough to hold one.
 _TYPE_COL = {"LPMT": "#3F88C8", "BBMT": "#FFC14F", "AMT": "#9FCB5A", "GDS": "#CE348A"}
 _TYPE_FALLBACK = "#4FC3D9"
 

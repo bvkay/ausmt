@@ -25,8 +25,12 @@ THE COLLECTION CARD. It previews the collection page's own map at its declared s
 station, coloured by member survey in the hub's palette, with NO locator inset (a grouping of
 surveys has no single place to point at).
 
-THE LOCATOR INSET. On a survey card it is composited at _CARD_INSET_ALPHA rather than painted
-opaque, so the stations it covers still show through it, and only its centre marker stays solid.
+THE SURVEY MAP. A survey card draws its stations over the sea, the land, the fine coastline and the
+state borders, inside a frame nothing crosses.
+
+THE LOCATOR INSET. On a survey card it sits in the corner of the map that covers the fewest stations.
+It is composited at _CARD_INSET_ALPHA rather than painted opaque, so the stations it covers still show
+through it, and only its centre marker stays solid.
 
 THE HUB CARDS. /surveys and /collections carry cards of their own rather than the portal's root
 card. They take the same left column, and their artwork is the full pixelated Australia DRAWN from
@@ -814,9 +818,8 @@ def test_every_card_the_build_writes_signs_itself_and_leaves_the_address_its_lin
             f"{cardmod._CARD_BLOCK_CLEAR}")
 
 
-# The survey card's footprint panel: its fill and its rule. They are the panel's own two colours,
-# named here so a scan can find the frame the emitter drew rather than the box it was asked for.
-_PANEL_INKS = (_COLOURS.land, _COLOURS.line)
+# The survey card's map frame, its last row and column included.
+_FRAME = (624, 54, 1166, 576)
 # The colour of a station whose data type is not one of the four, as the footprints below have it, so
 # a scan can count the stations a card plotted.
 _DOT_INK = (79, 195, 217)
@@ -905,11 +908,11 @@ def test_every_survey_card_draws_the_one_declared_footprint_panel(tmp_path):
     px0, py0, px1, py1 = cardmod._CARD_PANEL
     inset = cardmod._CARD_PANEL_INSET
     frame = (px0 - inset, py0 - inset, px1 + inset, py1 + inset)
-    assert frame == (624, 54, 1166, 576), f"the panel frame's declared box moved, now {frame}"
+    assert frame == _FRAME, f"the panel frame's declared box moved, now {frame}"
     edge = cardmod._CARD_MARGIN + cardmod._CARD_TEXT_WIDTH
     for name, pts in sorted(_FOOTPRINTS.items()):
         card = _survey_card(cardmod, tmp_path / f"{name}.png", pts)
-        drawn = _drawn_box(card, _PANEL_INKS, (edge, 0, cardmod._CARD_SIZE[0], cardmod._CARD_SIZE[1]))
+        drawn = _drawn_box(card, (_COLOURS.line,), (edge, 0, cardmod._CARD_SIZE[0], cardmod._CARD_SIZE[1]))
         assert drawn == frame, f"{name}: the drawn panel {drawn} must be the declared panel {frame}"
 
 
@@ -933,7 +936,7 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
     px0, py0, px1, py1 = cardmod._CARD_PANEL
     fx0, fy0, fx1, fy1 = _fit_box(cardmod)
     for name, pts in sorted(_FOOTPRINTS.items()):
-        proj = cardmod._card_footprint_fit(pts)
+        proj, _locate = cardmod._card_footprint_fit(pts)
         plotted = [proj(lon, lat) for lon, lat, _t in pts]
         box = _box(plotted)
         assert box[0] >= fx0 - 0.5 and box[1] >= fy0 - 0.5, \
@@ -956,7 +959,7 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
             f"{box[2] - box[0]} x {box[3] - box[1]} inside {fx1 - fx0} x {fy1 - fy0}")
         card = _survey_card(cardmod, tmp_path / f"{name}.png", pts)
         radius = 4
-        ink = _drawn_box(card, (_DOT_INK,), (px0, py0, px1, py1))
+        ink = _drawn_box(card, (_DOT_INK, _COLOURS.dot_edge), (px0, py0, px1, py1))
         assert all(abs(a - b) <= 2 for a, b in zip(
             ink, (box[0] - radius, box[1] - radius, box[2] + radius, box[3] + radius))), (
             f"{name}: the dots the card drew sit at {ink}, not where its declared fit puts them")
@@ -969,7 +972,7 @@ def test_the_card_draws_a_kilometre_the_same_length_in_both_directions(lat):
     kx, ky = _km_per_degree(lat)
     west, east = (135.0 - 50 / kx, lat), (135.0 + 50 / kx, lat)
     south, north = (135.0, lat - 50 / ky), (135.0, lat + 50 / ky)
-    proj = _cards_module()._card_footprint_fit(
+    proj, _locate = _cards_module()._card_footprint_fit(
         [(*pt, "mt") for pt in (west, east, south, north)])
     across = math.dist(proj(*west), proj(*east))
     down = math.dist(proj(*south), proj(*north))
@@ -987,7 +990,7 @@ def test_an_extent_with_no_width_or_no_height_lands_in_the_middle(points):
     """The panel's middle is the middle of the stations on an axis they do not span."""
     cardmod = _cards_module()
     px0, py0, px1, py1 = cardmod._CARD_PANEL
-    proj = cardmod._card_footprint_fit(points)
+    proj, _locate = cardmod._card_footprint_fit(points)
     box = _box([proj(lon, lat) for lon, lat, _t in points])
     assert ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) == pytest.approx(
         ((px0 + px1) / 2, (py0 + py1) / 2))
@@ -1012,12 +1015,168 @@ def test_the_card_plots_every_station_it_was_given_and_moves_none(tmp_path):
     from PIL import Image
     with Image.open(card) as im:
         px = im.convert("RGB").load()
-    proj = cardmod._card_footprint_fit(pts)
+    proj, _locate = cardmod._card_footprint_fit(pts)
     for lon, lat, _t in pts:
         x, y = proj(lon, lat)
         assert px[round(x), round(y)] == _DOT_INK, (
             f"the station at {lon}, {lat} belongs at {round(x)}, {round(y)}; the card put "
             f"{px[round(x), round(y)]} there")
+
+
+def _panel_ink(card, inks):
+    """How many pixels of each of `inks` a survey card's map carries, its frame and inset left out."""
+    seen = dict.fromkeys(inks, 0)
+    for box in ((640, 70, 1150, 370), (640, 370, 940, 560)):
+        for ink, n in _count(card, box, inks).items():
+            seen[ink] += n
+    return seen
+
+
+def test_the_survey_map_shows_sea_and_land_by_the_coast_and_land_alone_inland(tmp_path):
+    """The map behind the stations is the country they stand in: water north of the Tamar mouth and
+    land south of it, and nothing but land where no coast is near.
+
+    FAILS IF the coast is missing or misplaced, or a window all on land is drawn as sea."""
+    cardmod = _cards_module()
+    from PIL import Image
+    inks = (_COLOURS.sea, _COLOURS.land, _COLOURS.coast)
+    pts = [(146.70 + 0.05 * i, -41.02 - 0.05 * i, "BBMT") for i in range(8)]
+    coastal = _survey_card(cardmod, tmp_path / "coastal.png", pts)
+    assert all(n > 1_000 for n in _panel_ink(coastal, inks).values())
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(coastal) as im:
+        px = im.convert("RGB").load()
+    for place, want in (((146.80, -40.98), _COLOURS.sea), ((146.75, -41.30), _COLOURS.land)):
+        x, y = project(*place)
+        assert px[round(x), round(y)] == want, f"{place} is drawn {px[round(x), round(y)]}"
+    inland = _survey_card(cardmod, tmp_path / "inland.png",
+                          [(136.7 + 0.05 * i, -30.4 - 0.03 * i, "AMT") for i in range(8)])
+    seen = _panel_ink(inland, inks)
+    assert seen[_COLOURS.land] > 180_000 and not seen[_COLOURS.sea] and not seen[_COLOURS.coast], seen
+
+
+def test_the_survey_map_draws_the_state_borders_as_dashes(tmp_path):
+    """The border of Western Australia runs down the middle of this map, on the 129th meridian."""
+    cardmod = _cards_module()
+    from PIL import Image
+    pts = [(128.0, -29.0, "LPMT"), (130.0, -29.0, "LPMT")]
+    card = _survey_card(cardmod, tmp_path / "border.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    x = round(project(129.0, -29.0)[0])
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    column = [px[x, y] for y in range(70, 560)]
+    assert set(column) >= {_COLOURS.line, _COLOURS.land}
+    runs = sum(a != _COLOURS.line and b == _COLOURS.line for a, b in zip(column, column[1:]))
+    assert 25 <= runs <= 35, f"490 px of a line dashed 9 on and 7 off holds about 31 dashes, not {runs}"
+
+
+@pytest.mark.parametrize("points", [
+    [(144.7 + 0.2 * i, -40.8 - 0.18 * i, "LPMT") for i in range(16)],
+    [(137.0, -34.0, "BBMT")],
+    [(136.7 + 0.05 * i, -30.4 - 0.03 * i, "AMT") for i in range(8)],
+], ids=["island", "one station", "inland"])
+def test_nothing_of_the_survey_map_is_outside_its_frame(tmp_path, points):
+    """The coast, the inset and the stations all stay inside the frame, whose corners are rounded."""
+    card = _survey_card(_cards_module(), tmp_path / "card.png", points)
+    left, top, right, bottom = _FRAME
+    _size, ink = _ink(card, (537, 0, 1200, 630))
+    outside = [p for p in ink if not (left <= p[0] <= right and top <= p[1] <= bottom)]
+    assert not outside, f"ink outside the frame at {outside[:3]}"
+    corners = {(x, y) for x in (left, left + 1, right - 1, right)
+               for y in (top, top + 1, bottom - 1, bottom)}
+    assert not corners & {(x, y) for x, y, _c in ink}, "the map shows past the rounded corners"
+
+
+def test_every_station_is_drawn_over_the_coast_in_its_data_types_colour(tmp_path, monkeypatch):
+    """Stations standing on the coastline itself: each shows its own colour at its own place, edged
+    where the dot is large enough to hold an edge. The inset is left off, because it covers stations."""
+    import _au_coast_fine as fine
+    cardmod = _cards_module()
+    from PIL import Image
+    monkeypatch.setattr(cardmod, "_draw_inset", lambda *_args: None)
+    tasmania = fine.COAST_FINE[1]
+    types = ("LPMT", "BBMT", "AMT", "GDS", None)
+    pts = [(*place, types[i % 5]) for i, place in enumerate(tasmania[::len(tasmania) // 40])]
+    card = _survey_card(cardmod, tmp_path / "shore.png", pts)
+    project, _locate = cardmod._card_footprint_fit(pts)
+    with Image.open(card) as im:
+        px = im.convert("RGB").load()
+    want = {"LPMT": (63, 136, 200), "BBMT": (255, 193, 79), "AMT": (159, 203, 90),
+            "GDS": (206, 52, 138), None: _DOT_INK}
+    places = [(*project(lon, lat), ty) for lon, lat, ty in pts]
+    apart = [p for p in places if all(p is q or math.dist(p[:2], q[:2]) > 9 for q in places)]
+    assert {ty for _x, _y, ty in apart} == set(want), "the scan needs a clear station of each type"
+    for x, y, ty in apart:
+        assert px[round(x), round(y)] == want[ty], f"{ty} at {(x, y)} is {px[round(x), round(y)]}"
+    whole = (0, 0, *cardmod._CARD_SIZE)
+    assert _count(card, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
+    dense = _survey_card(cardmod, tmp_path / "dense.png", pts * 6)
+    assert not _count(dense, whole, (_COLOURS.dot_edge,))[_COLOURS.dot_edge]
+
+
+def _inset_corner(card):
+    """Which corner of the map the locator inset sits in, read off its marker."""
+    box = _drawn_box(card, (_COLOURS.heading,), _FRAME)
+    x, y = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return ("bottom " if y > 315 else "top ") + ("right" if x > 895 else "left")
+
+
+def test_the_inset_sits_in_the_corner_that_covers_the_fewest_stations(tmp_path):
+    """Stations crowded into three corners in turn leave the inset the fourth, and stations in one
+    corner alone move it only when that corner is the one it prefers.
+
+    FAILS IF the inset stays put over stations it could step clear of."""
+    cardmod = _cards_module()
+    crowds = {name: [(lon + 0.1 * i, lat + 0.1 * j, "BBMT") for i in range(3) for j in range(3)]
+              for name, lon, lat in (("bottom right", 136.3, -28.0), ("bottom left", 132.0, -28.0),
+                                     ("top right", 136.3, -23.8), ("top left", 132.0, -23.8))}
+    middle = [(134.3, -25.9, "BBMT")]
+    for free in crowds:
+        points = sum((pts for name, pts in crowds.items() if name != free), middle)
+        assert _inset_corner(_survey_card(cardmod, tmp_path / "three.png", points)) == free
+    # A station in each corner keeps the extent, so one crowd on top of them is what differs.
+    corners = middle + [pts[0] for pts in crowds.values()]
+    for crowded, want in (("bottom right", "bottom left"), ("bottom left", "bottom right"),
+                          ("top right", "bottom right"), ("top left", "bottom right")):
+        card = _survey_card(cardmod, tmp_path / "one.png", corners + crowds[crowded])
+        assert _inset_corner(card) == want, f"a crowd in the {crowded}"
+    assert _inset_corner(_survey_card(cardmod, tmp_path / "even.png", corners)) == "bottom right"
+
+
+def test_a_survey_centred_off_the_insets_map_gets_no_inset(tmp_path):
+    """Seafloor stations far to the east have no place on the locator's map of the continent. A marker
+    set down beside that map would sit past the frame, and one held to its edge would be in the
+    wrong place."""
+    cardmod = _cards_module()
+    pts = [(150.0 + 2.0 * i, -36.0 - 0.3 * i, "LPMT") for i in range(9)]
+    card = _survey_card(cardmod, tmp_path / "far.png", pts)
+    _size, ink = _ink(card, (537, 0, 1200, 630))
+    assert not [p for p in ink if p[2] == _COLOURS.heading]
+    assert max(p[0] for p in ink) == _FRAME[2]
+
+
+def test_a_survey_with_no_extent_is_drawn_at_a_pixel_to_the_kilometre(tmp_path):
+    """One station, or all of them in one place, gives no span to scale by: the map then shows the
+    country around it at one pixel to the kilometre, with the station in the middle."""
+    cardmod = _cards_module()
+    from PIL import Image
+    one = [(147.1, -41.2, "BBMT")]
+    project, locate = cardmod._card_footprint_fit(one)
+    west, north = locate(640, 70)
+    kx, ky = _km_per_degree(-41.2)
+    assert ((147.1 - west) * kx, (north + 41.2) * ky) == pytest.approx((255, 245))
+    assert project(147.1, -41.2) == pytest.approx((895, 315))
+    cards = []
+    for name, points in (("one.png", one), ("place.png", one * 2)):
+        cardmod._og_card(tmp_path / name, colours=_COLOURS, kind="SURVEY", title="One place",
+                         subtitle="", region_year="", period_line="", points=points)
+        with Image.open(tmp_path / name) as im:
+            cards.append(im.convert("RGB"))
+    assert cards[0].tobytes() == cards[1].tobytes()
+    assert cards[0].getpixel((895, 315)) == (255, 193, 79)
+    seen = _panel_ink(tmp_path / "one.png", (_COLOURS.sea, _COLOURS.land, _COLOURS.coast))
+    assert all(n > 1_000 for n in seen.values()), "Tasmania and the mainland's south coast are in view"
 
 
 def _panel_geometry(cardmod):
@@ -1116,9 +1275,8 @@ def test_the_collection_map_is_drawn_at_the_declared_scale(built):
 
 def _grid_card(cardmod, path, alpha=None):
     """A survey card over a square footprint dense enough that stations land under the locator
-    inset. The fixture corpus cannot answer the pin below on its own: the footprint panel's shape
-    follows the survey's own aspect, and on a wide survey the inset falls clear of the panel
-    entirely, so the card that tests the compositing is built here with the geometry it needs."""
+    inset, which is what no survey of the fixture corpus does: every corner of the map is as full as the
+    next, so the inset cannot step clear of them."""
     pts = [(120.0 + 25.0 * i / 19, -35.0 + 24.0 * j / 19, "mt")
            for i in range(20) for j in range(20)]
     saved = cardmod._CARD_INSET_ALPHA
@@ -1134,7 +1292,8 @@ def _grid_card(cardmod, path, alpha=None):
 
 def _blend(cardmod, over):
     """The colour the inset's own fill lands on when composited over `over` at the declared alpha."""
-    return tuple(round(cardmod._CARD_INSET_ALPHA * g + (1 - cardmod._CARD_INSET_ALPHA) * o)
+    alpha = round(255 * cardmod._CARD_INSET_ALPHA) / 255
+    return tuple(round(alpha * g + (1 - alpha) * o)
                  for g, o in zip(_COLOURS.inset, over))
 
 
@@ -1150,6 +1309,7 @@ def test_the_locator_inset_lets_the_footprint_show_through(tmp_path):
 
     Teeth: the same card rendered opaque shows none of the second colour at all."""
     cardmod = _cards_module()
+    assert cardmod._CARD_INSET_ALPHA == 0.92
     panel_blend, dot_blend, marker = (_blend(cardmod, _COLOURS.land),
                                       _blend(cardmod, _DOT_INK), _COLOURS.heading)
     assert panel_blend not in (_COLOURS.land, _COLOURS.inset), \
@@ -1764,8 +1924,9 @@ def test_a_build_with_surveys_refuses_to_ship_previews_it_could_not_draw(tmp_pat
         "no card tree is written where no card can be drawn"
 
 
-# The maps that show one survey's stations, and so read the fine coastline.
-_FINE_MAPS = {"station-grid zoom"}
+# The maps that show one survey's stations, and so read the fine coastline. The survey card's inset
+# shows the whole continent, so that card reads both.
+_FINE_MAPS = {"station-grid zoom", "survey card"}
 
 
 def _every_map(out):
@@ -1815,7 +1976,7 @@ def test_only_a_map_of_one_surveys_stations_reads_the_fine_coastline(tmp_path, m
         patch.setattr(fine, "COAST_FINE", (marker,))
         assert changed("fine") == _FINE_MAPS
     monkeypatch.setattr(au, "COAST", (*au.COAST, marker))
-    assert changed("schematic") == set(plain) - _FINE_MAPS
+    assert changed("schematic") == set(plain) - {"station-grid zoom"}
 
 
 @pytest.mark.skipif(not _WORKFLOW.is_file(),

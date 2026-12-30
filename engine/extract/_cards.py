@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
+import _au_coast_fine as fine
 import _au_outline as au
-from _mapgeom import _km_per_degree, _proj
+from _mapgeom import (_clip_line, _clip_ring, _emptiest_box, _km_per_degree, _proj, _simplify_line,
+                      _simplify_ring)
 from _mapstyle import _COLL_INDEX_MAP_WIDTH, _TYPE_COL, _TYPE_FALLBACK, _member_colours
 
 # The page token behind each colour a card draws in.
@@ -81,10 +84,28 @@ _CARD_PANEL = (640, 70, 1150, 560)
 # runs off the card, so the extent is fitted inside this band rather than up against the rule.
 _CARD_PANEL_PAD = 0.10
 
-# The Australia locator inset's opacity. The inset covers part of the footprint it is explaining,
-# and an opaque panel hides exactly the stations a reader is trying to count, so the panel and its
-# coastline are composited at this alpha and only the centre marker stays opaque.
-_CARD_INSET_ALPHA = 0.7
+# The factor a map is drawn at before it is resampled down: a dot or a thin line drawn straight onto
+# the card has stepped edges.
+_CARD_SUPERSAMPLE = 2
+_CARD_PANEL_RADIUS = 12           # the rounding of the panel frame's corners
+
+# The survey card's map, in card pixels. A coast is kept to within the tolerance of where it runs, and
+# a border is drawn as dashes this long, this far apart.
+_CARD_MAP_TOLERANCE = 0.5
+_CARD_MAP_STROKE = 2
+_CARD_MAP_DASH = (9, 7)
+# How far past the frame the map is drawn. A filled coast cut to a window leaves lines along the
+# window's edge, and the frame's mask has to hide them.
+_CARD_MAP_BLEED = 8
+
+# The Australia locator inset: the width of its map, the panel's outset from that map, the gap the
+# panel keeps from the frame it sits in, and its opacity. The inset covers part of the map it is
+# explaining, so its panel and coastline let the stations under them show through and only the centre
+# marker is opaque.
+_CARD_INSET_WIDTH = 190
+_CARD_INSET_OUTSET = 10
+_CARD_INSET_GAP = 10
+_CARD_INSET_ALPHA = 0.92
 
 # The collection card's map, as a multiple of the survey card's panel width. A collection map is
 # read for its SHAPE (which parts of the continent a programme covers) rather than for a single
@@ -116,11 +137,6 @@ _HUB_CARD_GRID = (126, 108)
 # more than the survey card's panel gutter, because these dots carry no frame to separate them from
 # the type beside them.
 _HUB_CARD_BOX = (600, 30, 1180, 600)
-# The factor the artwork is drawn at before it is resampled down. A disc drawn straight onto the
-# card has hard stepped edges at this radius, and a lattice of them reads as a screen door rather
-# than as the brand's artwork. Every further step costs bytes a link-preview fetcher pays for: the
-# resampled edges are what a PNG compresses worst, and the third step buys no visible roundness.
-_HUB_CARD_SUPERSAMPLE = 2
 # What one card may weigh. Crawlers fetch these on every share, and the artwork is a field of
 # resampled edges, which is the one thing a PNG cannot pack down.
 _HUB_CARD_BUDGET = 300 * 1024
@@ -460,15 +476,24 @@ def _draw_left_column(img, d, colours, kind, title, rows, width, max_title_lines
     _card_auscope_lockup(img)
 
 
+def _dot_radius(n_stations):
+    """The radius of a station's dot on a map of this many stations, in card pixels."""
+    return 4 if n_stations <= 60 else (3 if n_stations <= 200 else 2.2)
+
+
 def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
-    """A (lon, lat) -> (x, y) that fits every one of `points` inside `box`, centred and padded.
+    """The projection that fits every one of `points` inside `box`, centred and padded.
 
     ONE scale in pixels per kilometre carries both axes, so a survey keeps its shape rather than
     being stretched to fill the panel; the kilometres are taken at the footprint's mid latitude. The
     scale is the largest that holds the whole extent inside the padded box, so a compact survey is
     not shrunk away either. What is optimised is the viewport: no station is moved,
     merged or dropped to make a footprint read better. An extent with no width or no height still
-    lands in the middle rather than on an edge, which is the single-station case."""
+    lands in the middle rather than on an edge, and one with neither is drawn at one pixel to the
+    kilometre.
+
+    Returns:
+        (lon, lat) -> (x, y), and its inverse, (x, y) -> (lon, lat)."""
     x0, y0, x1, y1 = box
     bw, bh = x1 - x0, y1 - y0
     lons = [pt[0] for pt in points]
@@ -482,60 +507,149 @@ def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
 
     def project(lon, lat):
         return (ox + (lon - lo0) * kx * scale, oy + (la1 - lat) * ky * scale)
-    return project
+
+    def locate(x, y):
+        return (lo0 + (x - ox) / (kx * scale), la1 - (y - oy) / (ky * scale))
+    return project, locate
+
+
+def _draw_dashes(d, points, ink, width, dash):
+    """A line drawn as dashes, which run on through its corners. Pillow has no dashed line.
+
+    Args:
+        dash: (length of a dash, length of a gap)."""
+    on, period = dash[0], sum(dash)
+    before = 0.0
+    for (x0, y0), (x1, y1) in zip(points, points[1:]):
+        length = math.dist((x0, y0), (x1, y1))
+        for n in range(int(before // period), int((before + length) // period) + 1):
+            ends = [min(max(at - before, 0), length) for at in (n * period, n * period + on)]
+            if ends[0] < ends[1]:
+                d.line([(x0 + (x1 - x0) * at / length, y0 + (y1 - y0) * at / length) for at in ends],
+                       fill=ink, width=width)
+        before += length
+
+
+def _survey_map(colours, project, locate, frame):
+    """The country behind a survey's stations, as an image the size of `frame`: the sea, the land, the
+    state borders and the fine coastline.
+
+    The coast is cut to the window in degrees, projected and only then simplified, so the detail kept
+    is what the map can show.
+
+    Args:
+        project, locate: The survey's projection and its inverse, from _card_footprint_fit.
+        frame: (left, top, right, bottom) on the card, the last row and column included."""
+    from PIL import Image, ImageDraw
+    left, top, right, bottom = frame
+    west, north = locate(left - _CARD_MAP_BLEED, top - _CARD_MAP_BLEED)
+    east, south = locate(right + _CARD_MAP_BLEED, bottom + _CARD_MAP_BLEED)
+    window = (west, east, south, north)
+    s = _CARD_SUPERSAMPLE
+
+    def drawn(points, simplify):
+        placed = simplify([project(lon, lat) for lon, lat in points], _CARD_MAP_TOLERANCE)
+        return [((x - left) * s, (y - top) * s) for x, y in placed]
+    size = (right - left + 1, bottom - top + 1)
+    layer = Image.new("RGB", (size[0] * s, size[1] * s), colours.sea)
+    d = ImageDraw.Draw(layer)
+    for ring in fine.COAST_FINE:
+        land = _clip_ring(ring, window)
+        if land:
+            d.polygon(drawn(land, _simplify_ring), fill=colours.land)
+    dash = tuple(n * s for n in _CARD_MAP_DASH)
+    for border in fine.BORDERS_FINE:
+        for piece in _clip_line(border, window):
+            _draw_dashes(d, drawn(piece, _simplify_line), colours.line, _CARD_MAP_STROKE * s, dash)
+    # The coast goes on last, so that a border ends at it and not on it. It is stroked from its own
+    # cut, because the edge of a filled one is not coast where the window cut it.
+    for ring in fine.COAST_FINE:
+        for piece in _clip_line(ring, window):
+            d.line(drawn(piece, _simplify_line), fill=colours.coast, width=_CARD_MAP_STROKE * s,
+                   joint="curve")
+    return layer.resize(size, Image.BOX)
+
+
+def _in_extent(lon, lat) -> bool:
+    """Whether a place is on the maps of the whole continent."""
+    ext = au.EXTENT
+    return ext["w"] <= lon <= ext["e"] and ext["s"] <= lat <= ext["n"]
+
+
+def _draw_inset(img, d, colours, centre, plotted, frame):
+    """The Australia locator inset, in the corner of `frame` that covers the fewest stations.
+
+    It is drawn on a layer of its own and composited at _CARD_INSET_ALPHA. The centre marker is drawn
+    afterwards, on the card, so the one mark that says WHERE stays at full strength. A survey centred
+    off the inset's map gets no inset, because there is no place on it to mark.
+
+    Args:
+        centre: The (lon, lat) the marker stands on.
+        plotted: The stations' (x, y) places on the card."""
+    from PIL import Image, ImageDraw
+    ext = au.EXTENT
+    if not _in_extent(*centre):
+        return
+    iw = _CARD_INSET_WIDTH
+    ih = round(iw * (ext["n"] - ext["s"]) / (ext["e"] - ext["w"]))
+    out, near = _CARD_INSET_OUTSET, _CARD_INSET_GAP
+    wide, high = iw + 2 * out, ih + 2 * out
+    left, top, right, bottom = frame
+    # In the order of preference, because the first of equals is taken.
+    boxes = [(x, y, x + wide, y + high) for y in (bottom - near - high, top + near)
+             for x in (right - near - wide, left + near)]
+    box = boxes[_emptiest_box(plotted, boxes)]
+    layer = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    ld.rounded_rectangle(box, radius=10, fill=colours.inset, outline=colours.line, width=2)
+
+    def place(lon, lat):
+        return (box[0] + out + (lon - ext["w"]) / (ext["e"] - ext["w"]) * iw,
+                box[1] + out + (ext["n"] - lat) / (ext["n"] - ext["s"]) * ih)
+    for ring in au.COAST:
+        ld.polygon([place(lon, lat) for lon, lat in ring], fill=colours.land, outline=colours.coast)
+    # Scaling the layer's alpha CHANNEL rather than each fill keeps the edges the shapes were drawn
+    # with instead of re-cutting them.
+    img.paste(layer, (0, 0), layer.getchannel("A").point(lambda a: round(a * _CARD_INSET_ALPHA)))
+    cx, cy = place(*centre)
+    d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=colours.heading)
+    d.ellipse([cx - 14, cy - 14, cx + 14, cy + 14], outline=colours.heading, width=2)
+
+
+def _draw_survey_panel(img, d, colours, points):
+    """The survey card's map: the country, the stations over it and the locator inset, in a frame that
+    masks the country so that none of it shows past the rounded corners."""
+    from PIL import Image, ImageDraw
+    x0, y0, x1, y1 = _CARD_PANEL
+    out = _CARD_PANEL_INSET
+    frame = (x0 - out, y0 - out, x1 + out, y1 + out)
+    project, locate = _card_footprint_fit(points)
+    country = _survey_map(colours, project, locate, frame)
+    mask = Image.new("L", country.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, country.width - 1, country.height - 1],
+                                           radius=_CARD_PANEL_RADIUS, fill=255)
+    img.paste(country, frame[:2], mask)
+    d.rounded_rectangle(frame, radius=_CARD_PANEL_RADIUS, outline=colours.line, width=2)
+    r = _dot_radius(len(points))
+    # An edge on a smaller dot would leave none of the colour inside it.
+    edge = colours.dot_edge if r >= 3 else None
+    plotted = [project(lon, lat) for lon, lat, _ty in points]
+    for (x, y), (_lon, _lat, ty) in zip(plotted, points):
+        d.ellipse([x - r, y - r, x + r, y + r], fill=_rgb(_TYPE_COL.get(ty, _TYPE_FALLBACK)),
+                  outline=edge)
+    lons, lats = [pt[0] for pt in points], [pt[1] for pt in points]
+    centre = ((min(lons) + max(lons)) / 2, (min(lats) + max(lats)) / 2)
+    _draw_inset(img, d, colours, centre, plotted, frame)
 
 
 def _og_card(path, *, colours, kind, title, subtitle, region_year, period_line, points):
-    """One 1200x630 link-preview card for a survey: its stations, an Australia locator inset and the
-    survey's key numbers."""
+    """One 1200x630 link-preview card for a survey: its stations on the country they stand in, an
+    Australia locator inset and the survey's key numbers."""
     from PIL import Image, ImageDraw
-    W, H = _CARD_SIZE
-    img = Image.new("RGB", (W, H), colours.ground)
+    img = Image.new("RGB", _CARD_SIZE, colours.ground)
     d = ImageDraw.Draw(img)
-
-    # footprint panel, right side
     if points:
-        lons = [pt[0] for pt in points]
-        lats = [pt[1] for pt in points]
-        lo0, lo1 = min(lons), max(lons)
-        la0, la1 = min(lats), max(lats)
-        px0, py0, px1, py1 = _CARD_PANEL
-        d.rounded_rectangle([px0 - _CARD_PANEL_INSET, py0 - _CARD_PANEL_INSET,
-                             px1 + _CARD_PANEL_INSET, py1 + _CARD_PANEL_INSET], radius=12,
-                            fill=colours.land, outline=colours.line, width=2)
-        pr = 4 if len(points) <= 60 else (3 if len(points) <= 200 else 2.2)
-        fit = _card_footprint_fit(points)
-        for lo, la, ty in points:
-            x, y = fit(lo, la)
-            d.ellipse([x - pr, y - pr, x + pr, y + pr], fill=_rgb(_TYPE_COL.get(ty, _TYPE_FALLBACK)))
-        # Australia locator inset, bottom-right over the panel. It is drawn on its own layer and
-        # composited at _CARD_INSET_ALPHA, because the inset sits over the footprint it is
-        # explaining and an opaque panel hides exactly the stations a reader is trying to count.
-        # The centre marker is drawn afterwards, on the card, so the one mark that says WHERE stays
-        # at full strength.
-        ext = au.EXTENT
-        iw = 190
-        ih = round(iw * (ext["n"] - ext["s"]) / (ext["e"] - ext["w"]))
-        ix, iy = W - iw - 36, H - ih - 36
-        inset = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        idr = ImageDraw.Draw(inset)
-        idr.rounded_rectangle([ix - 10, iy - 10, ix + iw + 10, iy + ih + 10], radius=10,
-                              fill=colours.inset, outline=colours.line, width=2)
-
-        def ip(lon, lat):
-            return (ix + (lon - ext["w"]) / (ext["e"] - ext["w"]) * iw,
-                    iy + (ext["n"] - lat) / (ext["n"] - ext["s"]) * ih)
-        for ring in au.COAST:
-            idr.polygon([ip(lo, la) for lo, la in ring],
-                        fill=colours.land, outline=colours.coast)
-        # The layer's own alpha channel, scaled: scaling the CHANNEL rather than each fill keeps
-        # the anti-aliased edges the shapes were drawn with instead of re-cutting them.
-        img.paste(inset, (0, 0),
-                  inset.getchannel("A").point(lambda a: round(a * _CARD_INSET_ALPHA)))
-        cx, cy = ip((lo0 + lo1) / 2, (la0 + la1) / 2)
-        d.ellipse([cx - 6, cy - 6, cx + 6, cy + 6], fill=colours.heading)
-        d.ellipse([cx - 14, cy - 14, cx + 14, cy + 14], outline=colours.heading, width=2)
-
+        _draw_survey_panel(img, d, colours, points)
     _draw_left_column(img, d, colours, kind, title,
                       ((subtitle, 29, colours.muted, 42), (region_year, 29, colours.muted, 42),
                        (period_line, 26, colours.text, 40)), _CARD_TEXT_WIDTH, 2)
@@ -585,7 +699,8 @@ def _og_collection_card(path, *, colours, kind, title, facts_line, taxonomy_line
     px0 = W - _CARD_PANEL_AIR - _CARD_PANEL_INSET - pw
     py0 = 70 + ((560 - 70) - ph) // 2
     d.rounded_rectangle([px0 - _CARD_PANEL_INSET, py0 - _CARD_PANEL_INSET,
-                         px0 + pw + _CARD_PANEL_INSET, py0 + ph + _CARD_PANEL_INSET], radius=12,
+                         px0 + pw + _CARD_PANEL_INSET, py0 + ph + _CARD_PANEL_INSET],
+                        radius=_CARD_PANEL_RADIUS,
                         fill=colours.sea, outline=colours.line, width=2)
     # The hub card's own projection, with its 8 unit pad scaled by the width ratio so the coastline
     # sits in the panel exactly as it does at the hub's width.
@@ -593,7 +708,7 @@ def _og_collection_card(path, *, colours, kind, title, facts_line, taxonomy_line
     for ring in au.COAST:
         d.polygon([(px0 + x, py0 + y) for x, y in (p(lo, la) for lo, la in ring)],
                   fill=colours.land, outline=colours.coast)
-    r = 4 if len(pts) <= 60 else (3 if len(pts) <= 200 else 2.2)
+    r = _dot_radius(len(pts))
     for lon, lat, colour in pts:
         x, y = p(lon, lat)
         d.ellipse([px0 + x - r, py0 + y - r, px0 + x + r, py0 + y + r], fill=colour)
@@ -645,7 +760,7 @@ def _og_hub_card(path, *, colours, kind, title, lines, counts_line):
     img = Image.new("RGB", (W, H), colours.ground)
     # The artwork is drawn large and resampled down: a disc this size drawn straight onto the card
     # has stepped edges, and a lattice of them reads as a screen door rather than as the artwork.
-    s = _HUB_CARD_SUPERSAMPLE
+    s = _CARD_SUPERSAMPLE
     x0, y0, x1, y1 = _HUB_CARD_BOX
     layer = Image.new("RGB", ((x1 - x0) * s, (y1 - y0) * s), colours.ground)
     ld = ImageDraw.Draw(layer)

@@ -178,9 +178,10 @@ the scale bar are `mm-note` and `mm-label` in `--muted`.
 
 Two outlines serve them, both derived from Natural Earth by `engine/extract/_au_outline_build.py`.
 Every map of the whole continent draws the schematic one (`engine/extract/_au_outline.py`, 1:50m,
-simplified): both Australia locators, the hub and collection maps, the cards and the web app's own
-maps. The station-grid zoom alone draws the fine one (`engine/extract/_au_coast_fine.py`, 1:10m,
-unsimplified). The zoom cuts that coast to its panel, simplifies it at 0.3 of a drawn unit and
+simplified): both Australia locators, the hub and collection maps, the collection and hub cards and
+the web app's own maps. Only the two maps that show one survey's stations draw the fine one
+(`engine/extract/_au_coast_fine.py`, 1:10m, unsimplified): the station-grid zoom, and the station map
+of the survey card, which is described under [What each card shows](#what-each-card-shows). The zoom cuts that coast to its panel, simplifies it at 0.3 of a drawn unit and
 draws it as lines, with no fill and no state borders. A test holds the coast of a Tasmanian survey to
 12,000 bytes of its page.
 
@@ -334,9 +335,20 @@ machine that only needs the products needs.
 ### What each card shows
 
 The survey card carries the survey's title, its station count and type, its region and years, its
-period band, a footprint panel of its stations and an Australia locator inset. The inset is
-composited at 70 per cent over the footprint it explains, so the stations it covers still show
-through it; only its centre marker, the one mark that says WHERE, is drawn at full strength. The
+period band, a map of its stations and an Australia locator inset.
+
+The station map draws the country the stations stand in: the sea, the land, the fine coastline and
+the state borders as dashes. The coast is cut to the panel, projected with the stations and simplified
+at half a pixel, then drawn at twice its size, resampled down and pasted through the panel's rounded
+frame, so nothing of it shows outside. A survey with no coast near it stands on land alone. The
+stations go on top, each in its data type's colour, with a thin `--dot-edge` outline where the dot's
+radius is 3 pixels or more. The state borders are the schematic outline's, so they are approximate at
+this scale: a station near one can be drawn on the wrong side of it.
+
+The inset sits in the corner of that map that covers the fewest stations; equal corners go to the
+bottom right, then the bottom left, the top right and the top left. It is composited at 92 per cent, so
+the stations it covers still show through it faintly; only its centre marker, the one mark that says
+WHERE, is drawn at full strength. A survey centred off the inset's map gets no inset. The
 footprint's kilometres are a number the survey PAGE carries: on a card they crowd out the period
 band a reader can actually use.
 
@@ -344,7 +356,8 @@ The footprint panel is the same box on every survey card, and the station extent
 one scale on both axes, in pixels per kilometre at the footprint's mid latitude, so a survey keeps its
 shape and a traverse arrives as a traverse rather than stretched to fill the frame;
 ten per cent of the panel kept clear on every side, so no station sits on the rule; and the whole
-extent centred on both axes. A panel fitted to its own data instead would change the card's
+extent centred on both axes. Stations with no extent at all, one of them or several in one place, are
+drawn at one pixel to the kilometre. A panel fitted to its own data instead would change the card's
 composition per survey, and an east-west traverse would collapse it to a strip against the top of
 the card with the rest of the frame left empty. What the fit optimises is the viewport and never the
 data: no station is moved, merged, thinned or dropped to make a footprint read better.
