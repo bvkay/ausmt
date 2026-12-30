@@ -5,7 +5,7 @@
 # and checks the things a real restore depends on.
 #
 # WHAT IT VERIFIES (each is a hard gate — any failure => loud message + non-zero exit):
-#   1. the snapshot's gateway.sqlite exists and is a readable file
+#   1. the snapshot's gateway.sqlite exists and can be read
 #   2. PRAGMA integrity_check == 'ok'         (the DB is not torn/corrupt — the WAL-safe copy worked)
 #   3. the uploader_keys table EXISTS         (schema v2 — a restore into a v2 gateway needs it; a v1
 #                                              DB would silently lose curator-managed keys)
@@ -34,6 +34,8 @@
 # EXIT STATUS: given a snapshot, the drill answers for that snapshot, and the status is the verdict of the
 # checks alone: the workbench restore reads nothing else. With no argument it answers for the box, so a
 # verdict that cannot be written to backups/latest-drill.json exits non-zero, a pass included.
+# A drill that cannot copy a readable snapshot into the scratch folder exits non-zero and records nothing:
+# the snapshot was not judged.
 # A drill stopped by a signal exits non-zero and records nothing: an interrupted drill is no verdict.
 
 set -eu
@@ -154,9 +156,19 @@ trap cleanup EXIT
 trap 'interrupted 129' HUP
 trap 'interrupted 130' INT
 trap 'interrupted 143' TERM
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/ausmt-drill.XXXXXX")"
+# copy_failed: end the run for a copy that could not be made. Reading the whole database settles whose
+# fault it was, because a disk can refuse a file whose permissions allow the read.
+SCRATCH_ROOT="${TMPDIR:-/tmp}"
+copy_failed() {
+  cat "$DB" >/dev/null 2>&1 || \
+    die "cannot read $DB, so this snapshot would NOT restore. Check the file's owner and mode, and the disk."
+  printf 'restore-drill: ERROR: could not copy the database into the scratch folder %s, so the snapshot was not judged and nothing was recorded. Check that the folder exists, has room and can be written.\n' \
+    "$SCRATCH_ROOT" >&2
+  exit 1
+}
+WORK="$(mktemp -d "$SCRATCH_ROOT/ausmt-drill.XXXXXX" 2>/dev/null)" || copy_failed
 SCRATCH="$WORK/gateway.sqlite"
-cp "$DB" "$SCRATCH"
+cp "$DB" "$SCRATCH" 2>/dev/null || copy_failed
 
 # Tiny sqlite helper: run a query against the scratch DB, print result. `set -e` will abort on a
 # non-zero sqlite exit unless we capture it, so callers that must inspect failure capture rc.

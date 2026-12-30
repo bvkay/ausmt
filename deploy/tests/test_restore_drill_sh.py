@@ -413,3 +413,75 @@ def test_an_older_snapshot_passes_where_the_record_cannot_be_written(tmp_path):
     finally:
         backups.chmod(0o755)
     assert r.returncode == 0, r.stderr
+
+
+# ---- a snapshot that cannot be read, against a copy that could not be made ------------------------
+
+@pytest.mark.parametrize("given", [False, True], ids=["no-argument", "given-the-latest"])
+@pytest.mark.parametrize("fault", ["no-permission", "read-error"])
+def test_a_snapshot_that_cannot_be_read_is_a_failed_drill(tmp_path, fault, given):
+    """A database nobody can read does not restore.
+
+    FAILS IF the run exits 0, prints no FAIL line naming the database, or leaves a standing pass as the
+    last word."""
+    snap = _snapshot(tmp_path, _good_db)
+    _latest(snap)
+    record = snap.parent / "latest-drill.json"
+    record.write_text('{"verdict":"pass"}', encoding="utf-8")
+    db = snap / "gateway.sqlite"
+    env = {"AUSMT_BACKUP_DIR": str(snap.parent)}
+    if fault == "no-permission":
+        db.chmod(0)
+    else:
+        # The mode allows the read and the disk refuses it: both readers fail on that file alone.
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        for tool in ("cp", "cat"):
+            (bindir / tool).write_text(
+                f'#!/bin/sh\ncase "$1" in *gateway.sqlite) exit 1 ;; esac\nexec "{shutil.which(tool)}" "$@"\n',
+                encoding="utf-8")
+            (bindir / tool).chmod(0o755)
+        env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+    try:
+        r = _run(tmp_path, snap if given else None, env_extra=env)
+    finally:
+        db.chmod(0o644)
+    assert r.returncode != 0
+    assert "FAIL" in r.stderr and str(db) in r.stderr and "read" in r.stderr, r.stderr
+    doc = json.loads(record.read_text(encoding="utf-8"))
+    assert (doc["verdict"], doc.get("snapshot")) == ("fail", snap.name), doc
+
+
+@pytest.mark.parametrize("fault", ["read-only", "missing", "full"])
+def test_a_copy_that_cannot_be_made_is_no_verdict(tmp_path, fault):
+    """The scratch folder says nothing about the snapshot.
+
+    FAILS IF the run exits 0, changes the standing record, calls the snapshot failed, says anything but
+    one line that names the scratch folder, or leaves part of a copy behind."""
+    snap = _snapshot(tmp_path, _good_db)
+    _latest(snap)
+    record = snap.parent / "latest-drill.json"
+    record.write_text("standing", encoding="utf-8")
+    scratch = tmp_path / "scratch"
+    env = {"AUSMT_BACKUP_DIR": str(snap.parent), "TMPDIR": str(scratch)}
+    if fault != "missing":
+        scratch.mkdir()
+    if fault == "read-only":
+        scratch.chmod(0o555)
+    elif fault == "full":
+        bindir = tmp_path / "bin"
+        bindir.mkdir()
+        (bindir / "cp").write_text('#!/bin/sh\nprintf part > "$2"\necho "cp: no space left" >&2\nexit 1\n',
+                                   encoding="utf-8")
+        (bindir / "cp").chmod(0o755)
+        env["PATH"] = f"{bindir}{os.pathsep}{os.environ['PATH']}"
+    try:
+        r = _run(tmp_path, None, env_extra=env)
+    finally:
+        if scratch.exists():
+            scratch.chmod(0o755)
+    assert r.returncode != 0
+    assert record.read_text(encoding="utf-8") == "standing"
+    assert len(r.stderr.splitlines()) == 1 and str(scratch) in r.stderr, r.stderr
+    assert "FAIL" not in r.stderr and "PASS" not in r.stdout, f"{r.stdout}\n{r.stderr}"
+    assert not scratch.exists() or list(scratch.iterdir()) == []

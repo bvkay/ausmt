@@ -994,12 +994,13 @@ AUSMT_BACKUP_DIR=/srv/ausmt/backups deploy/scripts/restore-drill.sh          # d
 deploy/scripts/restore-drill.sh /srv/ausmt/backups/20260708T032000Z          # or a specific snapshot
 ```
 
-**Failure criterion:** the drill **exits non-zero with a loud message** if the DB is missing, fails
-`integrity_check` (corrupt/torn snapshot), or is missing the `uploader_keys` table (a pre-v2 DB a
+**Failure criterion:** the drill **exits non-zero with a loud message** if the DB is missing, cannot be
+read, fails `integrity_check` (corrupt/torn snapshot), or is missing the `uploader_keys` table (a pre-v2 DB a
 restore would lose curator keys from). A zero exit + a sane eyeball report is the only "PASS". The drill
 writes its verdict to `backups/latest-drill.json`, the only thing the alert reads. The record is about the
 snapshot that `latest` names: a drill of any other snapshot prints its verdict and leaves the record
-alone. A drill stopped by a signal exits non-zero, and records nothing.
+alone. Two runs exit non-zero and record nothing, because the snapshot was not judged: one stopped by a
+signal, and one that cannot copy the DB into its scratch folder (`$TMPDIR`, else `/tmp`).
 
 When the drill cannot write the record it says so. The exit status then depends on how you ran it:
 
