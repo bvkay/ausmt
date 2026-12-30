@@ -453,17 +453,16 @@ The address, the kind label and the first part of the wordmark are set in Inter 
 generated card's type is in Pillow's bundled face, which ships with the library and so cannot go
 missing.
 
-The engine ships its own copy of everything it draws with, beside the emitter and pinned against the
-portal's copy in tests: `engine/extract/_auscope_lockup.png` against the crop of
-`portal/vendor/auscope-ncris-colour.png` described above, and `engine/extract/_inter_bold.ttf` against
-`portal/tools/brand_font/Inter-Bold.ttf`, whose Open Font Licence ships beside it. The lockup's pin
-compares DECODED pixels, because a re-encoded crop's bytes move between Pillow builds while its
-picture does not; the font's is a byte pin on a file nothing re-encodes. The engine image carries
-no portal tree, so an emitter that reached across to the portal would draw an unsigned card in
-exactly the environment that serves the corpus. Both, and the font's licence, are listed under
-`[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the engine
-editable everywhere it runs, so the list declares the intent rather than repairing a live break, but
-a card asset added beside the emitter belongs on it.
+The engine ships everything it draws with beside the emitter. `engine/extract/_auscope_lockup.png` is
+pinned against the crop of `portal/vendor/auscope-ncris-colour.png` described above, by DECODED pixels,
+because a re-encoded crop's bytes move between Pillow builds while its picture does not.
+`engine/extract/_inter_bold.ttf` is the only copy in the repository; its source, digest and licence are
+recorded in `engine/extract/_inter_bold_PROVENANCE.md`, and a test holds the record to the bytes. The
+engine image carries no portal tree, so an emitter that reached across to the portal would draw an
+unsigned card in exactly the environment that serves the corpus. Both, and the font's licence, are
+listed under `[tool.setuptools.package-data]` in `engine/pyproject.toml`: the repository installs the
+engine editable everywhere it runs, so the list declares the intent rather than repairing a live
+break, but a card asset added beside the emitter belongs on it.
 
 ### The home card
 

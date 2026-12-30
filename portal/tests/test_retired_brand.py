@@ -20,12 +20,13 @@ RETIRED_FILES = (
     "portal/vendor/social-card-source.png",
     "portal/tools/gen_brand.py",
     "portal/tools/gen_social_card.py",
+    "portal/tools/brand_font",
     "contract/brand.json",
     "engine/extract/_ausmt_mark.png",
 )
 # Each of those by the spelling a link, an image or an import of it needs.
 RETIRED_NAMES = ("brand.html", "vendor/brand", "social-card", "brand.json", "gen_brand", "ausmt-mark",
-                 "ausmt-logo", "ausmt-icon")
+                 "ausmt-logo", "ausmt-icon", "brand_font")
 
 
 def test_the_old_brand_is_gone_and_no_page_names_it():

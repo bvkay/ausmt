@@ -167,8 +167,8 @@ _AUSCOPE_CROP_X = 1200
 
 # The assets the cards draw with. They ship BESIDE this module rather than being read from
 # portal/vendor/, because the engine image carries no portal tree: an emitter that reached across to
-# the portal would draw an unsigned card in exactly the environment that serves the corpus. Each is
-# pinned against the portal's own copy, so there is still one asset behind each of them.
+# the portal would draw an unsigned card in exactly the environment that serves the corpus. The
+# lockup is pinned against the portal's file, and the face against its provenance note beside it.
 _CARD_LOCKUP = Path(__file__).resolve().parent / "_auscope_lockup.png"
 _CARD_ADDRESS_FACE = Path(__file__).resolve().parent / "_inter_bold.ttf"
 

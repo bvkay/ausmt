@@ -396,26 +396,29 @@ def test_the_engine_carries_the_auscope_lockup_the_portal_serves():
         "the shipped lockup must be the AuScope crop of the portal's lockup, pixel for pixel"
 
 
-@pytest.mark.parametrize("engine_name, portal_rel", [
-    ("_inter_bold.ttf", "portal/tools/brand_font/Inter-Bold.ttf"),
-    ("_inter_bold_OFL.txt", "portal/tools/brand_font/OFL.txt"),
-])
-def test_the_engine_carries_the_portals_own_card_assets(engine_name, portal_rel):
-    """Everything the cards draw with ships beside the emitter, and every copy is the portal's file
-    byte for byte. FAILS IF the two ever differ: the address face would then
-    render one way on the portal's own surfaces and another on the cards the corpus serves.
+def test_the_bundled_face_is_the_one_its_provenance_note_records():
+    """The face, the licence text and the note ship beside the emitter, and the note's table describes
+    the bytes beside it. FAILS IF the face or the licence is swapped without a new record, the record
+    is edited without a new file, or one of the three goes missing.
 
-    The licence text is on this list because it is not documentation. Inter is Open Font Licence,
-    the engine image is a separate distribution from the portal, and a copy of the face shipped
-    without its licence is a licence breach rather than an untidy tree."""
-    engine_copy = REPO / "extract" / engine_name
-    portal_copy = REPO.parent / portal_rel
-    assert engine_copy.is_file(), f"the emitter must ship {engine_name}"
-    if not portal_copy.is_file():
-        pytest.skip("engine image build: portal tree not shipped "
-                    "(designed topology; the vendored face is pinned from the checkout workflows)")
-    assert engine_copy.read_bytes() == portal_copy.read_bytes(), \
-        f"{engine_name} and {portal_rel} must be one asset, byte for byte"
+    The licence text is held because it is not documentation. Inter is Open Font Licence, and a copy
+    of the face shipped without its licence is a licence breach rather than an untidy tree."""
+    here = REPO / "extract"
+    face, licence = here / "_inter_bold.ttf", here / "_inter_bold_OFL.txt"
+    note = (here / "_inter_bold_PROVENANCE.md").read_text(encoding="utf-8")
+
+    def recorded(label):
+        row = re.search(rf"^\|\s*{label}\s*\|\s*(.*?)\s*\|$", note, flags=re.M)
+        assert row, f"the provenance table must carry a {label!r} row"
+        return row.group(1)
+
+    assert "https://github.com/rsms/inter" in recorded("Project")
+    assert face.name in recorded("Bundled file")
+    assert licence.name in recorded("Licence file")
+    assert f"`{hashlib.sha256(face.read_bytes()).hexdigest()}`" in recorded("Bundled sha256")
+    assert f"`{hashlib.sha256(licence.read_bytes()).hexdigest()}`" in recorded("Licence file")
+    assert recorded("Bundled size") == f"{face.stat().st_size:,} bytes"
+    assert "SIL Open Font License, Version 1.1" in licence.read_text(encoding="utf-8")
 
 
 def test_every_card_names_the_kind_of_thing_it_previews(drawn):
