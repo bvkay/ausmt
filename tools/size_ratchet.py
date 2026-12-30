@@ -114,7 +114,10 @@ def measure_python(text) -> tuple:
             else:
                 visit(child, prefix)
 
-    visit(tree, "")
+    try:
+        visit(tree, "")
+    except RecursionError as err:
+        raise Unmeasurable(str(err)) from err
     return len(code), functions
 
 

@@ -130,6 +130,11 @@ class TheRule(SizeRatchetCase):
         self.put("a.py", function(120, "one") + function(101, "two"))
         self.assert_update_refused("a.py::two", "measured 101")
 
+    def test_a_listed_item_still_in_the_tree_makes_no_room_for_a_new_one(self):
+        self.put("a.py", function(120, "old") + function(101, "new"))
+        self.list_items("func 120 a.py::old")
+        self.assert_update_refused("a.py::new", "measured 101")
+
     def test_a_file_that_has_gone_does_not_make_room_for_a_function(self):
         self.put("a.py", function(101))
         self.list_items("file 1600 old.js")
@@ -276,6 +281,10 @@ class WhatIsRead(SizeRatchetCase):
         self.assert_run(2, says=["a.py", "line 1"])
         self.assert_run(2, "--update")
         self.assertEqual(self.listed(), ["func 120 a.py::work"])
+
+    def test_an_expression_too_deep_to_read_exits_2(self):
+        self.put("a.py", "x = 1" + "+1" * 1100 + "\n")
+        self.assert_run(2, says=["a.py: cannot be measured"])
 
     def test_a_file_that_is_not_text_exits_2(self):
         self.put("a.js", "")
