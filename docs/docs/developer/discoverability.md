@@ -176,6 +176,14 @@ colour of their own beyond the data. The panel is a `<rect class="mm-panel mm-ru
 `--coast-line`), the state borders and the zoom's coastline are `mm-line`, and the locator ring and
 the scale bar are `mm-note` and `mm-label` in `--muted`.
 
+Two outlines serve them, both derived from Natural Earth by `engine/extract/_au_outline_build.py`.
+Every map of the whole continent draws the schematic one (`engine/extract/_au_outline.py`, 1:50m,
+simplified): both Australia locators, the hub and collection maps, the cards and the web app's own
+maps. The station-grid zoom alone draws the fine one (`engine/extract/_au_coast_fine.py`, 1:10m,
+unsimplified). The zoom cuts that coast to its panel, simplifies it at 0.3 of a drawn unit and
+draws it as lines, with no fill and no state borders. A test holds the coast of a Tasmanian survey to
+12,000 bytes of its page.
+
 The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
 the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
 Away from it the east to west scale drifts: the error is at most 9 per cent, largest at the bottom

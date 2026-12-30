@@ -1693,10 +1693,10 @@ def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
     def ring(east_km, north_km=0.0):
         """A small triangle whose nearest corner to the footprint is this far from its middle."""
         lon, lat = mid_lon + east_km / kx, -30.0 + north_km / ky
-        return ((lon, lat), (lon + 900 / kx, lat), (lon + 900 / kx, lat + 1 / ky))
+        return ((lon, lat), (lon + 900 / kx, lat), (lon + 900 / kx, lat + 1 / ky), (lon, lat))
 
     def drawn(*rings):
-        monkeypatch.setattr(pages.au, "COAST", rings)
+        monkeypatch.setattr(pages.fine, "COAST_FINE", rings)
         return '<polyline class="mm-line"' in pages._footprint_svg(points)
     # 115 units either side at 1.41 units a kilometre is 81.6 km.
     assert drawn(ring(80)), "a coast the panel shows is drawn"
@@ -1707,35 +1707,82 @@ def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
 
 
 @pytest.mark.parametrize("ring, runs", [
-    ([(-300, 0), (0, 0), (-300, 400)], [[0, 1, 2]]),
-    ([(-300, 0), (300, 10), (0, 600)], [[0, 1]]),
-    ([(50, -300), (50, 300), (600, 0)], [[0, 1]]),
-    ([(0, 180), (135, 0), (400, 400)], [[0, 1]]),
+    ([(-300, 0), (0, 0), (-300, 400)], [[(-81.6, 0), (0, 0), (-81.4, 108.5)]]),
+    ([(-300, 0), (300, 10), (0, 600)], [[(-81.6, 3.6), (81.6, 6.4)]]),
+    ([(50, -300), (50, 300), (600, 0)], [[(50, -118.4), (50, 108.5)]]),
+    ([(0, 180), (135, 0), (400, 400)], [[(53.6, 108.5), (81.6, 71.2)]]),
     ([(0, 300), (200, 0), (400, 400)], []),
     ([(100, -300), (100, 300), (600, 0)], []),
     ([(300, 0), (100, 0), (300, 400)], []),
 ], ids=["an end inside", "straight across", "along a meridian", "across a corner",
         "past a corner", "beside the window", "stopping short"])
-def test_the_zoom_draws_each_coast_segment_with_any_part_in_the_window(monkeypatch, ring, runs):
-    """A segment is drawn whole when any part of it is in the window, and not when it misses.
+def test_the_zoom_draws_each_part_of_the_coast_in_the_window_and_cuts_it_there(monkeypatch, ring, runs):
+    """The coast is drawn from edge to edge of the window, and nothing of it is written beyond.
 
     The rings are in km east and north of the middle of a 10 km by 200 km footprint, whose window
-    reaches 81.6 km east and west, 108.5 km north and 118.4 km south. `runs` gives the corners each
+    reaches 81.6 km east and west, 108.5 km north and 118.4 km south. `runs` gives the places each
     drawn line joins. The first ring enters by its first segment and leaves by its second."""
     pages = _pages_module()
     kx, ky = _km_per_degree(-30.0)
     mid_lon = 137 + 5 / kx
-    monkeypatch.setattr(pages.au, "COAST", (
-        [(mid_lon + east / kx, -30.0 + north / ky) for east, north in ring],))
-    svg = pages._footprint_svg(_footprint_km(10, 200))
-    drawn = [[tuple(map(float, pt.split(","))) for pt in line.split()]
-             for line in re.findall(r'<polyline class="mm-line" points="([^"]*)"', svg)]
+    monkeypatch.setattr(pages.fine, "COAST_FINE", (
+        [(mid_lon + east / kx, -30.0 + north / ky) for east, north in ring + ring[:1]],))
+    drawn = _zoom_coast_lines(pages._footprint_svg(_footprint_km(10, 200)))
     scale = 282 / 200
     assert [len(line) for line in drawn] == [len(run) for run in runs]
     for line, run in zip(drawn, runs):
-        for (x, y), corner in zip(line, run):
-            east, north = ring[corner]
-            assert (x, y) == pytest.approx((115 + east * scale, 153 - north * scale), abs=0.06)
+        for (x, y), (east, north) in zip(line, run):
+            assert (x, y) == pytest.approx((115 + east * scale, 153 - north * scale), abs=0.15)
+            assert 0 <= x <= 230 and 0 <= y <= 320
+
+
+def _zoom_coast_lines(svg):
+    """The zoom's coast, as one list of drawn places for each line."""
+    return [[tuple(map(float, pt.split(","))) for pt in line.split()]
+            for line in re.findall(r'<polyline class="mm-line" points="([^"]*)"', svg)]
+
+
+def test_the_zoom_coast_is_simplified_to_what_the_panel_can_show(monkeypatch):
+    """Detail under 0.3 of a drawn unit is dropped and detail over it is kept, and an islet too
+    small to show leaves no mark."""
+    pages = _pages_module()
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon, scale = 137 + 5 / kx, 282 / 200
+
+    def ring(*units):
+        """A closed ring given in drawn units from the middle of the footprint."""
+        pts = [(mid_lon + x / scale / kx, -30.0 + y / scale / ky) for x, y in units]
+        return [*pts, pts[0]]
+
+    def drawn(*rings):
+        monkeypatch.setattr(pages.fine, "COAST_FINE", rings)
+        return [len(line) for line in _zoom_coast_lines(pages._footprint_svg(_footprint_km(10, 200)))]
+    # The coast runs east along the middle of the panel, with a headland half way.
+    for headland, points in ((0.25, 2), (0.35, 5)):
+        assert drawn(ring((-900, 0), (-5, 0), (0, headland), (5, 0), (900, 0), (0, 900))) == [points], headland
+    assert drawn(ring((20, 20), (20.1, 20), (20.1, 20.1))) == []
+    assert drawn(ring((20, 20), (30, 20), (30, 30))) == [4]
+
+
+# Two stations in opposite corners of Tasmania, so the panel holds the whole of its coast.
+_TASMANIA = [(144.7, -40.7, "LPMT"), (148.3, -43.6, "LPMT")]
+
+
+def test_the_zoom_of_a_tasmanian_survey_draws_the_island_within_a_byte_ceiling():
+    """A survey page may spend 12,000 bytes on its coast, on the footprint that asks for the most
+    of it.
+
+    FAILS IF the coast stops being simplified to the panel, or if the zoom goes back to an outline
+    too coarse to carry Tasmania's bays."""
+    svg = _pages_module()._footprint_svg(_TASMANIA)
+    coast = "".join(re.findall(r'<polyline class="mm-line"[^>]*/>', svg))
+    assert 4000 < len(coast.encode("utf-8")) <= 12000, len(coast)
+    assert max(map(len, _zoom_coast_lines(svg))) > 200, "the main island is one line"
+
+
+def test_the_zoom_is_the_same_bytes_every_time():
+    pages = _pages_module()
+    assert pages._footprint_svg(_TASMANIA) == pages._footprint_svg(list(_TASMANIA))
 
 
 def test_the_stated_east_to_west_error_covers_every_footprint_the_zoom_draws():

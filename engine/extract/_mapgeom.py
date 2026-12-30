@@ -39,8 +39,8 @@ def _zoom_fit(points, width):
     """Fit the stations to the zoom panel at one scale in both directions.
 
     Returns:
-        The panel height, the drawn units per kilometre, a (lon, lat) -> (x, y) projection, and the
-        (west, east, south, north) window of degrees the whole panel shows."""
+        The panel height, the drawn units per kilometre, an unrounded (lon, lat) -> (x, y)
+        projection, and the (west, east, south, north) window of degrees the whole panel shows."""
     lons = [pt[0] for pt in points]
     lats = [pt[1] for pt in points]
     mid_lon, mid_lat = (min(lons) + max(lons)) / 2, (min(lats) + max(lats)) / 2
@@ -56,7 +56,7 @@ def _zoom_fit(points, width):
     cx, cy = width / 2, (_ZOOM_TOP + height - _ZOOM_BOTTOM) / 2
 
     def project(lon, lat):
-        return round(cx + (lon - mid_lon) * sx, 1), round(cy + (mid_lat - lat) * sy, 1)
+        return cx + (lon - mid_lon) * sx, cy + (mid_lat - lat) * sy
     window = (mid_lon - cx / sx, mid_lon + (width - cx) / sx,
               mid_lat - (height - cy) / sy, mid_lat + cy / sy)
     return height, units_per_km, project, window
@@ -84,11 +84,6 @@ def _share_inside(a, b, window):
         enter, leave = sorted(((low - at) / step, (high - at) / step))
         start, end = max(start, enter), min(end, leave)
     return (start, end) if start <= end else None
-
-
-def _segment_meets_window(a, b, window) -> bool:
-    """Whether any part of the straight segment from `a` to `b` lies in the window, edges included."""
-    return _share_inside(a, b, window) is not None
 
 
 def _clip_line(points, window) -> list:

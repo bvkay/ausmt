@@ -12,7 +12,8 @@ block escapes "</" so document text can never close the script element.
 
 Survey pages carry the full design of record: a "Cite this survey" disclosure (surname-plus-initial
 authors, source-led locator), location minimap on the shared schematic outline (_au_outline, the
-same geometry the portal's collections view draws), footprint zoom for compact surveys, stat tiles,
+same geometry the portal's collections view draws), footprint zoom for compact surveys against the
+fine coastline (_au_coast_fine, which nothing that shows the whole continent reads), stat tiles,
 per-level download panels with manifest sizes and checksums, grouped contributors, publications,
 and the five-column station table (station, lat, lon, T max, time series) whose rows link to the
 station pages that carry the deployment and instrument metadata. Time-series panels and cells
@@ -41,12 +42,13 @@ import math
 import re
 from urllib.parse import quote
 
+import _au_coast_fine as fine
 import _au_outline as au
 import _stationcheck as stcheck
 from _cards import (_HUB_CARD_LINES, _HUB_CARDS, _og_available, _og_card, _og_collection_card,
                     _og_hub_card)
 from _contract import LICENSES  # sibling-import house pattern; the licence instrument is single-sourced
-from _mapgeom import _ZOOM_PAD, _proj, _segment_meets_window, _zoom_fit
+from _mapgeom import _ZOOM_PAD, _clip_line, _proj, _simplify_line, _zoom_fit
 from _mapstyle import _COLL_INDEX_MAP_WIDTH, _TYPE_COL, _TYPE_FALLBACK, _member_colours
 
 _LICENSE_URLS = {
@@ -462,28 +464,34 @@ def _minimap_svg(points, *, width=230, compact=False, colours=None, labelled=Fal
 # The lengths the station-grid zoom's scale bar may take, in km.
 _ZOOM_BAR_STEPS_KM = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
+# The tolerance the zoom's coast is simplified at, in SVG user units. The panel renders at under three
+# CSS pixels a unit, so the drawn line stays within one pixel of the coast it stands for.
+_ZOOM_COAST_TOLERANCE = 0.3
+
+
+def _drawn(x, y):
+    """A place on the zoom panel at the one decimal the svg carries. Adding zero turns -0.0 to 0.0."""
+    return round(x, 1) + 0.0, round(y, 1) + 0.0
+
+
 def _zoom_coast(project, window) -> str:
-    """The shared outline where it crosses the zoom panel, so a coastal survey's stations sit
-    against land. A segment with any part inside the window is drawn whole and the viewBox clips
-    it; a panel whose window holds no coast draws nothing."""
-    parts = []
-    for ring in au.COAST:
-        closed = list(ring) + [ring[0]]
-        run = []
-        for a, b in zip(closed, closed[1:]):
-            if _segment_meets_window(a, b, window):
-                if not run:
-                    run.append(a)
-                run.append(b)
-            elif run:
-                parts.append(run)
-                run = []
-        if run:
-            parts.append(run)
+    """The fine coastline where it crosses the zoom panel, so a coastal survey's stations sit
+    against land. Every part of it inside the window is drawn, cut at the window's edge and
+    simplified to what the panel can show; a panel whose window holds no coast draws nothing."""
+    lines = []
+    for ring in fine.COAST_FINE:
+        for part in _clip_line(ring, window):
+            line = []
+            for place in _simplify_line([project(*pt) for pt in part], _ZOOM_COAST_TOLERANCE):
+                at = _drawn(*place)
+                if not line or at != line[-1]:
+                    line.append(at)
+            # An islet smaller than the tolerance comes down to one place, which has no line.
+            if len(line) > 1:
+                lines.append(line)
     return "".join(
-        '<polyline class="mm-line" points="'
-        + " ".join(f"{x},{y}" for x, y in (project(lo, la) for lo, la in part))
-        + '" stroke-width="1.2"/>' for part in parts)
+        '<polyline class="mm-line" points="' + " ".join(f"{x},{y}" for x, y in line)
+        + '" stroke-width="1.2"/>' for line in lines)
 
 
 def _zoom_bar(units_per_km, width, height) -> str:
@@ -524,7 +532,7 @@ def _footprint_svg(points, *, width=230) -> str:
     height, units_per_km, project, window = _zoom_fit(points, width)
     dots = "".join(
         f'<circle cx="{x}" cy="{y}" r="2.1" fill="{_TYPE_COL.get(kind, _TYPE_FALLBACK)}"/>'
-        for (x, y), kind in ((project(pt[0], pt[1]), pt[2]) for pt in points))
+        for (x, y), kind in ((_drawn(*project(pt[0], pt[1])), pt[2]) for pt in points))
     return (f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Station grid detail">'
             f'{_map_panel(width, height)}{_zoom_coast(project, window)}'
             f'<g class="mm-dots">{dots}</g>{_zoom_bar(units_per_km, width, height)}</svg>')
