@@ -176,10 +176,14 @@ colour of their own beyond the data. The panel is a `<rect class="mm-panel mm-ru
 `--coast-line`), the state borders and the zoom's coastline are `mm-line`, and the locator ring and
 the scale bar are `mm-note` and `mm-label` in `--muted`.
 
-The scale bar on the station-grid zoom measures east to west distance at the survey's mid latitude,
-at the same horizontal scale as the dots. It does not measure north to south distance, because the
-panel is fitted to the bounding box in degrees and its height is clamped. A survey too narrow for a
-1 km bar and its label to fit in the panel, about 1 km from east to west, carries no bar.
+The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
+the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
+Away from it the east to west scale drifts: on a panel of the greatest height the error is at most
+7.8 per cent, at the bottom edge of a survey that spans 8 degrees of latitude down to 44 degrees
+south. The panel is 230 units wide and as tall as the survey needs, from 90 to 320 units, and the
+survey is centred in it. The bar and its label sit on a backing in a bottom band that holds no
+station. A survey too small for a 1 km bar and its label to fit in the panel, under about 1 km east to
+west and 1.6 km north to south, carries no bar.
 
 Station marks keep their literal fills, because the ramp is a data encoding and not chrome: LPMT
 `#3F88C8`, BBMT `#FFC14F`, AMT `#9FCB5A` and GDS `#CE348A` (`_TYPE_COL`, byte for byte the portal's
