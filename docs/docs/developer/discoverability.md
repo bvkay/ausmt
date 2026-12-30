@@ -178,12 +178,13 @@ the scale bar are `mm-note` and `mm-label` in `--muted`.
 
 Two outlines serve them, both derived from Natural Earth by `engine/extract/_au_outline_build.py`.
 Every map of the whole continent draws the schematic one (`engine/extract/_au_outline.py`, 1:50m,
-simplified): both Australia locators, the hub and collection maps, the collection, hub and home cards and
-the web app's own maps. Only the two maps that show one survey's stations draw the fine one
-(`engine/extract/_au_coast_fine.py`, 1:10m, unsimplified): the station-grid zoom, and the station map
-of the survey card, which is described under [What each card shows](#what-each-card-shows). The zoom cuts that coast to its panel, simplifies it at 0.3 of a drawn unit and
-draws it as lines, with no fill and no state borders. A test holds the coast of a Tasmanian survey to
-12,000 bytes of its page.
+simplified): both Australia locators, the hub and collection maps, the collection, hub and home
+cards and the web app's own maps. Only the two maps that show one survey's stations draw the fine
+one (`engine/extract/_au_coast_fine.py`, 1:10m, unsimplified): the station-grid zoom, and the
+station map of the survey card, which is described under
+[What each card shows](#what-each-card-shows). The zoom cuts that coast to its panel, simplifies it
+at 0.3 of a drawn unit and draws it as lines, with no fill and no state borders. A test holds the
+coast of a Tasmanian survey to 12,000 bytes of its page.
 
 The station-grid zoom has one scale in both directions, so a survey keeps its shape and a kilometre is
 the same length east to west and north to south. The scale bar is exact at the survey's mid latitude.
@@ -211,12 +212,22 @@ stops the import. No card states a page colour of its own.
 
 ### Deploy order
 
-`/vendor/*` and `/src/*` are served from the portal image and the pages tree from the data volume,
-so the two can be a deploy apart. A pages tree that names a file the running image does not serve
-shows alt text in place of its images, so the portal image goes out first;
-`/vendor/auscope/auscope-mark.svg` (every header's mark and the collection map's corner mark) and
-`/vendor/auscope-ncris-colour.png` (every footer's lock-up) each answering 200 is the check before
-the pages tree is swapped.
+The portal image serves `/vendor/*`, `/src/*` and the static portal pages; the data volume serves
+the pages tree and the rest of the data build. The two are deployed apart, so one rule gives the
+order: whichever side names a file goes out after the side that serves it.
+
+- **The pages tree names a portal file: the portal image goes out first.** A pages tree that names a
+  `/vendor/*` or `/src/*` file the running image does not serve shows alt text in place of its
+  images. `/vendor/auscope/auscope-mark.svg` (every header's mark and the collection map's corner
+  mark) and `/vendor/auscope-ncris-colour.png` (every footer's lock-up) each answering 200 is the
+  check before the pages tree is swapped.
+- **The portal image names a file the build writes: a build that holds the file is published
+  first.** The static portal pages name `/data/pages/og/home.png`, and the image redirects
+  `/vendor/social-card.png` to it, so a build that holds the home card is published before an image
+  whose pages name it. `/data/pages/og/home.png` answering 200 is the check before the image is
+  deployed.
+- **A change needs both directions at once: it goes out as two releases**, each in the order its own
+  files need.
 
 ## Structured data, by page kind
 
@@ -466,22 +477,23 @@ break, but a card asset added beside the emitter belongs on it.
 
 ### The home card
 
-The home card previews the site itself, for the portal's own pages and for every page of the build that
-has no card of its own. Its column is the wordmark set large, the site's tagline on the lines the
-surveys hub card declares, three lines saying what the site is for (`_HOME_CARD_LINES`), the address and
-the AuScope lockup. It has no kind label and no counts. Beside it is the hub cards' map, drawn by the same
-function in a larger box, so the picture follows the catalogue. The column's width is declared, and it
-ends before the west edge of the map's extent, which is where the map can first carry ink.
+The home card previews the site itself, for the portal's own pages and for every page of the build
+that has no card of its own. Its column is the wordmark set large, the site's tagline on the lines
+the surveys hub card declares, three lines saying what the site is for (`_HOME_CARD_LINES`), the
+address and the AuScope lockup. It has no kind label and no counts. Beside it is the hub cards' map,
+drawn by the same function in a larger box, so the picture follows the catalogue. The column's width
+is declared, and it ends before the west edge of the map's extent, which is where the map can first
+carry ink.
 
 The build draws it after the last survey page, because it needs every survey's stations, and before the
 station and collection pages, because they may name it.
 
-Links already shared, and pages still in a cache, name `/vendor/social-card.png` as the site's preview
-image. No file is served there, so both box listeners answer it with a 301 to
+Links already shared, and pages still in a cache, name `/vendor/social-card.png` as the site's
+preview image. No file is served there, so both box listeners answer it with a 301 to
 `/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). The portal image and the data build are
-deployed apart: until a build that holds the home card is published, both addresses end at a 404, and a
-shared link shows its title and description with no picture. Publish such a build before the portal
-image.
+deployed apart: until a build that holds the home card is published, both addresses end at a 404,
+and a shared link shows its title and description with no picture. [Deploy order](#deploy-order)
+says which of the two goes out first.
 
 ## Static portal pages
 
