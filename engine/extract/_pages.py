@@ -539,20 +539,37 @@ def _zoom_fit(points, width):
     return height, units_per_km, project, window
 
 
+def _segment_meets_window(a, b, window) -> bool:
+    """Whether any part of the straight segment from `a` to `b` lies in the window, edges included.
+
+    The Liang-Barsky test: each edge of the window narrows the share of the segment that can be
+    inside, and the segment misses when nothing is left.
+
+    Args:
+        a, b: The ends, as (lon, lat).
+        window: (west, east, south, north)."""
+    west, east, south, north = window
+    start, end = 0.0, 1.0
+    for at, step, low, high in ((a[0], b[0] - a[0], west, east), (a[1], b[1] - a[1], south, north)):
+        if step == 0:
+            if not low <= at <= high:
+                return False
+            continue
+        enter, leave = sorted(((low - at) / step, (high - at) / step))
+        start, end = max(start, enter), min(end, leave)
+    return start <= end
+
+
 def _zoom_coast(project, window) -> str:
     """The shared outline where it crosses the zoom panel, so a coastal survey's stations sit
-    against land. A segment is kept when either end is inside the window; an inland panel draws
-    nothing."""
-    west, east, south, north = window
-
-    def inside(lon, lat):
-        return west <= lon <= east and south <= lat <= north
+    against land. A segment with any part inside the window is drawn whole and the viewBox clips
+    it; a panel whose window holds no coast draws nothing."""
     parts = []
     for ring in au.COAST:
         closed = list(ring) + [ring[0]]
         run = []
         for a, b in zip(closed, closed[1:]):
-            if inside(*a) or inside(*b):
+            if _segment_meets_window(a, b, window):
                 if not run:
                     run.append(a)
                 run.append(b)

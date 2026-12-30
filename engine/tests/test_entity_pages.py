@@ -1659,7 +1659,7 @@ def test_the_zoom_bar_and_label_sit_on_a_backing_rectangle():
 
 
 def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
-    """A coast segment is drawn when an end is inside the panel, at the panel's own scale.
+    """The window a coast is tested against is the whole panel, at the panel's own scale.
 
     The footprint is 10 km by 200 km, so the panel shows about 75 km of country either side of it."""
     pages = _pages_module()
@@ -1681,6 +1681,38 @@ def test_the_zoom_draws_the_coastline_of_the_window_it_shows(monkeypatch):
     # 153 units above the footprint's middle is 108.5 km, and 167 units below it is 118.4 km.
     assert drawn(ring(0, 107)) and not drawn(ring(0, 110))
     assert drawn(ring(0, -117)) and not drawn(ring(0, -120))
+
+
+@pytest.mark.parametrize("ring, runs", [
+    ([(-300, 0), (0, 0), (-300, 400)], [[0, 1, 2]]),
+    ([(-300, 0), (300, 10), (0, 600)], [[0, 1]]),
+    ([(50, -300), (50, 300), (600, 0)], [[0, 1]]),
+    ([(0, 180), (135, 0), (400, 400)], [[0, 1]]),
+    ([(0, 300), (200, 0), (400, 400)], []),
+    ([(100, -300), (100, 300), (600, 0)], []),
+    ([(300, 0), (100, 0), (300, 400)], []),
+], ids=["an end inside", "straight across", "along a meridian", "across a corner",
+        "past a corner", "beside the window", "stopping short"])
+def test_the_zoom_draws_each_coast_segment_with_any_part_in_the_window(monkeypatch, ring, runs):
+    """A segment is drawn whole when any part of it is in the window, and not when it misses.
+
+    The rings are in km east and north of the middle of a 10 km by 200 km footprint, whose window
+    reaches 81.6 km east and west, 108.5 km north and 118.4 km south. `runs` gives the corners each
+    drawn line joins. The first ring enters by its first segment and leaves by its second."""
+    pages = _pages_module()
+    kx, ky = _km_per_degree(-30.0)
+    mid_lon = 137 + 5 / kx
+    monkeypatch.setattr(pages.au, "COAST", (
+        [(mid_lon + east / kx, -30.0 + north / ky) for east, north in ring],))
+    svg = pages._footprint_svg(_footprint_km(10, 200))
+    drawn = [[tuple(map(float, pt.split(","))) for pt in line.split()]
+             for line in re.findall(r'<polyline class="mm-line" points="([^"]*)"', svg)]
+    scale = 282 / 200
+    assert [len(line) for line in drawn] == [len(run) for run in runs]
+    for line, run in zip(drawn, runs):
+        for (x, y), corner in zip(line, run):
+            east, north = ring[corner]
+            assert (x, y) == pytest.approx((115 + east * scale, 153 - north * scale), abs=0.06)
 
 
 def test_the_tallest_zoom_keeps_its_east_to_west_error_under_eight_per_cent():
