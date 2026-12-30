@@ -86,9 +86,7 @@ def _strip_comments(text: str) -> str:
         # Inline comment: first ' #' (space-hash) outside the unlikely event of a quoted '#'.
         # This compose file never quotes a '#', so a plain find is faithful.
         idx = line.find(" #")
-        if idx != -1:
-            line = line[:idx]
-        out_lines.append(line)
+        out_lines.append(line if idx == -1 else line[:idx])
     return "\n".join(out_lines)
 
 

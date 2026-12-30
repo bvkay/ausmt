@@ -3329,7 +3329,7 @@ def test_an_other_processing_value_that_is_not_a_list_carries_no_sets():
     for value in (7, True, row, _SET_URL, None):
         try:
             outcome[repr(value)] = AGG.build_reverse_map(dict(plain, other_processing=value)) == base
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- a raise of any type is the outcome the assertion prints
             outcome[repr(value)] = type(exc).__name__
     assert outcome == {repr(v): True for v in (7, True, row, _SET_URL, None)}
 
