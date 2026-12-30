@@ -297,21 +297,25 @@ def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_gro
     assert list(scratch.iterdir()) == [], "the copy of the database was left behind"
 
 
-# ---- a verdict that reaches no record is not a pass ----------------------------------------------
+# ---- a verdict that cannot reach the record --------------------------------------------------------
 
-@pytest.mark.parametrize("maker", [_good_db, _corrupt_db], ids=["good", "corrupt"])
+@pytest.mark.parametrize("given", [False, True], ids=["no-argument", "given-the-latest"])
+@pytest.mark.parametrize("maker,sound", [(_good_db, True), (_corrupt_db, False)], ids=["good", "corrupt"])
 @pytest.mark.parametrize("obstacle", ["read-only-folder", "failing-mv"])
-def test_a_verdict_that_cannot_be_recorded_is_not_success(tmp_path, maker, obstacle):
-    """The alert reads the record and nothing else, so an unrecorded pass proves nothing to it.
+def test_a_record_that_cannot_be_written_fails_only_the_drill_of_the_box(tmp_path, maker, sound,
+                                                                         obstacle, given):
+    """With no argument the drill answers for the box, through a record the alert reads. Given a
+    snapshot it answers for that snapshot, to a caller that reads the exit status.
 
-    FAILS IF the run exits 0 or prints PASS, does not name the record it could not write, changes the
-    standing record, or leaves a partial one beside it."""
+    FAILS IF the drill of the box exits 0 or prints PASS, a drill given a snapshot exits by anything
+    but the verdict of the checks, or either one does not name the record it could not write, changes
+    the standing record, or leaves a partial one beside it."""
     snap = _snapshot(tmp_path, maker)
     _latest(snap)
     backups = snap.parent
     record = backups / "latest-drill.json"
     record.write_text("standing", encoding="utf-8")
-    env = {}
+    env = {"AUSMT_BACKUP_DIR": str(backups)}
     if obstacle == "failing-mv":
         bindir = tmp_path / "bin"
         bindir.mkdir()
@@ -321,11 +325,12 @@ def test_a_verdict_that_cannot_be_recorded_is_not_success(tmp_path, maker, obsta
     else:
         backups.chmod(0o555)
     try:
-        r = _run(tmp_path, snap, env_extra=env)
+        r = _run(tmp_path, snap if given else None, env_extra=env)
     finally:
         backups.chmod(0o755)
-    assert r.returncode != 0, f"{r.stdout}\n{r.stderr}"
-    assert "PASS" not in r.stdout, r.stdout
+    success = given and sound
+    assert (r.returncode == 0) is success, f"rc={r.returncode}\n{r.stdout}\n{r.stderr}"
+    assert ("PASS" in r.stdout) is success, r.stdout
     assert str(record) in r.stderr and "could not" in r.stderr, r.stderr
     assert record.read_text(encoding="utf-8") == "standing"
     assert sorted(p.name for p in backups.iterdir()) == [snap.name, "latest-drill.json", "latest.txt"]

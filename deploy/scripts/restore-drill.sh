@@ -31,7 +31,9 @@
 #   AUSMT_BACKUP_SQLITE  the sqlite3 command (default `sqlite3`)
 #
 # It NEVER writes to production: the DB is copied to a mktemp scratch that is removed on exit.
-# A drill whose verdict cannot be written to backups/latest-drill.json exits non-zero, a pass included.
+# EXIT STATUS: given a snapshot, the drill answers for that snapshot, and the status is the verdict of the
+# checks alone: the workbench restore reads nothing else. With no argument it answers for the box, so a
+# verdict that cannot be written to backups/latest-drill.json exits non-zero, a pass included.
 # A drill stopped by a signal exits non-zero and records nothing: an interrupted drill is no verdict.
 
 set -eu
@@ -41,9 +43,9 @@ SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 # record_verdict <pass|fail>: leave a machine-readable record of THIS drill beside the snapshots,
 # atomically. alert.sh reads backups/latest-drill.json and nothing else, so BOTH verdicts are written:
 # a stale "pass" must never stand as the last word. The alert takes the record to be about the newest
-# snapshot, so a drill of any other one leaves it alone and says so. Returns 1, and says so, when a
-# record that is owed cannot be written; the caller must then end the run non-zero, or a pass that no
-# alert can see looks like success.
+# snapshot, so a drill of any other one leaves it alone and says so. Returns 1, and says so, when the
+# record cannot be written; a drill of the box must then end non-zero, or a pass that no alert can see
+# looks like success.
 record_verdict() {
   _v="$1"
   # A signal from here on must not separate the verdict from its record.
@@ -109,8 +111,10 @@ latest_snapshot() {
 # IS_LATEST is settled here, before the checks: a backup that finishes during the drill moves `latest`,
 # and the weekly drill must still leave its record.
 IS_LATEST=unknown
+RECORD_REQUIRED=yes
 BACKUPS_DIR="${AUSMT_BACKUP_DIR:-${AUSMT_DATA_DIR:-}/backups}"
 if [ -n "${1:-}" ]; then
+  RECORD_REQUIRED=no
   SNAPSHOT="$(real_dir "$1")"
   BACKUPS_DIR="$(dirname -- "$SNAPSHOT")"
   IS_LATEST=no
@@ -204,5 +208,5 @@ printf 'uploader_keys rows: %s\n' "$uk_count"
 newest="$(q "SELECT COALESCE(MAX(created_utc), '(none)') FROM submissions;" 2>/dev/null || echo '(query failed)')"
 printf 'newest submission created_utc: %s\n' "$newest"
 
-record_verdict pass || exit 1
+record_verdict pass || [ "$RECORD_REQUIRED" = no ] || exit 1
 printf '\nrestore-drill: PASS — snapshot %s is restorable (integrity ok, schema v2). Eyeball the figures above.\n' "$SNAPSHOT"
