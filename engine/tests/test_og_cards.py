@@ -37,6 +37,7 @@ image ships no portal tree, so a card that reached for them would go blank exact
 is served.
 """
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -830,6 +831,14 @@ _FOOTPRINTS = {
 }
 
 
+def _km_per_degree(lat):
+    """Kilometres in one degree of longitude and of latitude, from the WGS84 radii of curvature."""
+    a, e2 = 6378.137, 0.00669437999014
+    w = 1 - e2 * math.sin(math.radians(lat)) ** 2
+    return (math.radians(1) * a / math.sqrt(w) * math.cos(math.radians(lat)),
+            math.radians(1) * a * (1 - e2) / w ** 1.5)
+
+
 def _survey_card(pages, path, points):
     """One survey card over `points`, everything else held constant."""
     pages._og_card(path, kind="SURVEY", title="Panel", subtitle=f"{len(points)} stations · BBMT",
@@ -910,7 +919,7 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
     on both axes.
 
     Four properties over the same three shapes. The fit is never distorted: the drawn spans are the
-    geographic spans at a single scale, so a traverse arrives as a traverse. It is padded: nothing
+    kilometre spans at a single scale, so a traverse arrives as a traverse. It is padded: nothing
     reaches into the band the panel keeps clear, which is what stops an edge station from sitting on
     the frame. It is centred: the footprint's own centre is the panel's centre. And it is MAXIMAL:
     one axis fills the padded box, so a rule that centred a footprint by shrinking it to a dot
@@ -936,10 +945,12 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
             f"{name}: the footprint is not centred across the panel, its box is {box}"
         assert abs((box[1] + box[3]) / 2 - (py0 + py1) / 2) < 0.5, \
             f"{name}: the footprint is not centred down the panel, its box is {box}"
-        dlon = max(p[0] for p in pts) - min(p[0] for p in pts)
-        dlat = max(p[1] for p in pts) - min(p[1] for p in pts)
-        assert abs((box[2] - box[0]) * dlat - (box[3] - box[1]) * dlon) < 0.01, (
-            f"{name}: the two axes must share one scale; {dlon} x {dlat} degrees arrived as "
+        lats = [p[1] for p in pts]
+        kx, ky = _km_per_degree((min(lats) + max(lats)) / 2)
+        wide = (max(p[0] for p in pts) - min(p[0] for p in pts)) * kx
+        tall = (max(lats) - min(lats)) * ky
+        assert (box[2] - box[0]) / wide == pytest.approx((box[3] - box[1]) / tall, rel=1e-9), (
+            f"{name}: the two axes must share one scale; {wide} x {tall} km arrived as "
             f"{box[2] - box[0]} x {box[3] - box[1]} pixels")
         assert (box[2] - box[0] > fx1 - fx0 - 0.5) or (box[3] - box[1] > fy1 - fy0 - 0.5), (
             f"{name}: the fit must fill the padded box on one axis, it drew "
@@ -950,6 +961,37 @@ def test_the_footprint_is_aspect_fitted_and_centred_inside_its_padding(tmp_path)
         assert all(abs(a - b) <= 2 for a, b in zip(
             ink, (box[0] - radius, box[1] - radius, box[2] + radius, box[3] + radius))), (
             f"{name}: the dots the card drew sit at {ink}, not where its declared fit puts them")
+
+
+@pytest.mark.parametrize("lat", [-12.0, -30.0, -43.0])
+def test_the_card_draws_a_kilometre_the_same_length_in_both_directions(lat):
+    """Two stations 100 km apart east to west are drawn as far apart as two 100 km apart north to
+    south, at the north, the middle and the south of the country."""
+    kx, ky = _km_per_degree(lat)
+    west, east = (135.0 - 50 / kx, lat), (135.0 + 50 / kx, lat)
+    south, north = (135.0, lat - 50 / ky), (135.0, lat + 50 / ky)
+    proj = _pages_module()._card_footprint_fit(
+        [(*pt, "mt") for pt in (west, east, south, north)])
+    across = math.dist(proj(*west), proj(*east))
+    down = math.dist(proj(*south), proj(*north))
+    assert across == pytest.approx(down, rel=1e-9), (
+        f"at {-lat} S, 100 km is {across:.1f} px across and {down:.1f} px down")
+
+
+@pytest.mark.parametrize("points", [
+    [(137.0, -30.0, "mt")],
+    [(137.0, -30.0, "mt"), (137.0, -30.0, "mt")],
+    [(137.0, -30.0, "mt"), (137.0, -30.4, "mt")],
+    [(137.0, -30.0, "mt"), (137.4, -30.0, "mt")],
+], ids=["one station", "one place", "no width", "no height"])
+def test_an_extent_with_no_width_or_no_height_lands_in_the_middle(points):
+    """The panel's middle is the middle of the stations on an axis they do not span."""
+    pages = _pages_module()
+    px0, py0, px1, py1 = pages._CARD_PANEL
+    proj = pages._card_footprint_fit(points)
+    box = _box([proj(lon, lat) for lon, lat, _t in points])
+    assert ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2) == pytest.approx(
+        ((px0 + px1) / 2, (py0 + py1) / 2))
 
 
 def test_the_card_plots_every_station_it_was_given_and_moves_none(tmp_path):

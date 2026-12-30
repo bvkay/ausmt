@@ -46,7 +46,7 @@ from urllib.parse import quote
 import _au_outline as au
 import _stationcheck as stcheck
 from _contract import LICENSES  # sibling-import house pattern; the licence instrument is single-sourced
-from _mapgeom import _ZOOM_PAD, _segment_meets_window, _zoom_fit
+from _mapgeom import _ZOOM_PAD, _km_per_degree, _segment_meets_window, _zoom_fit
 
 _LICENSE_URLS = {
     "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
@@ -2992,9 +2992,10 @@ def _card_kind_label(d, kind):
 def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
     """A (lon, lat) -> (x, y) that fits every one of `points` inside `box`, centred and padded.
 
-    ONE scale carries both axes, so a traverse arrives as a traverse rather than being stretched to
-    fill the panel; the scale is the largest that holds the whole extent inside the padded box, so a
-    compact survey is not shrunk away either. What is optimised is the viewport: no station is moved,
+    ONE scale in pixels per kilometre carries both axes, so a survey keeps its shape rather than
+    being stretched to fill the panel; the kilometres are taken at the footprint's mid latitude. The
+    scale is the largest that holds the whole extent inside the padded box, so a compact survey is
+    not shrunk away either. What is optimised is the viewport: no station is moved,
     merged or dropped to make a footprint read better. An extent with no width or no height still
     lands in the middle rather than on an edge, which is the single-station case."""
     x0, y0, x1, y1 = box
@@ -3002,14 +3003,14 @@ def _card_footprint_fit(points, box=_CARD_PANEL, pad=_CARD_PANEL_PAD):
     lons = [pt[0] for pt in points]
     lats = [pt[1] for pt in points]
     lo0, la1 = min(lons), max(lats)
-    dlo, dla = max(lons) - lo0, la1 - min(lats)
-    limits = [side * (1 - 2 * pad) / span
-              for side, span in ((bw, dlo), (bh, dla)) if span > 0]
+    kx, ky = _km_per_degree((min(lats) + la1) / 2)
+    width, height = (max(lons) - lo0) * kx, (la1 - min(lats)) * ky
+    limits = [side * (1 - 2 * pad) / span for side, span in ((bw, width), (bh, height)) if span > 0]
     scale = min(limits) if limits else 1.0
-    ox, oy = x0 + (bw - dlo * scale) / 2, y0 + (bh - dla * scale) / 2
+    ox, oy = x0 + (bw - width * scale) / 2, y0 + (bh - height * scale) / 2
 
     def project(lon, lat):
-        return (ox + (lon - lo0) * scale, oy + (la1 - lat) * scale)
+        return (ox + (lon - lo0) * kx * scale, oy + (la1 - lat) * ky * scale)
     return project
 
 

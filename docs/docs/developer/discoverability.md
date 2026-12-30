@@ -332,7 +332,8 @@ footprint's kilometres are a number the survey PAGE carries: on a card they crow
 band a reader can actually use.
 
 The footprint panel is the same box on every survey card, and the station extent is fitted into it:
-one scale on both axes, so a traverse arrives as a traverse rather than stretched to fill the frame;
+one scale on both axes, in pixels per kilometre at the footprint's mid latitude, so a survey keeps its
+shape and a traverse arrives as a traverse rather than stretched to fill the frame;
 ten per cent of the panel kept clear on every side, so no station sits on the rule; and the whole
 extent centred on both axes. A panel fitted to its own data instead would change the card's
 composition per survey, and an east-west traverse would collapse it to a strip against the top of
