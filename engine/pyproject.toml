@@ -41,7 +41,7 @@ include = ["ausmt_science*", "extract*"]
 
 [tool.setuptools.package-data]
 # The link-preview cards draw with assets that ship BESIDE the emitter, because the engine image
-# carries no portal tree (see the asset note in extract/_pages.py). Setuptools installs no non-Python
+# carries no portal tree (see the asset note in extract/_cards.py). Setuptools installs no non-Python
 # file it is not told about, and there is no MANIFEST.in, so without this list a non-editable build
 # would install an emitter whose marks and address face are simply absent. The repo installs this
 # package editable everywhere it runs, so this declares the intent rather than repairing a live

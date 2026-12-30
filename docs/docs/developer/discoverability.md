@@ -8,7 +8,7 @@ membership rule and the link-preview cards.
 
 | | |
 |---|---|
-| Normative artifact | `engine/extract/_pages.py`, `engine/extract/_mapgeom.py` for the geometry of its station maps, and the sitemap block of `engine/extract/build_portal.py` |
+| Normative artifact | `engine/extract/_pages.py`, `engine/extract/_cards.py` for the link-preview cards, `engine/extract/_mapgeom.py` and `engine/extract/_mapstyle.py` for the geometry and the data colours of the station maps on both, and the sitemap block of `engine/extract/build_portal.py` |
 | Static pages | `portal/*.html`, which the engine does not write |
 | Version | none declared; every surface here is additive |
 
@@ -186,7 +186,8 @@ station. A survey too small for a 1 km bar and its label to fit in the panel, un
 west and 1.6 km north to south, carries no bar.
 
 Station marks keep their literal fills, because the ramp is a data encoding and not chrome: LPMT
-`#3F88C8`, BBMT `#FFC14F`, AMT `#9FCB5A` and GDS `#CE348A` (`_TYPE_COL`, byte for byte the portal's
+`#3F88C8`, BBMT `#FFC14F`, AMT `#9FCB5A` and GDS `#CE348A` (`_TYPE_COL` in
+`engine/extract/_mapstyle.py`, byte for byte the portal's
 `TYPE_COL` and the `--lpmt` to `--gds` tokens), and the collection member palette unchanged. Every
 mark sits in a `.mm-dots` group that strokes it in `--dot-edge`, which keeps the lighter hues
 legible on the light panel.
@@ -196,7 +197,7 @@ sized as before.
 
 The link-preview cards are PNGs and read no stylesheet. They keep their navy ground, the one their
 white wordmark and tagline inks are chosen for, and the collection card's map states its own colours
-(`_MAP_PANEL`, `_MAP_PANEL_LINE`, `_COAST_FILL` and `_COAST_LINE`).
+(`_MAP_PANEL`, `_MAP_PANEL_LINE`, `_COAST_FILL` and `_COAST_LINE` in `engine/extract/_cards.py`).
 
 ### Deploy order
 

@@ -1455,7 +1455,7 @@ def test_every_page_kind_carries_the_token_block_once_and_no_literal_chrome_colo
                     f"nothing: {inline!r}")
 
 
-# The raster collection card's map colours, as engine/extract/_pages.py states them: a navy ground,
+# The raster collection card's map colours, as engine/extract/_cards.py states them: a navy ground,
 # the one its white wordmark and tagline inks are chosen for. A PNG reads no stylesheet, so these
 # are literals and no token restates them.
 RASTER_CARD_MAP = ("#18213D", "#222C4E", "#1D3140", "#3A5266")
@@ -1467,6 +1467,7 @@ def test_the_type_ramp_is_the_portals_and_the_raster_card_keeps_its_ground(built
 
     FAILS IF a ramp value drifts, or if the raster card's map colours move off its navy ground."""
     pages = _pages_module()
+    import _cards
     assert pages._TYPE_COL == {"LPMT": "#3F88C8", "BBMT": "#FFC14F", "AMT": "#9FCB5A",
                                "GDS": "#CE348A"}, f"the ramp must be the portal's: {pages._TYPE_COL}"
     css = _css((built / "pages" / "surveys" / "idx-a.html").read_text(encoding="utf-8"))
@@ -1474,7 +1475,7 @@ def test_the_type_ramp_is_the_portals_and_the_raster_card_keeps_its_ground(built
     for ty, token in (("LPMT", "--lpmt"), ("BBMT", "--bbmt"), ("AMT", "--amt"), ("GDS", "--gds")):
         assert tokens[token] == pages._TYPE_COL[ty], \
             f"{token} is {tokens[token]}, the maps draw {ty} in {pages._TYPE_COL[ty]}"
-    assert (pages._MAP_PANEL, pages._MAP_PANEL_LINE, pages._COAST_FILL, pages._COAST_LINE) == \
+    assert (_cards._MAP_PANEL, _cards._MAP_PANEL_LINE, _cards._COAST_FILL, _cards._COAST_LINE) == \
         RASTER_CARD_MAP, "the raster card's map keeps its navy ground"
 
 

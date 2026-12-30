@@ -43,11 +43,15 @@ on:
       - ".readthedocs.yaml"
       - "engine/schema/**"
       - "engine/extract/build_portal.py"
-      # tests/test_type_palette_separability.py holds the engine's static-page palette
-      # (_TYPE_COL) equal to portal/src/state.js's TYPE_COL, so the file carrying one half
-      # of that pin is an INPUT to this lane. The engine lane triggers on engine/** alone
-      # and cannot see the portal half, which is why the pin lives here.
+      # The engine's static pages: the header, footer, stylesheet, keyword and display-format
+      # tests hold what this file emits equal to the portal's own pages and scripts, so it is an
+      # INPUT to this lane. The engine lane triggers on engine/** alone and cannot see the
+      # portal half, which is why the pins live here.
       - "engine/extract/_pages.py"
+      # tests/test_type_palette_separability.py and tests/test_collection_colours.py hold the
+      # engine's data type colours (_TYPE_COL) and collection member colours (_COLL_PAL,
+      # _member_colours) equal to portal/src/state.js, on the same reasoning.
+      - "engine/extract/_mapstyle.py"
       # tests/test_brand_source_of_truth.py rederives the whole AusMT dot lattice from the engine's
       # coastline truth, so _au_outline.py is an INPUT to this lane exactly as _pages.py is: an edit
       # to a COAST ring changes the mark, and without this path the pin would only fire on the next
@@ -69,11 +73,15 @@ on:
       - ".readthedocs.yaml"
       - "engine/schema/**"
       - "engine/extract/build_portal.py"
-      # tests/test_type_palette_separability.py holds the engine's static-page palette
-      # (_TYPE_COL) equal to portal/src/state.js's TYPE_COL, so the file carrying one half
-      # of that pin is an INPUT to this lane. The engine lane triggers on engine/** alone
-      # and cannot see the portal half, which is why the pin lives here.
+      # The engine's static pages: the header, footer, stylesheet, keyword and display-format
+      # tests hold what this file emits equal to the portal's own pages and scripts, so it is an
+      # INPUT to this lane. The engine lane triggers on engine/** alone and cannot see the
+      # portal half, which is why the pins live here.
       - "engine/extract/_pages.py"
+      # tests/test_type_palette_separability.py and tests/test_collection_colours.py hold the
+      # engine's data type colours (_TYPE_COL) and collection member colours (_COLL_PAL,
+      # _member_colours) equal to portal/src/state.js, on the same reasoning.
+      - "engine/extract/_mapstyle.py"
       # tests/test_brand_source_of_truth.py rederives the whole AusMT dot lattice from the engine's
       # coastline truth, so _au_outline.py is an INPUT to this lane exactly as _pages.py is: an edit
       # to a COAST ring changes the mark, and without this path the pin would only fire on the next

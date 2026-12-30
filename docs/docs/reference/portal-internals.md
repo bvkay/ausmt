@@ -6153,7 +6153,7 @@ carry and a survey card cannot. The unit belongs to the caller's slot, not to th
 ---- collection member colours: the same ramp the static collection pages lay ------------------
 A collection is drawn twice, as the static page's scatter and as the SPA's collScatter, and a reader
 moving between them is entitled to find the same survey the same colour. This is the JS twin of
-engine/extract/_pages.py _member_colours; tests/collection_colours.test.js holds the two to the same
+engine/extract/_mapstyle.py _member_colours; tests/collection_colours.test.js holds the two to the same
 lists. The palette leads while it can, so the common case matches exactly.
 ```
 

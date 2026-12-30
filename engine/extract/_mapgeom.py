@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The geometry of the entity pages' station maps: kilometres in a degree on WGS84, the fit of a
-station footprint to a panel at one scale, and the test of a line segment against a window.
+"""The geometry of the station maps on the entity pages and the link-preview cards: kilometres in a
+degree on WGS84, the fit of a station footprint to a panel at one scale, the test of a line segment
+against a window, and the projection of a fixed extent of degrees onto a panel.
 
-Numbers in, numbers out. Drawing belongs to _pages, which imports this module; nothing here knows
-about svg text, page classes or colours. Stdlib only, so _pages stays a leaf.
+Numbers in, numbers out. Drawing belongs to _pages and _cards, which import this module; nothing
+here knows about svg text, page classes, pixels or colours. Stdlib only, and it imports neither.
 """
 from __future__ import annotations
 
@@ -77,3 +78,15 @@ def _segment_meets_window(a, b, window) -> bool:
         enter, leave = sorted(((low - at) / step, (high - at) / step))
         start, end = max(start, enter), min(end, leave)
     return start <= end
+
+
+def _proj(extent):
+    w, e, s, n = extent["w"], extent["e"], extent["s"], extent["n"]
+
+    def to(width, height, pad):
+        def p(lon, lat):
+            x = pad + (lon - w) / (e - w) * (width - 2 * pad)
+            y = pad + (n - lat) / (n - s) * (height - 2 * pad)
+            return round(x, 1), round(y, 1)
+        return p
+    return to
