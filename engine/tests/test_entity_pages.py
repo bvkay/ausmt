@@ -1535,6 +1535,22 @@ def _km_per_degree(lat):
             math.radians(1) * a * (1 - e2) / w ** 1.5)
 
 
+def test_the_zoom_takes_its_kilometres_from_the_wgs84_ellipsoid():
+    """The kilometres in a degree agree with WGS84 lengths reached by another route.
+
+    East to west, a parallel's radius is the semi-major axis times the cosine of the reduced
+    latitude. North to south, the degrees from the equator to the pole add up to the ellipsoid's
+    quarter meridian, 10001.9657 km."""
+    km_per_degree = _pages_module()._km_per_degree
+    axis_ratio = 1 - 1 / 298.257223563
+    for lat in (0.0, -12.0, -30.0, -44.0, -60.0):
+        reduced = math.atan(axis_ratio * math.tan(math.radians(lat)))
+        assert km_per_degree(lat)[0] == pytest.approx(
+            math.radians(1) * 6378.137 * math.cos(reduced), abs=1e-6), lat
+    quarter = sum(km_per_degree(-(n + 0.5) / 10)[1] / 10 for n in range(900))
+    assert quarter == pytest.approx(10001.9657, abs=0.001)
+
+
 def _footprint_km(east_west, north_south, lat=-30.0, lon=137.0):
     """Two stations at opposite corners of a footprint of this size, centred on `lat`."""
     kx, ky = _km_per_degree(lat)

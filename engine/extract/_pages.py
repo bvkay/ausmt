@@ -499,12 +499,17 @@ _ZOOM_MIN_HEIGHT, _ZOOM_MAX_HEIGHT = 90, 320
 _ZOOM_MIN_SPAN_KM = 0.05
 _ZOOM_BAR_STEPS_KM = (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
 
+# The WGS84 ellipsoid: its semi-major axis in km and its first eccentricity squared.
+_WGS84_A_KM = 6378.137
+_WGS84_E2 = 0.00669437999014
+
 
 def _km_per_degree(lat) -> tuple[float, float]:
     """Kilometres in one degree of longitude and in one of latitude at `lat`, on WGS84."""
     p = math.radians(lat)
-    return (111.41513 * math.cos(p) - 0.09455 * math.cos(3 * p) + 0.00012 * math.cos(5 * p),
-            111.13209 - 0.56605 * math.cos(2 * p) + 0.00120 * math.cos(4 * p))
+    w = 1 - _WGS84_E2 * math.sin(p) ** 2
+    return (math.radians(1) * _WGS84_A_KM * math.cos(p) / math.sqrt(w),
+            math.radians(1) * _WGS84_A_KM * (1 - _WGS84_E2) / w ** 1.5)
 
 
 def _zoom_fit(points, width):
