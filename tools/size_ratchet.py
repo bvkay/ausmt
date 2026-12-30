@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Size ratchet: no oversized function or file may grow, and nothing new may become oversized."""
+from __future__ import annotations
+
+import argparse
+import ast
+import fnmatch
+import io
+import os
+import re
+import subprocess
+import sys
+import tokenize
+from pathlib import Path
+
+RULES = """\
+Lengths are lines of code. In Python, blank lines, comment lines and docstrings do not count. In a
+shell function, blank lines and comment lines do not count, and a here-document counts as code. In
+a shell, JavaScript, CSS or HTML file, only blank lines do not count.
+
+  function   100 lines, Python and shell, test code included
+  file     1,500 lines, test code excepted
+
+The baseline lists every item over its limit with its length. It holds one item a line:
+"file LENGTH PATH", "func LENGTH PATH::NAME" or "exclude GLOB". A listed item may only shrink, and
+when it does, --update records the shorter length.
+
+--update never raises a number and never adds an item, except one that takes the place of a listed
+item at least as long (a rename or a move). To let an item grow, raise its number in the baseline
+by hand: the change then shows in the diff of the pull request, where it is a decision to review.
+
+Exit status: 0 clean, 1 a rule is broken, 2 a usage error or a file that cannot be measured.
+"""
+
+LIMITS = {"file": 1500, "func": 100}
+SUFFIXES = {".py", ".sh", ".js", ".mjs", ".css", ".html"}
+UNTRACKED_DIRS = {".git", "node_modules", "__pycache__"}
+TEST_DIRS = {"tests", "test"}
+TEST_NAMES = ("test_*.py", "*_test.py", "conftest.py", "*_test.js", "*.test.js")
+HERE = Path(__file__).resolve().parent
+
+LAYOUT = {tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENCODING, tokenize.ENDMARKER}
+
+SH_START = re.compile(r"^\s*(?:function\s+[\w:.-]+|[\w:.-]+\s*\(\s*\))")
+SH_HEADER = re.compile(
+    r"^(\s*)(?:function\s+([\w:.-]+)\s*(?:\(\s*\))?|([\w:.-]+)\s*\(\s*\))\s*([{(])?\s*(?:#.*)?$")
+# The brace that closes a one-line body follows a separator. Without one, "f() { x=${y}" would read
+# as a whole function and its real body would go unmeasured.
+SH_ONE_LINE = re.compile(SH_START.pattern + r"\s*(?:\(\s*\)\s*)?\{.*[;&]\s*\}\s*(?:#.*)?$")
+ARITHMETIC = re.compile(r"\$?\(\(.*?\)\)")
+HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?(\w+))")
+
+
+class Unmeasurable(Exception):
+    """An input this script cannot read. It is reported, and never skipped."""
+
+
+def _docstrings(tree) -> list:
+    """The (first, last) line of every docstring."""
+    spans = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) or not node.body:
+            continue
+        value = getattr(node.body[0], "value", None)
+        if isinstance(node.body[0], ast.Expr) and isinstance(value, ast.Constant) and isinstance(value.value, str):
+            spans.append((value.lineno, value.end_lineno))
+    return spans
+
+
+def _python_code_lines(text, tree) -> set:
+    """The numbers of the lines that hold code.
+
+    A line that carries both code and a comment, or code and one end of a docstring, is code.
+    """
+    docs = _docstrings(tree)
+    quiet, loud = set(), set()
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        first, last = token.start[0], token.end[0]
+        if token.type in LAYOUT:
+            continue
+        documented = token.type == tokenize.STRING and any(a <= first and last <= b for a, b in docs)
+        if token.type == tokenize.COMMENT or documented:
+            quiet.update(range(first, last + 1))
+        else:
+            loud.update((first, last))
+    filled = {number for number, line in enumerate(text.split("\n"), 1) if line.strip()}
+    return filled - (quiet - loud)
+
+
+def measure_python(text) -> tuple:
+    """The code lines of a Python file, and (qualified name, code lines) for each function."""
+    try:
+        tree = ast.parse(text)
+        code = _python_code_lines(text, tree)
+    except SyntaxError as err:
+        raise Unmeasurable(f"line {err.lineno}: {err.msg}") from err
+    except (ValueError, RecursionError, tokenize.TokenError) as err:
+        raise Unmeasurable(str(err)) from err
+    functions = []
+
+    def visit(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = prefix + child.name
+                if not isinstance(child, ast.ClassDef):
+                    functions.append((name, len(code.intersection(range(child.lineno, child.end_lineno + 1)))))
+                visit(child, name + ".")
+            else:
+                visit(child, prefix)
+
+    visit(tree, "")
+    return len(code), functions
+
+
+def measure_shell(text) -> tuple:
+    """The filled lines of a shell script, and (name, code lines) for each function.
+
+    A function closes at the first line that opens with its bracket at the indent of its header.
+    One written on a single line is within any limit and is left out.
+    """
+    functions, current, heredoc = [], None, None
+    for number, line in enumerate(text.split("\n"), 1):
+        if heredoc:
+            strip_tabs, word = heredoc
+            if current and line.strip():
+                current["lines"] += 1
+            if (line.lstrip("\t") if strip_tabs else line) == word:
+                heredoc = None
+            continue
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if current:
+            current["lines"] += 1
+            if current["closes"].match(line):
+                functions.append((current["name"], current["lines"]))
+                current = None
+        elif SH_START.match(line) and not SH_ONE_LINE.match(line):
+            header = SH_HEADER.match(line)
+            if not header:
+                raise Unmeasurable(f"line {number}: function header not understood")
+            closer = re.escape(header[1] + (")" if header[4] == "(" else "}"))
+            current = {"name": header[2] or header[3], "lines": 1, "closes": re.compile(closer + r"([\s;|&]|$)")}
+        opened = HEREDOC.search(ARITHMETIC.sub("", line))
+        if opened:
+            heredoc = (opened[1] == "-", opened[2] or opened[3] or opened[4])
+    if current or heredoc:
+        raise Unmeasurable("a function or a here-document is never closed")
+    return measure_other(text)[0], functions
+
+
+def measure_other(text) -> tuple:
+    """The filled lines of any other source file, whose functions are not measured."""
+    return sum(1 for line in text.split("\n") if line.strip()), []
+
+
+def is_test_code(name) -> bool:
+    """Whether a path is test code, which grows with every case and has no file limit."""
+    *folders, base = name.split("/")
+    return bool(TEST_DIRS.intersection(folders)) or any(fnmatch.fnmatchcase(base, p) for p in TEST_NAMES)
+
+
+def source_names(root) -> list:
+    """The source files under root: tracked and new ones in a git checkout, all of them elsewhere."""
+    if (root / ".git").exists():
+        command = ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+        try:
+            done = subprocess.run(command, check=False, capture_output=True)
+        except OSError as err:
+            raise Unmeasurable(f"git cannot be run: {err}") from err
+        if done.returncode:
+            raise Unmeasurable(f"git ls-files failed: {os.fsdecode(done.stderr).strip()}")
+        # A tracked file that is deleted but not yet staged is still in the index.
+        names = {n for n in os.fsdecode(done.stdout).split("\0") if n and os.path.lexists(root / n)}
+    else:
+        names = set()
+        for folder, folders, files in os.walk(root):
+            folders[:] = [d for d in folders if d not in UNTRACKED_DIRS]
+            names.update((Path(folder) / f).relative_to(root).as_posix() for f in files)
+    return sorted(n for n in names if Path(n).suffix in SUFFIXES)
+
+
+def measure_tree(root, excludes) -> tuple:
+    """Every item over its limit as {(kind, key): length}, the number of files read, and the faults."""
+    oversized, faults, read = {}, [], 0
+    for name in source_names(root):
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in excludes):
+            continue
+        read += 1
+        measure = {".py": measure_python, ".sh": measure_shell}.get(Path(name).suffix, measure_other)
+        try:
+            length, functions = measure((root / name).read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, Unmeasurable) as err:
+            faults.append(f"{name}: cannot be measured: {err}")
+            continue
+        if length > LIMITS["file"] and not is_test_code(name):
+            oversized["file", name] = length
+        seen = {}
+        for function, lines in functions:
+            seen[function] = seen.get(function, 0) + 1
+            if lines > LIMITS["func"]:
+                repeat = f"#{seen[function]}" if seen[function] > 1 else ""
+                oversized["func", f"{name}::{function}{repeat}"] = lines
+    if not read:
+        faults.append(f"{root}: no source file found")
+    return oversized, read, faults
+
+
+def read_baseline(path) -> tuple:
+    """The baseline's comment and exclude lines, its exclude patterns, and its items."""
+    notes, excludes, items = [], [], {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        kind, _, rest = line.strip().partition(" ")
+        length, _, key = rest.strip().partition(" ")
+        if not kind or kind.startswith("#"):
+            notes += [line] if kind else []
+        elif kind == "exclude" and rest.strip():
+            notes.append(line)
+            excludes.append(rest.strip())
+        elif kind in LIMITS and re.fullmatch("[0-9]+", length) and key and (kind, key) not in items:
+            items[kind, key] = int(length)
+        else:
+            raise Unmeasurable(f"{path.name}:{number}: not understood, or listed twice: {line}")
+    return notes, excludes, items
+
+
+def compare(listed, actual) -> tuple:
+    """What --update must refuse, and what it settles, as one message an item.
+
+    A new item is a move when a listed item of its kind has gone and was at least as long. Longest
+    is matched with longest, so each departure accounts for one arrival at most.
+    """
+    refused, settled = [], []
+    for (kind, key), length in actual.items():
+        recorded = listed.get((kind, key), length)
+        if length > recorded:
+            refused.append(f"{kind} {key}: recorded {recorded}, measured {length}: it grew; shorten it or raise its number by hand")
+        elif length < recorded:
+            settled.append(f"{kind} {key}: recorded {recorded}, measured {length}: it shrank; run --update")
+    for kind, limit in LIMITS.items():
+        gone = sorted((n for item, n in listed.items() if item[0] == kind and item not in actual), reverse=True)
+        new = sorted(((n, item[1]) for item, n in actual.items() if item[0] == kind and item not in listed),
+                     reverse=True)
+        for length, key in new:
+            text = f"{kind} {key}: not recorded, measured {length}"
+            if gone and gone[0] >= length:
+                gone.pop(0)
+                settled.append(f"{text}: it takes the place of an item that has gone; run --update")
+            else:
+                refused.append(f"{text}: over the limit of {limit}; shorten it or list it by hand")
+    for kind, key in set(listed) - set(actual):
+        settled.append(f"{kind} {key}: recorded {listed[kind, key]}, measured within the limit of "
+                       f"{LIMITS[kind]} or gone; run --update")
+    return sorted(refused), sorted(settled)
+
+
+def write_baseline(path, notes, items) -> None:
+    """Write the notes as they stand, then the items sorted by kind and key."""
+    rows = [f"{kind} {length} {key}" for (kind, key), length in sorted(items.items())]
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        out.write("\n".join(notes + rows) + "\n")
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog=RULES, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", type=Path, default=HERE.parent, help="the tree to measure (default: this repository)")
+    parser.add_argument("--baseline", type=Path, default=HERE / "size-baseline.txt", help="the baseline file")
+    parser.add_argument("--update", action="store_true", help="record what shrank, moved or went; never raises a number")
+    args = parser.parse_args(argv)
+
+    try:
+        notes, excludes, listed = read_baseline(args.baseline)
+        actual, read, faults = measure_tree(args.root, excludes)
+    except (OSError, UnicodeDecodeError, Unmeasurable) as err:
+        faults = [str(err)]
+    if faults:
+        print("\n".join(f"size ratchet: {fault}" for fault in faults), file=sys.stderr)
+        return 2
+
+    refused, settled = compare(listed, actual)
+    problems = refused if args.update else refused + settled
+    if problems:
+        print("\n".join(f"size ratchet: {problem}" for problem in problems), file=sys.stderr)
+        if args.update:
+            print("size ratchet: baseline not written", file=sys.stderr)
+        return 1
+    if args.update:
+        write_baseline(args.baseline, notes, actual)
+    held = sum(1 for kind, _key in actual if kind == "file")
+    print(f"size ratchet: {'baseline written' if args.update else 'ok'}, {read} files read, "
+          f"{held} files and {len(actual) - held} functions held at their recorded length")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
