@@ -476,8 +476,8 @@ ends before the west edge of the map's extent, which is where the map can first 
 The build draws it after the last survey page, because it needs every survey's stations, and before the
 station and collection pages, because they may name it.
 
-The site's preview image used to be a static file at `/vendor/social-card.png`. Links already shared,
-and pages still in a cache, name that address, so both box listeners answer it with a 301 to
+Links already shared, and pages still in a cache, name `/vendor/social-card.png` as the site's preview
+image. No file is served there, so both box listeners answer it with a 301 to
 `/data/pages/og/home.png` (`deploy/docker/caddy/Caddyfile`). The portal image and the data build are
 deployed apart: until a build that holds the home card is published, both addresses end at a 404, and a
 shared link shows its title and description with no picture. Publish such a build before the portal

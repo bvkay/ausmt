@@ -34,9 +34,10 @@
 #     copy is made from the white icon.
 #   - the auscope.org.au METADATA, which loads nothing: the JSON-LD publisher URL and the WebSite
 #     node's own url on index.html, every page's rel=canonical, and og:url plus og:image on
-#     index.html, about.html, releases.html and add-survey.html. An og:image URL is fetched by a link-preview crawler out of band,
-#     never by the browser rendering the page, so no CSP directive governs it. Nothing here
-#     changes a CSP rule: outbound anchors only, and no new host is fetched from.
+#     index.html, about.html, releases.html and add-survey.html. An og:image URL is
+#     fetched by a link-preview crawler out of band, never by the browser rendering the page, so no
+#     CSP directive governs it. Nothing here changes a CSP rule: outbound anchors only, and no new
+#     host is fetched from.
 # All other assets (leaflet, leaflet.draw, markercluster, jszip) are vendored under portal/vendor/
 # and served from 'self' -- portal/tests/test_no_cdn_references.py (part of the surveys/portal
 # pytest gate, not this image build) already guards the cdnjs.cloudflare.com supply-chain case and

@@ -12,8 +12,8 @@ Four rules, all box-side, all proven here against a real Caddy over the SHIPPED 
     in test_frontdoor_pathurl_contract.py), which is exactly why the canonicalisation belongs here.
   * `redir /index.html / 301` dropped the query, so about.html's /index.html?tour=1 - the only
     documented entry point to the guided tour outside the intro panel - never started the tour.
-  * /vendor/social-card.png was the site's link-preview image, and links already shared and pages
-    still in a cache name it. It 301s to the home card the data build draws.
+  * /vendor/social-card.png is named as the site's link-preview image by links already shared and by
+    pages still in a cache, and no file is there. It 301s to the home card the data build draws.
 
 The two listeners carry near-duplicate copies of the reader directives by design (the bridge
 pin enforces the no-drift rule), so every source pin below runs against BOTH, and the two

@@ -106,7 +106,7 @@ MTCAT = "/data/mtcat.json"
 _EXTERNAL_NAV = ("https://www.auscope.org.au",)
 
 # NO FOOTER CARRIES A MAP CREDIT, on any surface. The basemap's attribution is a licence obligation
-# met where the map is, in the map's own attribution control: the footer is the same box on seven
+# met where the map is, in the map's own attribution control: the footer is the same box on six
 # surfaces, and a fixed line of prose cannot follow the tile source when map.js falls back to CARTO.
 # Held as a negative by the class AND by the two hrefs: a page could drop the class and still be
 # making the claim.

@@ -881,7 +881,7 @@ no line box of its own, so no descender gap opens under it.
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
+geometry and the two container states are stated once; tests/test_footer_regions.py holds all six
 surfaces identical, so an edit here that is not an edit there fails. The two .orglockup rules are
 shared with every surface whose footer draws the lock-up: 30px tall with the width following the
 artwork, and a negative block margin of 5.625px that makes the anchor's margin box one footer text
@@ -2349,7 +2349,7 @@ viewport. Character-identical on every surface wearing the chrome.
 ```text
 One footer, three regions: the MTCAT link LEFT, the AuScope acknowledgement CENTRE, the AuScope and
 NCRIS lock-up RIGHT. The rule set below is index.html's, character for character, where the zone
-geometry and the two container states are stated once; tests/test_footer_regions.py holds all seven
+geometry and the two container states are stated once; tests/test_footer_regions.py holds all six
 surfaces identical. The two .orglockup rules are shared with every surface whose footer draws the
 lock-up: 30px tall with the width following the artwork, and a negative block margin of 5.625px that
 makes the anchor's margin box one footer text line (12.5px at line-height 1.5), so the lock-up never
