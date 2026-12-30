@@ -40,6 +40,10 @@
 
 set -eu
 
+# A write to a closed error output ends the shell before the verdict is recorded, so a run started
+# without one has it discarded.
+( : >&2 ) || exec 2>/dev/null
+
 SQLITE_CMD="${AUSMT_BACKUP_SQLITE:-sqlite3}"
 
 # record_verdict <pass|fail>: leave a machine-readable record of THIS drill beside the snapshots,

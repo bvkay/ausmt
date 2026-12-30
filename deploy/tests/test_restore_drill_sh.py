@@ -316,6 +316,20 @@ def test_a_signal_ends_the_drill_and_records_nothing(tmp_path, signum, whole_gro
     assert list(scratch.iterdir()) == [], "the copy of the database was left behind"
 
 
+@pytest.mark.parametrize("shell", _SHELLS, ids=["sh", "dash"][:len(_SHELLS)])
+@pytest.mark.parametrize("maker,verdict", [(_good_db, "pass"), (_corrupt_db, "fail")], ids=["good", "corrupt"])
+def test_a_run_with_its_error_output_closed_still_reaches_a_verdict(tmp_path, maker, verdict, shell):
+    """FAILS IF a caller that closes the error output changes the exit status or loses the record."""
+    snap = _snapshot(tmp_path, maker)
+    _latest(snap)
+    env = dict(os.environ, AUSMT_BACKUP_SQLITE=_sqlite_shim(tmp_path))
+    r = subprocess.run([shell, "-c", '"$0" "$1" "$2" 2>&-', shell, str(_SCRIPT), str(snap)],
+                       check=False, capture_output=True, text=True, env=env)
+    assert (r.returncode == 0) is (verdict == "pass"), r.stdout
+    doc = json.loads((snap.parent / "latest-drill.json").read_text(encoding="utf-8"))
+    assert doc["verdict"] == verdict, doc
+
+
 # ---- a verdict that cannot reach the record --------------------------------------------------------
 
 @pytest.mark.parametrize("given", [False, True], ids=["no-argument", "given-the-latest"])
