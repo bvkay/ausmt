@@ -1307,11 +1307,16 @@ note). Email/ORCID ride as multipart fields into sqlite only, never into the pac
 ```text
 slugValid MIRRORS the AUTHORITATIVE slug rule in the vendored validator -
 gateway/tests/fixtures/vendored_validation/validate_survey.py:331, which admits lower-case
-alphanumerics in hyphen-separated groups and nothing else.
+alphanumerics in hyphen-separated groups, none of them the reserved word "processing".
 The slug becomes au.<slug>.<station> in every id/URL, so anything outside [a-z0-9-] (uppercase,
 spaces, underscores, dots, slashes, leading/trailing hyphens) is silently rewritten by the pipeline's
 safe_component() and forks the survey identity, a server-side hard FAIL. Mirroring it here catches
-the most common first-timer mistake before a wasted quarantine cycle. Keep in sync with that line.
+the most common first-timer mistake before a wasted quarantine cycle. Keep in sync with that rule.
+
+SLUG_RESERVED_WORD is refused as a whole word only: "alpha-processing" is refused and "alpha-reprocessing"
+is not. A set of other processing is bundled as <slug>-processing-<set id>, so a slug that carried the
+word could name the same file as another survey's set. The tests run the page and the vendored validator
+over one list of slugs and compare the answers.
 
 SLUG_MAX is the LENGTH half of the same rule. A slug longer than this survives validation and
 publication and then breaks the station-MTH5 tier HOURS later, at build time: the producer passes
@@ -1328,13 +1333,15 @@ mint one; the server-side validator carries the matching check for hand-edited p
 
 ```text
 deriveSlug: the project name -> the auto folder name shown in the slug chip. Capped at SLUG_MAX so
-the AUTO value is always submittable - a long project name ("AusLAMP EFTF Phase 1 - Northern
+the AUTO value never breaks the length rule - a long project name ("AusLAMP EFTF Phase 1 - Northern
 Territory and Queensland (Geoscience Australia)") otherwise derives a 54-character slug that passes
 every gate and then withholds every station MTH5 at build time, which is the case
 this cap exists to prevent. The cut lands on a HYPHEN BOUNDARY when one falls in the last third of
 the budget, so the result reads as whole words ("auslamp-eftf-phase-1-northern-territory") rather
 than a severed one ("auslamp-eftf-phase-1-northern-territor"); trailing hyphens are stripped after
-the cut so the output still satisfies slugValid's charset rule. Pure, and exported for the tests.
+the cut so the output still satisfies slugValid's charset rule. It does not remove the reserved word: a
+project name that holds "processing" derives a slug the field refuses, with the reason, and the submitter
+chooses another word. Pure, and exported for the tests.
 ```
 
 #### emtfxmlLooksReal: the browser-side anti-masquerade check for a ...
@@ -1347,15 +1354,16 @@ transfer function whatever it is named. Reads a bounded prefix only, like ediDat
 pre-submission check, not the authority: validate_survey.py in the pipeline decides.
 ```
 
-#### Slug charset gate, mirrors the authoritative server-side FAIL ...
+#### Slug gate, mirrors the authoritative server-side FAIL ...
 
 ```text
-Slug charset gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a
-malformed slug is caught HERE instead of after a full quarantine cycle. Only when a slug is present
+Slug gate, mirrors the authoritative server-side FAIL (validate_survey.py:331), so a slug it refuses
+is caught HERE instead of after a full quarantine cycle. Only when a slug is present
 (the REQUIRED loop above already FAILs an empty slug; we do not double-report it).
-The two halves are reported SEPARATELY: "too long" and "wrong characters" are different mistakes
-with different fixes, and a single merged message sends the submitter hunting for a bad character
-that is not there.
+The three rules are reported SEPARATELY: "too long", "wrong characters" and "carries the reserved word"
+are different mistakes with different fixes, and a single merged message sends the submitter hunting for
+a bad character that is not there. Length is checked first and hides the character rule; the reserved
+word is always reported.
 ```
 
 #### dates.issued is a PUBLICATION date (interface contract section 6): a ...
@@ -1683,15 +1691,15 @@ string are left untouched. wireConditionalDoiBlur only folds when a sibling type
 (a URL-typed identifier row keeps its URL, the URL is the value there).
 ```
 
-#### ----- slug: AUTO-DERIVED from the project name (charset-safe, so it ...
+#### ----- slug: AUTO-DERIVED from the project name (within the length and ...
 
 ```text
------ slug: AUTO-DERIVED from the project name (charset-safe, so it always passes slugValid), shown as
+----- slug: AUTO-DERIVED from the project name (within the length and charset rules of slugValid), shown as
 an editable chip. The derived value is a live convenience; the moment the submitter edits the slug
 themselves it stops tracking the name (slugTouched). Inline validation mirrors the authoritative
 validator FAIL so the most common first-timer mistake is caught at the field, not after a quarantine
 cycle. The blocking gate itself lives in validateSurvey (slugValid), this is just the field-level cue.
-deriveSlug lives in the pure-logic section above (beside slugValid, which it must always satisfy)
+deriveSlug lives in the pure-logic section above (beside slugValid, whose length and charset rules it must satisfy)
 so the node tests can exercise the SLUG_MAX cap directly.
 ```
 
@@ -2195,7 +2203,7 @@ PII-free
 
 URL/Handle/RAiD row: leave as-is
 
------ slug: AUTO-DERIVED from the project name (charset-safe, so it always passes slugValid), shown as an editable chip. The derived value is a live convenience; the moment the submitter edits the slug themselves it stops tracking the name (slugTouched). See docs: portal internals, add-survey.html.
+----- slug: AUTO-DERIVED from the project name (within the length and charset rules of slugValid), shown as an editable chip. The derived value is a live convenience; the moment the submitter edits the slug themselves it stops tracking the name (slugTouched). See docs: portal internals, add-survey.html.
 
 Slug-collision awareness: the derived slug can already match a PUBLISHED survey (e.g. "vulcan 2022" -> vulcan-2022, already served). See docs: portal internals, add-survey.html.
 
