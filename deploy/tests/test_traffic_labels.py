@@ -665,7 +665,9 @@ def test_label_code_exception_falls_back_to_unknown(tmp_path, monkeypatch, capsy
             _line("/data/catalogue.json", "198.51.100.0", date="2026-07-11") + "\n"
             + _line("/data/catalogue.json", "198.51.100.0", date="2026-07-12") + "\n",
             encoding="utf-8")
-    base = {"AUSMT_STATS_DBIP_CSV": str(_DBIP)}
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(_MANIFEST_DOC), encoding="utf-8")
+    base = {"AUSMT_STATS_DBIP_CSV": str(_DBIP), "AUSMT_STATS_MANIFEST": str(manifest)}
     _run_main(monkeypatch, {**base, "AUSMT_DATA_DIR": str(root_off / "data")},
               "2026-07-12T03:30:00Z")
     capsys.readouterr()

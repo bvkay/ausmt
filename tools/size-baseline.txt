@@ -10,8 +10,7 @@ file 2332 gateway/app.py
 file 5677 gateway/curatorpage.py
 file 1999 portal/add-survey.html
 file 1604 portal/src/drawer.js
-func 278 deploy/scripts/aggregate_stats.py::aggregate
-func 104 deploy/scripts/aggregate_stats.py::main
+func 277 deploy/scripts/aggregate_stats.py::aggregate
 func 307 deploy/scripts/alert.sh::write_ops_status
 func 269 deploy/scripts/reconcile.sh::run_pass
 func 125 engine/ausmt_science/ingest/normalize.py::condition_tf
