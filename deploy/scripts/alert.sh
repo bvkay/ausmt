@@ -29,6 +29,7 @@
 #   * a stale / failed serve-reconcile pass (reconcile-status.json age + action), and a failed
 #     publish to the serving replica (publish=failed in the same document).
 #   * a stale or failed nightly backup (newest snapshot age + `systemctl is-failed`).
+#   * a statistics job that stops closing its days, and a front-door log pull that stops.
 #   * KERNEL-side memory growth: unreclaimable slab (/proc/meminfo SUnreclaim) is memory no PROCESS
 #     owns, so container healthchecks, `df` and every RSS figure stay green while the kernel walks
 #     the box into a wedge. Only a procfs read sees it.
@@ -52,6 +53,8 @@
 #   AUSMT_ALERT_RECONCILE_MAX_MIN (default 45) reconcile-status.json older than this (min) fails
 #   AUSMT_ALERT_BACKUP_MAX_H    (default 26)  newest backup snapshot older than this (hours) fails
 #   AUSMT_ALERT_DRILL_MAX_H     (default 192) last restore-drill verdict older than this fails
+#   AUSMT_ALERT_STATS_MAX_H     (default 26)  last good statistics write older than this (hours) fails
+#   AUSMT_ALERT_PULL_MAX_MIN    (default 180) last good front-door log pull older than this (min) fails
 #   AUSMT_ALERT_SUNRECLAIM_MB   (default 2048) unreclaimable kernel slab over this many MB fails
 #   AUSMT_ALERT_SCI_PER_MIN     (default 600)  ACPI interrupts per minute over this rate fails
 #   AUSMT_ALERT_MEMINFO         (default /proc/meminfo) the file the slab reading comes from
@@ -63,7 +66,7 @@
 # follows a value on the same line, so such a line is not a plain number.
 #
 # Dependency-light on purpose: POSIX sh, coreutils, `docker compose`, and `curl`. python3/python is
-# used ONLY to parse the two JSON inputs (compose ps + reconcile-status.json) — the same interpreter
+# used ONLY to parse the JSON inputs and the times in them — the same interpreter
 # reconcile.sh/backup.sh already require on the deploy host; a fragile grep would misparse reordered
 # JSON. Read it top to bottom.
 
@@ -156,6 +159,14 @@ BACKUP_MAX_H="$NUMBER"
 # migration rather than nightly.
 number_setting AUSMT_ALERT_DRILL_MAX_H "${AUSMT_ALERT_DRILL_MAX_H:-}" 192 backup
 DRILL_MAX_H="$NUMBER"
+# The fold runs once a day with up to 30 min of jitter and a 5 min limit, so a healthy write is at most
+# 24 h 35 min old and one missed fold passes the threshold the same morning.
+number_setting AUSMT_ALERT_STATS_MAX_H "${AUSMT_ALERT_STATS_MAX_H:-}" 26 usage-stats
+STATS_MAX_H="$NUMBER"
+# The pull runs hourly with up to 5 min of jitter and a 5 min limit, so a healthy pull is at most
+# 70 min old: one missed pull never fails here, three in a row always do.
+number_setting AUSMT_ALERT_PULL_MAX_MIN "${AUSMT_ALERT_PULL_MAX_MIN:-}" 180 log-pull
+PULL_MAX_MIN="$NUMBER"
 COMPOSE_CMD="${AUSMT_ALERT_COMPOSE:-docker compose}"
 CURL_CMD="${AUSMT_ALERT_CURL:-curl}"
 # A curator pause of auto-rebuild that is active or slow-re-armed past this
@@ -672,6 +683,116 @@ check_backup() {
   fi
   # Reached only with every reading taken; a problem added above outranks it.
   check_ok
+}
+
+# --------------------------------------------------------------------------------------------------
+# Checks d2 and d3: the usage statistics job and the pull of the front-door logs it counts.
+#   Both ask for the age of the last GOOD run, from the record that run leaves behind. A host that has
+#   no record yet gets one full threshold of grace, counted from the first pass that found it missing.
+#   That moment is kept in a watch file which is never moved, so a job that never once succeeds goes
+#   red when the grace ends and stays red.
+# --------------------------------------------------------------------------------------------------
+# judge_record <kind> <record> <watch file> <threshold min>: sets VERDICT to OK, to "GRACE <text>" or
+# to one failure reason. Returns nonzero when the reader did not finish.
+judge_record() {
+  VERDICT="$(AUSMT_JR_MAX_MIN="$4" "$PY" - "$1" "$2" "$3" <<'PYEOF'
+import datetime, json, os, sys
+
+# NOTE: no apostrophes or backticks in this heredoc (it sits inside a $(...) substitution and the
+# POSIX sh on macOS cannot parse them there).
+kind, record, watch = sys.argv[1:4]
+max_min = int(os.environ["AUSMT_JR_MAX_MIN"])
+FMT = "%Y-%m-%dT%H:%M:%SZ"
+now = datetime.datetime.now(datetime.timezone.utc)
+
+def done(text):
+    print(text)
+    raise SystemExit(0)
+
+def read(path, field):
+    # The document and its age in minutes. Anything that cannot be read is a failure reason.
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        at = datetime.datetime.strptime(doc[field], FMT).replace(tzinfo=datetime.timezone.utc)
+    except Exception as exc:
+        done(f"{path} cannot be read ({type(exc).__name__}), so its age is unknown")
+    age = (now - at).total_seconds() / 60.0
+    if age < -5:
+        done(f"{path} is stamped in the future ({doc[field]}), so its age is unknown")
+    return doc, at, age
+
+if not os.path.lexists(record):
+    if not os.path.lexists(watch):
+        tmp = f"{watch}.tmp.{os.getpid()}"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"first_missing": now.strftime(FMT)}, fh)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, watch)
+    doc, at, age = read(watch, "first_missing")
+    since = doc["first_missing"]
+    if age <= max_min:
+        done(f"GRACE no record at {record} yet; it was first missed at {since}")
+    done(f"no good run has ever left a record at {record}; it was first missed at {since}, "
+         f"{int(age)} min ago (threshold {max_min} min)")
+
+field = "generated_at" if kind == "stats" else "last_good_pull"
+doc, at, age = read(record, field)
+if age > max_min:
+    done(f"the last good run was at {doc[field]}, {int(age)} min ago (threshold {max_min} min)")
+if kind == "stats":
+    # A good write closes the day before it. One that closed less left days open, however new it is.
+    closed = doc.get("last_folded_date")
+    if closed != (at.date() - datetime.timedelta(days=1)).isoformat():
+        done(f"the write at {doc[field]} closed days only up to {closed}; the days after it are open")
+    if closed in (doc.get("incomplete_days") or []):
+        done(f"the write at {doc[field]} closed {closed} without all of its logs")
+print("OK")
+PYEOF
+)"
+}
+
+# Turn VERDICT into the verdict of the check in progress: report_record <reader status> <hint>.
+report_record() {
+  if [ "$1" -ne 0 ] || [ -z "$VERDICT" ]; then
+    check_broken "its reader gave no verdict (exit status $1)"
+    return
+  fi
+  case "$VERDICT" in
+    OK) check_ok ;;
+    "GRACE "*) check_no_reading "${VERDICT#GRACE }" ;;
+    *) add_failure "$CHECK: $VERDICT -- $2" ;;
+  esac
+}
+
+check_usage_stats() {
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to look for stats.json in"; return; }
+  [ -n "$PY" ] || { check_broken "no working python3/python on PATH"; return; }
+  hint="see 'journalctl -u ausmt-stats.service' and deploy/README.md, 'When the statistics job fails'"
+  if command -v systemctl >/dev/null 2>&1; then
+    unit_state="$(systemctl is-failed ausmt-stats.service 2>/dev/null)"
+    [ -n "$unit_state" ] || check_broken "systemctl gave no state for ausmt-stats.service"
+    [ "$unit_state" != "failed" ] || add_failure "$CHECK: systemd reports ausmt-stats.service FAILED -- $hint"
+  fi
+  judge_record stats "${AUSMT_STATS_FILE:-$STATE_DIR/stats.json}" "$STATE_DIR/stats-watch.json" $((STATS_MAX_H * 60))
+  report_record $? "$hint"
+}
+
+check_log_pull() {
+  pull_record="${AUSMT_FRONTDOOR_LOG_DEST:-${AUSMT_DATA_DIR:-}/logs/caddy}/frontdoor-pull.json"
+  if [ -z "${AUSMT_FRONTDOOR_LOG_REMOTE:-}" ]; then
+    # A record with no setting is a pull that lost its configuration, not a host that never pulled.
+    if [ -e "$pull_record" ]; then
+      add_failure "$CHECK: AUSMT_FRONTDOOR_LOG_REMOTE is not set but $pull_record shows this host pulls front-door logs -- set it again in deploy/.env, or delete that file if the pull was retired"
+    else
+      check_no_reading "this host pulls no front-door logs (AUSMT_FRONTDOOR_LOG_REMOTE is not set)"
+    fi
+    return
+  fi
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to keep the watch file in"; return; }
+  [ -n "$PY" ] || { check_broken "no working python3/python on PATH"; return; }
+  judge_record pull "$pull_record" "$STATE_DIR/frontdoor-pull-watch.json" "$PULL_MAX_MIN"
+  report_record $? "days stay open until a pull works; see 'journalctl -u ausmt-frontdoor-logs.service'"
 }
 
 # --------------------------------------------------------------------------------------------------
@@ -1238,6 +1359,8 @@ run_check kernel-memory check_kernel_memory
 run_check acpi check_acpi_storm
 run_check reconcile check_reconcile
 run_check backup check_backup
+run_check usage-stats check_usage_stats
+run_check log-pull check_log_pull
 run_check pause check_pause
 run_check pin check_pin
 finish_check

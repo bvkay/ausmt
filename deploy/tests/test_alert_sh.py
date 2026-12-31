@@ -1069,3 +1069,187 @@ def test_every_commented_setting_in_the_example_file_is_a_valid_value():
            if "#" in value or value != value.strip() or "..." in value
            or (name in _NUMERIC_SETTINGS and not re.fullmatch(r"[1-9][0-9]*", value))]
     assert bad == [], "\n".join(bad)
+
+
+# --------------------------------------------------------------------------------------------------
+# The usage statistics job and the front-door log pull: the age of the last good run of each.
+# --------------------------------------------------------------------------------------------------
+def _ago(**delta) -> str:
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(**delta)
+    return then.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stats_doc(written: str, *, days_behind: int = 1, **extra) -> str:
+    closed = datetime.date.fromisoformat(written[:10]) - datetime.timedelta(days=days_behind)
+    return json.dumps({"generated_at": written, "last_folded_date": closed.isoformat(), **extra})
+
+
+def _usage_tree(tmp_path: Path, *, stats: str | None, pull: str | None = None,
+                remote: bool = False) -> dict:
+    tree = _make_tree(tmp_path)
+    for name in [k for k in tree["env"] if k.startswith(("AUSMT_STATS_", "AUSMT_FRONTDOOR_"))]:
+        del tree["env"][name]
+    if stats is not None:
+        (tree["state"] / "stats.json").write_text(stats, encoding="utf-8")
+    logs = tree["data"] / "logs" / "caddy"
+    logs.mkdir(parents=True)
+    tree["pull_record"] = logs / "frontdoor-pull.json"
+    if pull is not None:
+        tree["pull_record"].write_text(pull, encoding="utf-8")
+    if remote:
+        tree["env"]["AUSMT_FRONTDOOR_LOG_REMOTE"] = "caddylog@front-door:"
+    return tree
+
+
+def _pull_doc(at: str) -> str:
+    return json.dumps({"last_good_pull": at})
+
+
+def _assert_all_ok(tree: dict, r: subprocess.CompletedProcess) -> None:
+    assert r.returncode == 0, r.stderr + r.stdout
+    assert "/fail" not in _curl_calls(tree)[-1]
+
+
+def test_a_recent_statistics_write_and_pull_are_ok(tmp_path):
+    """FAILS IF a healthy host at the oldest ages the timers allow (24 h 35 min and 70 min) alarms."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_ago(hours=24, minutes=35)),
+                       pull=_pull_doc(_ago(minutes=70)), remote=True)
+    _assert_all_ok(tree, _run(tree))
+    assert not list(tree["state"].glob("*watch.json")), "no watch starts while records are there"
+
+
+def test_an_old_statistics_write_pings_fail(tmp_path):
+    """FAILS IF a statistics job that has stopped writing stays quiet."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_ago(hours=27)))
+    _assert_fail_ping(tree, _run(tree), "usage-stats: the last good run was at")
+    tree["curl_record"].unlink()
+    _assert_all_ok(tree, _run(tree, {"AUSMT_ALERT_STATS_MAX_H": "30"}))
+
+
+def test_a_new_write_that_left_days_open_or_closed_one_short_pings_fail(tmp_path):
+    """FAILS IF a file written tonight reads as good although a day in it is open or incomplete."""
+    now = _now_iso()
+    tree = _usage_tree(tmp_path / "open", stats=_stats_doc(now, days_behind=6))
+    _assert_fail_ping(tree, _run(tree), "the days after it are open")
+    closed = json.loads(_stats_doc(now))["last_folded_date"]
+    tree = _usage_tree(tmp_path / "short", stats=_stats_doc(now, incomplete_days=[closed]))
+    _assert_fail_ping(tree, _run(tree), "without all of its logs")
+    tree = _usage_tree(tmp_path / "past", stats=_stats_doc(now, incomplete_days=["2026-07-10"]))
+    _assert_all_ok(tree, _run(tree))
+
+
+def test_an_old_pull_pings_fail(tmp_path):
+    """FAILS IF a front-door pull that has stopped stays quiet."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_now_iso()), pull=_pull_doc(_ago(minutes=185)),
+                       remote=True)
+    _assert_fail_ping(tree, _run(tree), "log-pull: the last good run was at")
+    tree["curl_record"].unlink()
+    _assert_all_ok(tree, _run(tree, {"AUSMT_ALERT_PULL_MAX_MIN": "240"}))
+
+
+@pytest.mark.parametrize("bad", ["", "{", "[]", "{}", '{"generated_at": 5, "last_good_pull": 5}',
+                                 '{"generated_at": "soon", "last_good_pull": "soon"}',
+                                 '{"generated_at": "2999-01-01T00:00:00Z", '
+                                 '"last_good_pull": "2999-01-01T00:00:00Z"}'])
+def test_a_usage_record_that_cannot_be_judged_pings_fail(tmp_path, bad):
+    """FAILS IF an unreadable record, or one stamped in the future, reads as healthy."""
+    tree = _usage_tree(tmp_path, stats=bad, pull=bad, remote=True)
+    r = _run(tree)
+    assert r.returncode != 0
+    sent = tree["curl_record"].read_text(encoding="utf-8")
+    assert f"{_URL}/fail" in sent
+    assert "usage-stats:" in sent and "log-pull:" in sent, sent
+
+
+@pytest.mark.parametrize("broken", ["usage-stats", "log-pull"])
+def test_a_usage_check_whose_reader_crashes_is_not_ok(tmp_path, broken):
+    """FAILS IF a crash inside the reader of either record reads as healthy."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_now_iso()), pull=_pull_doc(_now_iso()), remote=True)
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    kind = {"usage-stats": "stats", "log-pull": "pull"}[broken]
+    (shim / "python3").write_text(
+        f'#!/bin/sh\n[ "${{2:-}}" = {kind} ] && exit 3\nexec {shlex.quote(sys.executable)} "$@"\n',
+        encoding="utf-8")
+    (shim / "python3").chmod(0o755)
+    r = _run(tree, path_prepend=str(shim))
+    _assert_fail_ping(tree, r, f"alert: the {broken} check could not run")
+
+
+@pytest.mark.parametrize("setting, check", [("AUSMT_ALERT_STATS_MAX_H", "usage-stats"),
+                                            ("AUSMT_ALERT_PULL_MAX_MIN", "log-pull")])
+@pytest.mark.parametrize("value", ["26h", "-1", "1.5", "026"])
+def test_a_mistyped_usage_threshold_is_named(tmp_path, setting, check, value):
+    """FAILS IF a threshold that is not a plain whole number passes, or its check is not named."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_now_iso()), pull=_pull_doc(_now_iso()), remote=True)
+    r = _run(tree, {setting: value})
+    _assert_fail_ping(tree, r, f"{setting} is not a plain whole number")
+    assert check in r.stdout
+
+
+def test_the_first_passes_after_an_update_are_quiet_and_a_working_job_stays_green(tmp_path):
+    """No record exists until the updated scripts have run once. FAILS IF that alone alarms, or the
+    records arriving inside the grace do not end it."""
+    tree = _usage_tree(tmp_path, stats=None, remote=True)
+    _assert_all_ok(tree, _run(tree))
+    (tree["state"] / "stats.json").write_text(_stats_doc(_now_iso()), encoding="utf-8")
+    tree["pull_record"].write_text(_pull_doc(_now_iso()), encoding="utf-8")
+    for watch in ("stats-watch.json", "frontdoor-pull-watch.json"):
+        (tree["state"] / watch).write_text(json.dumps({"first_missing": _ago(days=90)}), encoding="utf-8")
+    _assert_all_ok(tree, _run(tree))
+
+
+@pytest.mark.parametrize("watch, record, late, early", [
+    ("stats-watch.json", "stats.json", {"hours": 27}, {"hours": 25}),
+    ("frontdoor-pull-watch.json", "frontdoor-pull.json", {"minutes": 185}, {"minutes": 170})])
+def test_a_job_that_never_succeeds_goes_red_and_stays_red(tmp_path, watch, record, late, early):
+    """FAILS IF the grace is renewed by later passes, runs past the threshold, or never ends."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_now_iso()), pull=_pull_doc(_now_iso()), remote=True)
+    for path in (tree["state"] / record, tree["pull_record"].parent / record):
+        path.unlink(missing_ok=True)
+    marker = tree["state"] / watch
+    marker.write_text(json.dumps({"first_missing": _ago(**early)}), encoding="utf-8")
+    _assert_all_ok(tree, _run(tree))
+    started = json.dumps({"first_missing": _ago(**late)})
+    marker.write_text(started, encoding="utf-8")
+    for _ in range(2):
+        tree["curl_record"].unlink()
+        _assert_fail_ping(tree, _run(tree), "no good run has ever left a record")
+        assert marker.read_text(encoding="utf-8") == started
+
+
+def test_a_grace_that_cannot_be_measured_is_not_ok(tmp_path):
+    """FAILS IF a damaged watch file, or one that cannot be written, reads as a fresh grace."""
+    tree = _usage_tree(tmp_path / "damaged", stats=None)
+    (tree["state"] / "stats-watch.json").write_text("{", encoding="utf-8")
+    _assert_fail_ping(tree, _run(tree), "stats-watch.json cannot be read")
+    if os.geteuid() == 0:
+        pytest.skip("root can write to a read-only directory, so the second fault cannot be staged")
+    tree = _usage_tree(tmp_path / "locked", stats=None)
+    tree["state"].chmod(0o555)
+    try:
+        r = _run(tree)
+    finally:
+        tree["state"].chmod(0o755)
+    _assert_fail_ping(tree, r, "alert: the usage-stats check could not run")
+
+
+def test_a_host_that_pulls_nothing_has_no_pull_to_watch(tmp_path):
+    """FAILS IF a host with no pull configured alarms, or one that has pulled and lost its setting
+    does not."""
+    tree = _usage_tree(tmp_path / "none", stats=_stats_doc(_now_iso()))
+    _assert_all_ok(tree, _run(tree))
+    tree = _usage_tree(tmp_path / "lost", stats=_stats_doc(_now_iso()), pull=_pull_doc(_now_iso()))
+    _assert_fail_ping(tree, _run(tree), "AUSMT_FRONTDOOR_LOG_REMOTE is not set")
+
+
+def test_a_failed_statistics_unit_pings_fail(tmp_path):
+    """FAILS IF systemd reports the statistics unit failed and the alert, seeing a file that is still
+    young, says nothing."""
+    tree = _usage_tree(tmp_path, stats=_stats_doc(_now_iso()))
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "systemctl").write_text(
+        '#!/bin/sh\n[ "$2" = ausmt-stats.service ] && echo failed || echo inactive\n', encoding="utf-8")
+    (shim / "systemctl").chmod(0o755)
+    _assert_fail_ping(tree, _run(tree, path_prepend=str(shim)), "ausmt-stats.service FAILED")
