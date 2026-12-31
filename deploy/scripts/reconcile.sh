@@ -8,6 +8,8 @@
 # WHAT IT DOES (in order):
 #   1. sync   — git -C surveys-live pull --ff-only. On failure: write status action=sync_failed and
 #               exit 0 WITHOUT rebuilding (never build from a state we cannot fast-forward to).
+#               Every status write carries last_sync_ok, the time of the last pull that worked: a
+#               failed pull never fails the unit, so alert.sh judges that age instead.
 #   1b. untracked-guard — if surveys-live has UNTRACKED entries under surveys/ (a leftover survey dir
 #               the build would enumerate and SERVE, but git can never remove):
 #               write status action=untracked_blocked naming the dirs, exit 1, DO NOT rebuild.
@@ -216,6 +218,8 @@ prune_builds() {
 # retried every hour indefinitely. Recording the termination is what makes both self-correcting.
 # TRAP_* carry what run_pass knows at the moment of the kill; they stay empty until it knows it.
 TRAP_HEAD=""; TRAP_BUILT=""; TRAP_LOG=""
+# When this pass's pull of surveys-live succeeded; empty until then, also for a write from the trap.
+SYNCED_AT=""
 on_signal() {
   _sig="$1"
   printf 'reconcile: SIG%s received — recording action=failed before exit\n' "$_sig" >&2
@@ -448,6 +452,13 @@ run_publish() {
   return 1
 }
 
+# sync_surveys: fast-forward surveys-live to its remote. Sets sync_out to what git said, and SYNCED_AT
+# only when the pull worked.
+sync_surveys() {
+  sync_out=$(git -C "$SURVEYS_LIVE" pull --ff-only 2>&1) || return 1
+  SYNCED_AT=$(now_utc)
+}
+
 # write_status <action> <head> <built> <build_id> <log_file> [detail]: build reconcile-status.json in
 # a temp file then mv it over the target — an atomic rename so the gateway panel never reads a
 # half-written file. Values are passed as argv (never interpolated into the JSON) so a stray
@@ -470,7 +481,7 @@ write_status() {
   chmod 0644 "$_tmp" || { printf 'reconcile: cannot chmod status tmp %s\n' "$_tmp" >&2; rm -f "$_tmp"; return 1; }
   AUSMT_RS_ACTION="$_action" AUSMT_RS_HEAD="$_head" AUSMT_RS_BUILT="$_built" \
   AUSMT_RS_BUILD_ID="$_build_id" AUSMT_RS_LOG_FILE="$_log_file" AUSMT_RS_DETAIL="$_detail" \
-  AUSMT_RS_LAST_RUN="$(now_utc)" \
+  AUSMT_RS_LAST_RUN="$(now_utc)" AUSMT_RS_SYNCED_AT="$SYNCED_AT" AUSMT_RS_PREVIOUS="$STATUS_FILE" \
   AUSMT_RS_PAUSED="${PAUSED:-0}" AUSMT_RS_PAUSE_EXPIRED="${PAUSE_EXPIRED:-0}" \
   AUSMT_RS_PAUSE_SINCE="${PAUSE_SINCE:-}" \
   AUSMT_RS_PINNED="${PINNED:-0}" AUSMT_RS_PINNED_BUILD="${PINNED_BUILD:-}" \
@@ -495,8 +506,17 @@ elif action in ("rebuilt", "failed") and log_file and os.path.isfile(log_file):
 def orval(name):
     v = os.environ.get(name)
     return v if v else None
+def last_sync_ok():
+    # A pass that did not sync repeats the stored value as it is, even a damaged one: null means that
+    # no sync was ever recorded, which earns a grace in alert.sh.
+    try:
+        with open(os.environ["AUSMT_RS_PREVIOUS"], encoding="utf-8") as fh:
+            return json.load(fh).get("last_sync_ok")
+    except Exception:
+        return None
 doc = {
     "last_run": os.environ["AUSMT_RS_LAST_RUN"],
+    "last_sync_ok": orval("AUSMT_RS_SYNCED_AT") or last_sync_ok(),
     "action": action,
     "head": orval("AUSMT_RS_HEAD"),
     "built": orval("AUSMT_RS_BUILT"),
@@ -580,8 +600,8 @@ PYEOF
   fi
 
   # 1. SYNC: fast-forward-only pull. A diverged/blocked checkout must NOT be built from.
-  if ! sync_out=$(git -C "$SURVEYS_LIVE" pull --ff-only 2>&1); then
-    printf 'reconcile: git pull --ff-only failed (surveys-live diverged?):\n%s\n' "$sync_out" >&2
+  if ! sync_surveys; then
+    printf 'reconcile: git pull --ff-only failed (access token lapsed, or surveys-live diverged?):\n%s\n' "$sync_out" >&2
     head_short=$(git -C "$SURVEYS_LIVE" rev-parse --short HEAD 2>/dev/null || true)
     built_now=$(read_source_commit)
     if [ "$DRY_RUN" -eq 1 ]; then
