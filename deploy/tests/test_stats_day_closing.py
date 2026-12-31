@@ -439,9 +439,10 @@ def test_gaps_that_cannot_be_read_hold_the_day(tmp_path, monkeypatch, gaps):
     assert box.stats()["last_folded_date"] == BEFORE
 
 
-def test_the_gap_rule_uses_the_age_the_front_door_really_keeps():
-    """FAILS IF roll_keep_for changes in the front door's Caddyfile and the constant does not follow."""
-    caddy = (_REPO / "deploy" / "frontdoor" / "Caddyfile").read_text(encoding="utf-8")
+@pytest.mark.parametrize("path", ["frontdoor/Caddyfile", "docker/caddy/Caddyfile"])
+def test_the_gap_rule_uses_the_age_the_web_servers_really_keep(path):
+    """FAILS IF roll_keep_for changes in either Caddyfile and the constant does not follow."""
+    caddy = (_REPO / "deploy" / path).read_text(encoding="utf-8")
     assert re.findall(r"^\s*roll_keep_for\s+(\S+)", caddy, flags=re.M) == [f"{INPUTS.FRONTDOOR_KEEP_DAYS * 24}h"]
 
 
@@ -518,12 +519,117 @@ def test_no_held_state_keeps_a_pulled_copy_past_its_retention(tmp_path, monkeypa
         pytest.skip("root can read a file of any mode, so the fault cannot be staged")
     box = Box(tmp_path, monkeypatch)
     copy = _copy(box, "2026-07-19T06:00:00Z")
+    history = box.file.read_text(encoding="utf-8")
     state(box)
     for night in ("2026-07-20", "2026-07-25", "2026-07-26"):
         assert box.fold(f"{night}T03:40:00Z") == 1
         assert copy.exists(), night
     assert box.fold("2026-07-27T03:40:00Z") == 1
     assert not copy.exists()
+    if state is _first_run:
+        return
+    if state is _refused:
+        assert box.file.read_text(encoding="utf-8") == "{"
+        box.file.write_text(history, encoding="utf-8")
+        box.pulled("2026-07-27T04:00:00Z")
+        assert box.fold("2026-07-27T04:40:00Z") == 1
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-20"), "19 July went with the copy"
+
+
+# ---- a job that could not count for a week --------------------------------------------------------
+def _nights(box, last: int, *, begin: int = 11) -> None:
+    """Hourly pulls stay good and the job runs each night, from `begin` to `last` July."""
+    for night in range(begin, last + 1):
+        copy = box.log(f"access-frontdoor-2026-07-{night - 1}.json", f"2026-07-{night - 1}")
+        os.utime(copy, (_at(f"2026-07-{night - 1}T23:00:00Z"),) * 2)
+        _record(box, f"2026-07-{night}T03:00:00Z")
+        box.fold(f"2026-07-{night}T03:40:00Z")
+
+
+def test_days_whose_copies_expired_while_the_history_was_refused_are_listed(tmp_path, monkeypatch, capsys):
+    """FAILS IF a history that reads again after more than a week closes, as complete, days whose pulled
+    copies the job itself removed, or any day after those is listed, or the job keeps failing."""
+    box = Box(tmp_path, monkeypatch)
+    history = box.file.read_text(encoding="utf-8")
+    box.file.write_text("{", encoding="utf-8")
+    _nights(box, 20)
+    box.file.write_text(history, encoding="utf-8")
+    capsys.readouterr()
+    assert box.fold("2026-07-20T09:00:00Z") == 1
+    err = capsys.readouterr().err
+    assert "SHORT" in err and "deleted" in err
+    assert box.stats()["last_folded_date"] == "2026-07-19"
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-13")
+    assert set(_days("2026-07-13", "2026-07-19")) <= set(box.visits())
+    _nights(box, 21, begin=21)
+    assert box.fold("2026-07-21T04:40:00Z") == 0, "the days are final and do not keep the job failing"
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-13")
+
+
+def test_a_history_repaired_within_the_week_loses_no_day(tmp_path, monkeypatch):
+    """FAILS IF a short refusal lists a day although every log was still there."""
+    box = Box(tmp_path, monkeypatch)
+    history = box.file.read_text(encoding="utf-8")
+    box.file.write_text("{", encoding="utf-8")
+    _nights(box, 16)
+    box.file.write_text(history, encoding="utf-8")
+    assert box.fold("2026-07-16T09:00:00Z") == 0
+    assert "incomplete_days" not in box.stats()
+    assert box.visits() == {BEFORE: 2, **dict.fromkeys(_days(DAY, "2026-07-15"), 1)}
+
+
+def test_an_older_snapshot_put_back_after_a_refusal_lists_the_days_it_cannot_recount(tmp_path, monkeypatch):
+    """FAILS IF days between an old snapshot and the oldest log left close as complete."""
+    box = Box(tmp_path, monkeypatch)
+    old = box.file.read_text(encoding="utf-8")
+    _nights(box, 25)
+    assert "incomplete_days" not in box.stats()
+    box.file.write_text("{", encoding="utf-8")
+    _nights(box, 26, begin=26)
+    box.file.write_text(old, encoding="utf-8")
+    assert box.fold("2026-07-26T09:00:00Z") == 1
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-19")
+
+
+def _aged_out(box) -> Path:
+    return box.state / "stats-aged-out.json"
+
+
+@pytest.mark.parametrize("record", ["", "[]", '{"through": "soon"}', '{"through": "2099-01-01"}'])
+def test_a_record_of_lost_logs_that_cannot_be_read_counts_as_a_loss(tmp_path, monkeypatch, record):
+    """FAILS IF a damaged record, or one a wrong clock wrote, reads as no loss, or lists a day on a host
+    with no day more than a week old."""
+    box = Box(tmp_path, monkeypatch)
+    _aged_out(box).write_text(record, encoding="utf-8")
+    box.log("access.json", DAY)
+    _record(box, "2026-07-11T03:00:00Z")
+    assert box.fold(NIGHT) == 0 and "incomplete_days" not in box.stats()
+    _record(box, "2026-07-18T03:00:00Z")
+    _record(box, "2026-07-20T03:00:00Z")
+    assert box.fold("2026-07-20T03:40:00Z") == 1
+    assert box.stats()["incomplete_days"] == _days(NEXT, "2026-07-13")
+
+
+def test_a_loss_that_cannot_be_recorded_does_not_happen(tmp_path, monkeypatch, capsys):
+    """FAILS IF pulled copies are removed uncounted although the record of it could not be written."""
+    box = Box(tmp_path, monkeypatch)
+    copy = _copy(box, "2026-07-10T06:00:00Z")
+    box.file.write_text("{", encoding="utf-8")
+    _aged_out(box).mkdir()
+    assert box.fold("2026-07-27T03:40:00Z") == 1
+    assert copy.exists() and "no pulled log copy is removed" in capsys.readouterr().err
+
+
+def test_a_disk_that_was_away_for_weeks_lists_no_day(tmp_path, monkeypatch):
+    """FAILS IF nights with no log file at all count as a loss, although nothing was removed."""
+    box = Box(tmp_path, monkeypatch, pulls=False)
+    history = box.file.read_text(encoding="utf-8")
+    box.file.write_text("{", encoding="utf-8")
+    box.logs.rename(box.logs.with_name("away"))
+    assert box.fold("2026-07-25T03:40:00Z") == 1
+    box.logs.with_name("away").rename(box.logs)
+    box.file.write_text(history, encoding="utf-8")
+    assert box.fold("2026-07-25T04:40:00Z") == 0 and "incomplete_days" not in box.stats()
 
 
 # ---- exit codes and healthy output ----------------------------------------------------------------

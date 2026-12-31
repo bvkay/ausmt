@@ -63,7 +63,8 @@ WHAT IT DOES, once a day:
 RAW LOG RETENTION: the box's own log keeps Caddy's ~7-day rotation, and the front-door copies pulled
 onto the box (the access-frontdoor prefix followed by a hyphen) expire after AUSMT_STATS_LOG_RETAIN_DAYS once the
 fold has written stats.json and passed every line they can hold, or on age alone after a pass that closed
-nothing (see expire_pulled_logs).
+nothing. Such a pass records how far back logs may have gone, and those days are listed as incomplete
+when they close (see expire_uncounted_logs).
 
 RETENTION (aggregates only):
   * DAILY rows are a rolling window of AUSMT_STATS_DAILY_KEEP days (default 184, about six months) ending
@@ -118,8 +119,9 @@ from urllib.parse import urlsplit
 # The job runs from the checkout and is not installed, so its sibling module is found by path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stats_inputs import (
-    SCHEMA_VERSION, UTC_FMT, HistoryFault, fold_window, hold_days_for, input_faults, iso_day, load_history,
-    load_json, next_day, prev_day, pull_state, report_open_days, report_short_days)
+    SCHEMA_VERSION, UTC_FMT, HistoryFault, aged_out_through, expire_pulled_logs, expire_uncounted_logs,
+    fold_window, hold_days_for, input_faults, iso_day, load_history, load_json, next_day, prev_day,
+    pull_state, report_open_days, report_short_days)
 
 # The daily aggregation cadence, in minutes — stamped into stats.json as the staleness clock the
 # gateway reads (serve_state.ops_status_stale: stale past ~2 periods => ~2 days).
@@ -291,9 +293,6 @@ _BOX_LOG_NAME = "access.json"
 _BOX_LOG_ROLL = re.compile(
     r"^access-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(\.\d+)?(-[a-z]+)?\.(json|log)(\.gz)?$")
 _FRONTDOOR_LOG_PREFIX = "access-frontdoor"
-# The pulled copies that expire: the front-door name followed by a hyphen, which covers a timestamped
-# roll and a renamed retired-host copy and never the live access-frontdoor.json.
-_EXPIRING_LOG_PREFIX = _FRONTDOOR_LOG_PREFIX + "-"
 # The stated raw-log retention, in days, applied to the pulled copies on the box.
 DEFAULT_LOG_RETAIN_DAYS = 7
 _OPERATOR_UA_PREFIX = "ausmt-ops/"
@@ -2473,41 +2472,6 @@ def _log_retain_days(raw) -> int:
     return days if days >= 0 else DEFAULT_LOG_RETAIN_DAYS
 
 
-def expire_pulled_logs(log_dir, run_dt: dt.datetime, last_folded, retain_days: int) -> tuple[int, int]:
-    """Remove the pulled front-door log copies that are past the stated raw-log retention, and
-    return (removed, failed). A file goes only when all of these hold:
-      * it is a regular file (never a symbolic link or a directory) whose name begins with
-        _EXPIRING_LOG_PREFIX, so the live access-frontdoor.json and the box listener's own files are
-        never considered;
-      * its modification time is more than `retain_days` before `run_dt`;
-      * its modification time is before 00:00 UTC of the day after `last_folded`, so a copy that may
-        hold a line later than the watermark stays however old it is.
-    0 days, no usable watermark or an unreadable directory removes nothing. Never raises."""
-    if retain_days <= 0 or not log_dir or not iso_day(last_folded):
-        return 0, 0
-    try:
-        folded_end = (dt.datetime.strptime(last_folded, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
-                      + dt.timedelta(days=1))
-        cutoff = min((run_dt - dt.timedelta(days=retain_days)).timestamp(), folded_end.timestamp())
-        entries = list(os.scandir(log_dir))
-    except (OSError, OverflowError, ValueError):
-        return 0, 0
-    removed = failed = 0
-    for entry in entries:
-        if not entry.name.startswith(_EXPIRING_LOG_PREFIX):
-            continue
-        try:
-            if not entry.is_file(follow_symlinks=False):
-                continue
-            if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
-                continue
-            os.unlink(entry.path)
-            removed += 1
-        except OSError:
-            failed += 1
-    return removed, failed
-
-
 def _cfg(name: str, default: str) -> str:
     v = os.environ.get(name, "").strip()
     return v if v else default
@@ -2604,8 +2568,7 @@ def _run_pass(data_dir: str) -> int:
     try:
         prev = load_history(stats_file, today, _history_shape())
     except HistoryFault:
-        # A damaged history that waits for repair must not hold raw lines past their stated retention.
-        expire_pulled_logs(log_dir, run_dt, prev_day(today), retain_days)
+        expire_uncounted_logs(stats_file, log_dir, run_dt, retain_days)
         raise
     start_watermark = prev["last_folded_date"] if prev else None
     first_open = next_day(start_watermark)
@@ -2639,11 +2602,12 @@ def _run_pass(data_dir: str) -> int:
     # Unreadable logs count here: pulled copies expire on age while a day waits, so a longer wait could
     # end with the day closed as complete without them.
     any_log = bool(sources) or any(not os.path.isdir(p) for p in skipped_logs)
-    window = fold_window(start_watermark, run_dt, faults, pull, any_log=any_log, retain_days=retain_days)
+    aged_out = aged_out_through(stats_file, run_dt, retain_days)
+    window = fold_window(start_watermark, run_dt, faults, pull, any_log=any_log,
+                         aged_out=aged_out, retain_days=retain_days)
     if window.through is None:
         report_open_days(first_open, faults, pull, hold_days, any_log=any_log)
-        # On age alone: a first run has no watermark, and may wait longer than the stated retention.
-        expire_pulled_logs(log_dir, run_dt, prev_day(today), retain_days)
+        expire_uncounted_logs(stats_file, log_dir, run_dt, retain_days)
         return 1
 
     archive_rows: list[dict] = []
@@ -2685,7 +2649,7 @@ def _run_pass(data_dir: str) -> int:
           + (f"logs_expire_failed={expire_failed} " if expire_failed else "")
           + f"{_label_journal(labels, folded, len(other_logs), label_stats)} "
           f"fold_seconds={time.monotonic() - started:.1f} -> {stats_file}", file=sys.stderr)
-    report_short_days(window.short, faults, pull)
+    report_short_days(window.short, faults, pull, aged_out=aged_out)
     all_closed = folded >= prev_day(today)
     if not all_closed:
         report_open_days(next_day(folded), faults, pull, hold_days, any_log=any_log)
@@ -2703,7 +2667,7 @@ def main(argv=None) -> int:
         return _run_pass(data_dir)
     except HistoryFault as exc:
         print(f"aggregate_stats: REFUSED -- the statistics file cannot be used and was left as it is "
-              f"({exc}). Nothing was counted or written. See the runbook, \"When the statistics job "
+              f"({exc}). Nothing was counted. See the runbook, \"When the statistics job "
               f"fails\".", file=sys.stderr)
     except Exception as exc:  # noqa: BLE001 -- never raise into the timer; note loudly and fail
         print(f"aggregate_stats: aborted ({type(exc).__name__}: {exc})", file=sys.stderr)

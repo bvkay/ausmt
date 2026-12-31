@@ -45,9 +45,10 @@ identification, sessions and funnels are never collected.
 - A day is counted once, when all of its logs have arrived. A day whose logs are late stays uncounted for
   up to six days and is then counted in full. If they are still missing on the sixth day, it is counted
   from what did arrive, and the date is kept in a list of incomplete days. So is the date of a day whose
-  logs were deleted on the public server before they were collected. Neither a waiting day nor a damaged
-  statistics file keeps the collected copy of a rolled log past the retention stated here; only a job that
-  cannot run, or cannot write its file, leaves the copies in place until it is repaired.
+  logs were deleted on the public server before they were collected, and of a day still uncounted a week
+  later because the statistics file could not be used, since its logs may have been deleted by then. Neither
+  a waiting day nor a damaged statistics file keeps the collected copy of a rolled log past the retention
+  stated here. Copies stay longer only while the job cannot run or cannot write its files.
 - Nothing is added in the browser to measure a hand-off. The redirect is a request the reader was
   making anyway and the web server was already logging it, so there is no beacon, no extra request and
   no client-side event: the analytics client stays disabled and the page adds no measurement call.
@@ -318,7 +319,8 @@ The aggregator runs as a daily host timer and the curator Usage page (under Oper
 result. Before the first nightly count has written its file the page says so and shows no figure.
 The job refuses to replace a statistics file it cannot read, and reports a failure whenever a finished
 day is still waiting or is counted from logs it knows to be incomplete. It cannot tell a public server
-that has stopped writing its log from a quiet day. The host's alert watches the job and the pull of
+that has stopped writing its log from a quiet day, and it cannot list the days whose logs were deleted while
+the job itself was not running. The host's alert watches the job and the pull of
 the public server's logs.
 Installing the timer, refreshing the DB-IP Country CSV and rebuilding the state table and the
 network-type table are documented in `deploy/README.md` under "Usage analytics".

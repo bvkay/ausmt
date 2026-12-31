@@ -1183,16 +1183,24 @@ after it stay open too, and the first pass that has the logs counts them all in 
 | Every pull for more than seven days (a host that was switched off) | The front door deleted rolls that nobody pulled. The next good pull records which days that touches, and the pass after it counts what is left of them, lists them in `incomplete_days` and exits 1 once. The later days are counted in full. |
 | Any input, on a first run (no `stats.json` yet) | Every day stays open with no limit. Pulled copies still expire on time, so after a week the history starts later than the logs did. |
 | Every log file (no log dir, an unmounted disk) | Days stay open with no limit: there is nothing to count, and waiting loses nothing. |
-| The statistics file itself is damaged | Nothing closes and nothing is written. See [When the statistics job fails](#when-the-statistics-job-fails). |
+| The statistics file itself is damaged | Nothing closes and `stats.json` is left alone. After seven nights or more of this, logs that were never counted have been deleted for age: the first good pass lists the days that touches in `incomplete_days` and exits 1 once. See [When the statistics job fails](#when-the-statistics-job-fails). |
 
 The limit is six days because the front door deletes its rolls after seven. When
 `AUSMT_STATS_LOG_RETAIN_DAYS` is shorter than six, that number of days is the limit, so an open day never
 keeps a pulled log copy past its stated retention.
 
+A pass that counts nothing still lets pulled copies go for age. It first records how far back logs may be
+gone, in `gateway/state/stats-aged-out.json`: the last day a week old, or as old as a shorter
+`AUSMT_STATS_LOG_RETAIN_DAYS`. A day up to that date that is still open is listed in `incomplete_days` when
+it closes, even if its logs turn out to be there. If the record cannot be written, no copy is removed. Do not
+delete the file; one that cannot be read counts as a loss for every open day that is old enough.
+
 `incomplete_days` lists what the job can tell. It cannot tell a front door that has stopped writing to its
 live log from a quiet one, and after a pull with no earlier record it lists every open day more than a week
 old, even one that lost nothing. The box's own log keeps five rolls: if it rolls more than five times
-while a day is open, the oldest lines go before they are counted. A pull that dies after it copies a new
+while a day is open, or the job does not run at all for more than a week (a stopped timer, an `aborted`
+pass every night) while the web server does, the oldest lines go before they are counted and no day is
+listed. A pull that dies after it copies a new
 roll and before it replaces the live log leaves the same lines in two files; a fold that comes before the
 next good pull may count them twice.
 
@@ -1491,8 +1499,8 @@ journalctl -u ausmt-stats.service -n 20 --no-pager
 | The journal says | Do this |
 | --- | --- |
 | `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it; if it is a damaged `.json.gz`, put a whole copy in its place or move it out of the log dir. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
-| `SHORT -- <days> closed without all of the logs` | Those days are final and their figures are short. Fix the cause as above so the next day is not lost too. If the reason is that no pull came for more than 7 days, there is nothing left to fix: the next pass is green. |
-| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. If the reason is a `last_folded_date` that has not ended, check the clock first (`timedatectl`): when the clock is wrong, correct it and run the job again. Otherwise restore the file as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
+| `SHORT -- <days> closed without all of the logs` | Those days are final and their figures are short. Fix the cause as above so the next day is not lost too. If the reason is that no pull came for more than 7 days, or that the job could not count for so long, there is nothing left to fix: the next pass is green. |
+| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. If the reason is a `last_folded_date` that has not ended, check the clock first (`timedatectl`): when the clock is wrong, correct it and run the job again. Otherwise restore it as below too, unless the reason is only that the file cannot be opened: then give the account the job runs as read access and run the job again. A repair after seven nights or more ends in one `SHORT` line and exit 1; that is expected. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
 | `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |
 | `aborted (...)` | An unexpected error, named in the brackets, often a full disk or a damaged table under `geoip/`. |
 
@@ -1513,8 +1521,10 @@ sudo systemctl start ausmt-stats.timer
 ```
 
 The raw logs cover about seven days, so a snapshot from the last week costs nothing. Restore it within the
-week: pulled copies still expire on time while the history is refused. With an older snapshot, the days
-between it and the oldest log left are not counted again, and `incomplete_days` does not list them. The check of the file finds a cut-short file and a missing
+week: pulled copies still expire on time while the history is refused. After a longer wait, or with an older
+snapshot, the days that were a week old at the last refused pass are counted from what is left and listed in
+`incomplete_days`: the first pass says `SHORT` and exits 1, and the next one is green. This holds for the
+same file made readable again too. The check of the file finds a cut-short file and a missing
 part that every file holds. It cannot see that a whole day or month row, or an optional part such as the
 request labels, is gone, so restore from a snapshot rather than repair the file by hand.
 

@@ -1,5 +1,6 @@
-"""What the usage statistics job may trust and close: its history file, the inputs of a day, and how
-long a day waits for them. Imported by aggregate_stats.py, which counts; nothing here counts.
+"""What the usage statistics job may trust and close: its history file, the inputs of a day, how long
+a day waits for them, and when a pulled log copy goes. Imported by aggregate_stats.py, which counts;
+nothing here counts.
 
 Run as a script it writes the record of a good front-door pull, for deploy/frontdoor/
 ship-frontdoor-logs.sh:  stats_inputs.py record-pull <record file> <time the pull began>"""
@@ -30,6 +31,9 @@ UTC_FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 _ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
+# The pulled copies that expire: the front-door name followed by a hyphen, which covers a timestamped
+# roll and a renamed retired-host copy and never the live access-frontdoor.json.
+_EXPIRING_LOG_PREFIX = "access-frontdoor-"
 # Written into the log dir by deploy/frontdoor/ship-frontdoor-logs.sh after each good pull and read by
 # alert.sh too. The name must not match the access* log globs.
 _PULL_RECORD = "frontdoor-pull.json"
@@ -39,6 +43,8 @@ MAX_HOLD_DAYS = 6
 # roll_keep_for in deploy/frontdoor/Caddyfile, in days. A pull that comes later than this after the one
 # before it finds the older rolls already deleted.
 FRONTDOOR_KEEP_DAYS = 7
+# Written beside stats.json by a pass that lets logs go uncounted: the last day they may have held.
+_AGED_OUT_RECORD = "stats-aged-out.json"
 # A pull can start while a fold is under way; a stamp further ahead than this is a wrong clock.
 _PULL_CLOCK_SLACK = dt.timedelta(hours=1)
 
@@ -313,6 +319,83 @@ def hold_days_for(retain_days: int) -> int:
     return min(MAX_HOLD_DAYS, retain_days) if retain_days > 0 else MAX_HOLD_DAYS
 
 
+def _aged_limit(run_dt: dt.datetime, retain_days: int) -> str:
+    """The last day a pass at `run_dt` finds old enough for its logs to have been deleted: past the
+    pulled-log retention, or past the week the web servers keep a roll."""
+    days = min(FRONTDOOR_KEEP_DAYS, retain_days or FRONTDOOR_KEEP_DAYS)
+    return (run_dt.date() - dt.timedelta(days=days)).isoformat()
+
+
+def aged_out_through(stats_file, run_dt: dt.datetime, retain_days: int) -> str | None:
+    """The last day whose logs may have gone before the job could count them, or None. A record that
+    cannot be read, or that names a day not yet over, counts as every day old enough to be affected."""
+    record = Path(stats_file).with_name(_AGED_OUT_RECORD)
+    if not os.path.lexists(record):
+        return None
+    day = iso_day((load_json(record) or {}).get("through"))
+    return day if day and day < run_dt.date().isoformat() else _aged_limit(run_dt, retain_days)
+
+
+def record_aged_out(stats_file, log_dir, run_dt: dt.datetime, retain_days: int) -> bool:
+    """Record that logs past their retention may go uncounted at this pass, and say whether that
+    worked. With no log file there is nothing to lose and nothing is recorded."""
+    if not any(Path(log_dir).glob("access*")):
+        return True
+    record = Path(stats_file).with_name(_AGED_OUT_RECORD)
+    through = max(_aged_limit(run_dt, retain_days), aged_out_through(stats_file, run_dt, retain_days) or "")
+    tmp = record.with_name(f"{record.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(json.dumps({"through": through}) + "\n", encoding="utf-8")
+        os.replace(tmp, record)
+    except OSError as exc:
+        print(f"aggregate_stats: {record} not written ({type(exc).__name__}), so no pulled log copy is "
+              f"removed", file=sys.stderr)
+        return False
+    return True
+
+
+def expire_pulled_logs(log_dir, run_dt: dt.datetime, last_folded, retain_days: int) -> tuple[int, int]:
+    """Remove the pulled front-door log copies that are past the stated raw-log retention, and
+    return (removed, failed). A file goes only when all of these hold:
+      * it is a regular file (never a symbolic link or a directory) whose name begins with
+        _EXPIRING_LOG_PREFIX, so the live access-frontdoor.json and the box listener's own files are
+        never considered;
+      * its modification time is more than `retain_days` before `run_dt`;
+      * its modification time is before 00:00 UTC of the day after `last_folded`, so a copy that may
+        hold a line later than the watermark stays however old it is.
+    0 days, no usable watermark or an unreadable directory removes nothing. Never raises."""
+    if retain_days <= 0 or not log_dir or not iso_day(last_folded):
+        return 0, 0
+    try:
+        folded_end = (dt.datetime.strptime(last_folded, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
+                      + dt.timedelta(days=1))
+        cutoff = min((run_dt - dt.timedelta(days=retain_days)).timestamp(), folded_end.timestamp())
+        entries = list(os.scandir(log_dir))
+    except (OSError, OverflowError, ValueError):
+        return 0, 0
+    removed = failed = 0
+    for entry in entries:
+        if not entry.name.startswith(_EXPIRING_LOG_PREFIX):
+            continue
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
+                continue
+            os.unlink(entry.path)
+            removed += 1
+        except OSError:
+            failed += 1
+    return removed, failed
+
+
+def expire_uncounted_logs(stats_file, log_dir, run_dt: dt.datetime, retain_days: int) -> None:
+    """Expire the pulled copies on age alone, for a pass that counts nothing: waiting must not hold raw
+    lines past their stated retention. The loss is recorded first, so no copy goes without a word."""
+    if record_aged_out(stats_file, log_dir, run_dt, retain_days):
+        expire_pulled_logs(log_dir, run_dt, prev_day(run_dt.date().isoformat()), retain_days)
+
+
 class FoldWindow(NamedTuple):
     """The last day this pass may close (None: close nothing), and which of the days it closes are
     short of their logs."""
@@ -321,14 +404,15 @@ class FoldWindow(NamedTuple):
 
 
 def fold_window(prev_folded: str | None, run_dt: dt.datetime, faults: list[str],
-                pull: PullState | None, *, any_log: bool, retain_days: int) -> FoldWindow:
+                pull: PullState | None, *, any_log: bool, aged_out: str | None, retain_days: int) -> FoldWindow:
     """Which days may close. With every input present, all complete days up to the last one the pull
     covers. A day after those closes short once it is hold_days_for() days old.
 
     One such day closes per pass, because a host that was switched off may fold before its first pull,
     which still brings the rest. The exception is a day so old that the front door has deleted its
     rolls or its pulled copies are due to expire: waiting gains nothing, so all of those close at once.
-    With no log at all, or no history yet, nothing closes short."""
+    Days up to `aged_out` are short whenever they close. With no log at all, or no history yet, nothing
+    closes short."""
     def back(days: int) -> str:
         return (run_dt.date() - dt.timedelta(days=days)).isoformat()
 
@@ -337,15 +421,16 @@ def fold_window(prev_folded: str | None, run_dt: dt.datetime, faults: list[str],
         ready = last if pull is None or pull.through is None else min(last, pull.through)
         closed = ready if prev_folded is None else max(ready, prev_folded)
         if prev_folded is None or closed >= last:
-            return FoldWindow(closed, _days_in_gaps(prev_folded, closed, pull))
+            return FoldWindow(closed, _days_that_lost_logs(prev_folded, closed, pull, aged_out))
     if closed is None:
         return FoldWindow(None)
     first_open, through = next_day(closed), closed
     if any_log and first_open <= back(hold_days_for(retain_days)):
-        through = max(first_open, back(min(FRONTDOOR_KEEP_DAYS, retain_days or FRONTDOOR_KEEP_DAYS)))
+        through = max(first_open, _aged_limit(run_dt, retain_days))
     if through == prev_folded:
         return FoldWindow(None)
-    return FoldWindow(through, (*_days_in_gaps(prev_folded, closed, pull), *_days_after(closed, through)))
+    return FoldWindow(through, (*_days_that_lost_logs(prev_folded, closed, pull, aged_out),
+                                *_days_after(closed, through)))
 
 
 def _days_after(day: str, through: str) -> list[str]:
@@ -356,24 +441,33 @@ def _days_after(day: str, through: str) -> list[str]:
     return days
 
 
-def _days_in_gaps(prev_folded: str | None, through: str, pull: PullState | None) -> tuple[str, ...]:
-    """The newly closed days whose rolls were gone before a pull came. A first run promises nothing
-    about the days before it, so it has none."""
-    if prev_folded is None or pull is None:
+def _in_gaps(day: str, pull: PullState | None) -> bool:
+    return pull is not None and any((first or day) <= day <= last for first, last in pull.gaps)
+
+
+def _days_that_lost_logs(prev_folded: str | None, through: str, pull: PullState | None,
+                         aged_out: str | None) -> tuple[str, ...]:
+    """The newly closed days whose rolls were gone before a pull came, or whose logs went before the job
+    could count them. A first run promises nothing about the days before it, so it has none."""
+    if prev_folded is None:
         return ()
     return tuple(day for day in _days_after(prev_folded, through)
-                 if any((first or day) <= day <= last for first, last in pull.gaps))
+                 if _in_gaps(day, pull) or day <= (aged_out or ""))
 
 
-def report_short_days(days: tuple[str, ...], faults: list[str], pull: PullState | None) -> None:
+def report_short_days(days: tuple[str, ...], faults: list[str], pull: PullState | None, *,
+                      aged_out: str | None) -> None:
     """Name the days that closed without all of their logs, and why. Silent when there are none."""
     if not days:
         return
     which = days[0] if len(days) == 1 else f"{len(days)} days from {days[0]} to {days[-1]}"
     why = list(faults)
-    if pull is not None and any((first or d) <= d <= last for d in days for first, last in pull.gaps):
+    if any(_in_gaps(day, pull) for day in days):
         why.append(f"no pull came for more than {FRONTDOOR_KEEP_DAYS} days, so the front door had deleted "
                    f"logs that were never pulled")
+    if days[0] <= (aged_out or ""):
+        why.append(f"the job could not count for so long that logs of days up to {aged_out} may have been "
+                   f"deleted first")
     print(f"aggregate_stats: SHORT -- {which} closed without all of the logs, listed in incomplete_days: "
           f"{'; '.join(why) or 'no good front-door pull covers them'}", file=sys.stderr)
 
