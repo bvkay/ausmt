@@ -28,6 +28,8 @@
 #   * a full disk (uploads + builds + the DB all live under $AUSMT_DATA_DIR).
 #   * a stale / failed serve-reconcile pass (reconcile-status.json age + action), and a failed
 #     publish to the serving replica (publish=failed in the same document).
+#   * a survey repository that can no longer be fetched (last_sync_ok in the same document), which
+#     fails no unit and leaves the last build serving.
 #   * a stale or failed nightly backup (newest snapshot age + `systemctl is-failed`).
 #   * a statistics job that stops closing its days, and a front-door log pull that stops.
 #   * KERNEL-side memory growth: unreclaimable slab (/proc/meminfo SUnreclaim) is memory no PROCESS
@@ -51,6 +53,8 @@
 #                               compose.yaml, so the compose ps runs from $AUSMT_CODE_DIR/deploy
 #   AUSMT_ALERT_DISK_PCT        (default 85)  disk-usage %% of the $AUSMT_DATA_DIR filesystem that fails
 #   AUSMT_ALERT_RECONCILE_MAX_MIN (default 45) reconcile-status.json older than this (min) fails
+#   AUSMT_ALERT_SYNC_MAX_H      (default 6)   last good sync of the survey repository older than this
+#                               (hours) fails
 #   AUSMT_ALERT_BACKUP_MAX_H    (default 26)  newest backup snapshot older than this (hours) fails
 #   AUSMT_ALERT_DRILL_MAX_H     (default 192) last restore-drill verdict older than this fails
 #   AUSMT_ALERT_STATS_MAX_H     (default 26)  last good statistics write older than this (hours) fails
@@ -152,6 +156,10 @@ number_setting AUSMT_ALERT_DISK_PCT "${AUSMT_ALERT_DISK_PCT:-}" 85 disk
 DISK_PCT_MAX="$NUMBER"
 number_setting AUSMT_ALERT_RECONCILE_MAX_MIN "${AUSMT_ALERT_RECONCILE_MAX_MIN:-}" 45 reconcile
 RECONCILE_MAX_MIN="$NUMBER"
+# A pass writes its record only when it ends, so behind two cold rebuilds in a row (about 93 min each)
+# a healthy record is more than 3 h old.
+number_setting AUSMT_ALERT_SYNC_MAX_H "${AUSMT_ALERT_SYNC_MAX_H:-}" 6 survey-sync
+SYNC_MAX_H="$NUMBER"
 number_setting AUSMT_ALERT_BACKUP_MAX_H "${AUSMT_ALERT_BACKUP_MAX_H:-}" 26 backup
 BACKUP_MAX_H="$NUMBER"
 # 8 days: the drill runs weekly, so this is one missed run plus slack. Wider than the backup
@@ -532,8 +540,8 @@ check_acpi_storm() {
 #     * action == "failed" (a build/verify failure - the fail-closed state), OR
 #     * action == "untracked_blocked" (the reconcile agent REFUSED to rebuild because surveys-live has
 #       untracked survey dirs the build would serve; needs an operator, no self-heal).
-#   noop/rebuilt/sync_failed are all healthy timer outcomes (they exit 0) and do NOT fail here — a
-#   sync_failed is an operator-visible panel state, not a monitoring alert.
+#   noop/rebuilt/sync_failed do NOT fail here: one failed fetch is a network blip, and check c2 judges
+#   how long fetches have been failing.
 # --------------------------------------------------------------------------------------------------
 check_reconcile() {
   data_dir="${AUSMT_DATA_DIR:-}"
@@ -686,10 +694,10 @@ check_backup() {
 }
 
 # --------------------------------------------------------------------------------------------------
-# Checks d2 and d3: the usage statistics job and the pull of the front-door logs it counts.
-#   A host with no record of a good run yet gets one threshold of grace, counted from the first pass
-#   that found it missing. The watch file that keeps that moment is never moved, or a job that never
-#   succeeds would stay green.
+# Checks c2, d2 and d3: the sync of the survey repository, the usage statistics job and the pull of the
+#   front-door logs it counts. A host with no record of a good run yet gets one threshold of grace,
+#   counted from the first pass that found it missing. The watch file that keeps that moment is never
+#   moved, or a job that never succeeds would stay green.
 # --------------------------------------------------------------------------------------------------
 # judge_record <kind> <record> <watch file> <threshold min>: sets VERDICT to OK, to "GRACE <text>" or
 # to one failure reason. Returns nonzero when the reader did not finish.
@@ -701,12 +709,24 @@ import datetime, json, os, sys
 # POSIX sh on macOS cannot parse them there).
 kind, record, watch = sys.argv[1:4]
 max_min = int(os.environ["AUSMT_JR_MAX_MIN"])
+field = {"stats": "generated_at", "pull": "last_good_pull", "sync": "last_sync_ok"}[kind]
+good = "good sync" if kind == "sync" else "good run"
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 now = datetime.datetime.now(datetime.timezone.utc)
 
 def done(text):
     print(text)
     raise SystemExit(0)
+
+def recorded():
+    # Passes that never synced write the status file too, so there the field is the record.
+    if kind != "sync":
+        return os.path.lexists(record)
+    try:
+        with open(record, encoding="utf-8") as fh:
+            return json.load(fh).get(field) is not None
+    except Exception as exc:
+        done(f"{record} cannot be read ({type(exc).__name__}), so the age of the last good sync is unknown")
 
 def read(path, field):
     # The document and its age in minutes. Anything that cannot be read is a failure reason.
@@ -721,7 +741,7 @@ def read(path, field):
         done(f"{path} is stamped in the future ({doc[field]}), so its age is unknown")
     return doc, at, age
 
-if not os.path.lexists(record):
+if not recorded():
     if not os.path.lexists(watch):
         tmp = f"{watch}.tmp.{os.getpid()}"
         with open(tmp, "w", encoding="utf-8") as fh:
@@ -731,14 +751,14 @@ if not os.path.lexists(record):
     doc, at, age = read(watch, "first_missing")
     since = doc["first_missing"]
     if age <= max_min:
-        done(f"GRACE no record at {record} yet; it was first missed at {since}")
-    done(f"no good run has ever left a record at {record}; it was first missed at {since}, "
+        done(f"GRACE no record of a {good} at {record} yet; it was first missed at {since}")
+    never = "been recorded in" if kind == "sync" else "left a record at"
+    done(f"no {good} has ever {never} {record}; it was first missed at {since}, "
          f"{int(age)} min ago (threshold {max_min} min)")
 
-field = "generated_at" if kind == "stats" else "last_good_pull"
 doc, at, age = read(record, field)
 if age > max_min:
-    done(f"the last good run was at {doc[field]}, {int(age)} min ago (threshold {max_min} min)")
+    done(f"the last {good} was at {doc[field]}, {int(age)} min ago (threshold {max_min} min)")
 if kind == "stats":
     # A good write closes the day before it. One that closed less left days open, however new it is.
     closed = doc.get("last_folded_date")
@@ -764,6 +784,13 @@ report_record() {
     "GRACE "*) check_no_reading "${VERDICT#GRACE }" ;;
     *) add_failure "$CHECK: $VERDICT -- $2" ;;
   esac
+}
+
+check_survey_sync() {
+  [ -d "$STATE_DIR" ] || { check_broken "no gateway/state directory to look for reconcile-status.json in"; return; }
+  [ -n "$PY" ] || { check_broken "no working python3/python on PATH"; return; }
+  judge_record sync "$STATE_DIR/reconcile-status.json" "$STATE_DIR/sync-watch.json" $((SYNC_MAX_H * 60))
+  report_record $? "while the sync is stopped, newly published surveys are not served; see 'journalctl -u ausmt-reconcile.service' and deploy/README.md, 'When the survey sync stops'"
 }
 
 check_usage_stats() {
@@ -1359,6 +1386,7 @@ run_check disk check_disk
 run_check kernel-memory check_kernel_memory
 run_check acpi check_acpi_storm
 run_check reconcile check_reconcile
+run_check survey-sync check_survey_sync
 run_check backup check_backup
 run_check usage-stats check_usage_stats
 run_check log-pull check_log_pull

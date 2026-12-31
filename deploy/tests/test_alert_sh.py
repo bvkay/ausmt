@@ -107,7 +107,8 @@ def _make_tree(tmp_path: Path, *, compose_jsonl: str = _ALL_OK_JSONL,
     if reconcile_last_run is None:
         reconcile_last_run = _now_iso()
     (state / "reconcile-status.json").write_text(
-        '{"last_run":"%s","action":"%s"}' % (reconcile_last_run, reconcile_action),
+        '{"last_run":"%s","action":"%s","last_sync_ok":"%s"}'
+        % (reconcile_last_run, reconcile_action, _now_iso()),
         encoding="utf-8")
 
     backups = data / "backups"
@@ -920,6 +921,7 @@ def test_a_check_that_stops_the_shell_is_named(tmp_path):
 _NUMERIC_SETTINGS = {
     "AUSMT_ALERT_DISK_PCT": "disk",
     "AUSMT_ALERT_RECONCILE_MAX_MIN": "reconcile",
+    "AUSMT_ALERT_SYNC_MAX_H": "survey-sync",
     "AUSMT_ALERT_BACKUP_MAX_H": "backup",
     "AUSMT_ALERT_DRILL_MAX_H": "backup",
     "AUSMT_ALERT_PAUSE_MAX_H": "pause",

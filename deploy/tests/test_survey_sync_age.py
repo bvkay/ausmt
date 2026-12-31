@@ -1,8 +1,10 @@
-"""The record of the last good sync of the survey repository that deploy/scripts/reconcile.sh keeps.
+"""The age of the last good sync of the survey repository: how deploy/scripts/reconcile.sh records it
+and how deploy/scripts/alert.sh judges it.
 
 A pass that cannot fetch exits 0, so a lapsed access token fails no unit. The only signal is the
 moment of the last good fetch getting older, which holds only while every pass that does not sync
-keeps that moment as it was. Nothing here reaches a network.
+keeps that moment as it was. Both scripts run as black boxes over the trees that their own test files
+build, and nothing here reaches a network.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ _HERE = Path(__file__).resolve().parent
 for _entry in (str(_HERE), str(_HERE.parents[1])):
     if _entry not in sys.path:
         sys.path.insert(0, _entry)
+import test_alert_sh as alert  # noqa: E402  (shared harness helpers)
 import test_reconcile_sh as rec  # noqa: E402  (shared harness helpers)
 
 from gateway import curatorpage, serve_state  # noqa: E402
@@ -27,6 +30,7 @@ from gateway import curatorpage, serve_state  # noqa: E402
 pytestmark = pytest.mark.skipif(rec._SH is None or not rec._HAS_GIT, reason="needs a POSIX sh and git")
 
 _STATUS = "reconcile-status.json"
+_WATCH = "sync-watch.json"
 _OLD = "2026-07-10T03:20:00Z"
 # Every key a status file held before the sync record, which its readers rely on.
 _EXISTING_KEYS = {"last_run", "action", "head", "built", "build_id", "log_file", "log_tail", "paused",
@@ -140,3 +144,154 @@ def test_the_curator_page_reads_a_status_with_the_record_as_before(tmp_path):
             (tmp_path / _STATUS).write_text(json.dumps(doc | record), encoding="utf-8")
             pages.append(curatorpage._reconcile_status_block(serve_state.read_reconcile_status(tmp_path)))
         assert action in pages[0] and pages[0] == pages[1] == pages[2]
+
+
+# --------------------------------------------------------------------------------------------------
+# alert.sh: the verdict.
+# --------------------------------------------------------------------------------------------------
+
+def _alert_tree(tmp_path: Path, **record) -> dict:
+    """A healthy host whose newest pass, a moment ago, was a failed fetch; `record` is its sync record."""
+    tree = alert._make_tree(tmp_path)
+    _judge(tree, **record)
+    return tree
+
+
+def _judge(tree: dict, **record) -> None:
+    _previous(tree, json.dumps({"last_run": _now(), "action": "sync_failed", **record}))
+    tree["curl_record"].unlink(missing_ok=True)
+
+
+def _assert_red(tree: dict, r: subprocess.CompletedProcess, needle: str) -> None:
+    """One fail ping that carries `needle`, among the lines of any other check the same fault trips."""
+    body = alert._body(tree)
+    assert r.returncode != 0, r.stdout + r.stderr
+    assert body.count(alert._URL) == 1 and f"{alert._URL}/fail" in body, body
+    assert needle in body, body
+
+
+def test_a_failed_fetch_alone_does_not_alarm(tmp_path):
+    """FAILS IF a fetch that failed inside the threshold alarms, or starts a watch."""
+    tree = _alert_tree(tmp_path, last_sync_ok=alert._ago(hours=5, minutes=50))
+    alert._assert_all_ok(tree, alert._run(tree))
+    assert not (tree["state"] / _WATCH).exists()
+
+
+@pytest.mark.parametrize("action", ["sync_failed", "noop"])
+def test_an_old_sync_pings_fail(tmp_path, action):
+    """FAILS IF a sync older than 6 hours stays quiet, or the setting does not move the limit."""
+    old = alert._ago(hours=6, minutes=10)
+    tree = _alert_tree(tmp_path, last_sync_ok=old, action=action)
+    alert._assert_fail_ping(tree, alert._run(tree), f"survey-sync: the last good sync was at {old}")
+    tree["curl_record"].unlink()
+    alert._assert_all_ok(tree, alert._run(tree, {"AUSMT_ALERT_SYNC_MAX_H": "7"}))
+
+
+@pytest.mark.parametrize("bad", ["", "{", "[]", "null", '{"last_sync_ok": 5}', '{"last_sync_ok": ""}',
+                                 '{"last_sync_ok": false}', '{"last_sync_ok": "soon"}',
+                                 '{"last_sync_ok": "2999-01-01T00:00:00Z"}'])
+def test_a_sync_record_that_cannot_be_judged_pings_fail(tmp_path, bad):
+    """FAILS IF a damaged file, or a time that cannot be read or lies ahead, passes or earns a grace."""
+    tree = _alert_tree(tmp_path)
+    _previous(tree, bad)
+    _assert_red(tree, alert._run(tree), "survey-sync: ")
+    assert not (tree["state"] / _WATCH).exists()
+
+
+def test_a_missing_status_file_pings_fail(tmp_path):
+    """FAILS IF no status file at all reads as a sync that is merely not recorded yet."""
+    tree = _alert_tree(tmp_path)
+    (tree["state"] / _STATUS).unlink()
+    _assert_red(tree, alert._run(tree), "survey-sync: ")
+
+
+@pytest.mark.parametrize("value", ["6h", "-1", "1.5", "06", "6  # hours"])
+def test_a_mistyped_sync_threshold_is_named(tmp_path, value):
+    """FAILS IF a threshold that is not a plain whole number passes, or its check is not named."""
+    tree = _alert_tree(tmp_path, last_sync_ok=_now())
+    r = alert._run(tree, {"AUSMT_ALERT_SYNC_MAX_H": value})
+    alert._assert_fail_ping(tree, r, "AUSMT_ALERT_SYNC_MAX_H is not a plain whole number")
+    assert "survey-sync" in r.stdout
+
+
+def test_a_sync_check_whose_reader_crashes_is_not_ok(tmp_path):
+    """FAILS IF a crash inside the reader reads as healthy."""
+    tree = _alert_tree(tmp_path, last_sync_ok=_now())
+    shim = tmp_path / "bin"
+    shim.mkdir()
+    (shim / "python3").write_text(
+        f'#!/bin/sh\n[ "${{2:-}}" = sync ] && exit 3\nexec {shlex.quote(sys.executable)} "$@"\n',
+        encoding="utf-8")
+    (shim / "python3").chmod(0o755)
+    alert._assert_fail_ping(tree, alert._run(tree, path_prepend=str(shim)),
+                            "alert: the survey-sync check could not run")
+
+
+# --------------------------------------------------------------------------------------------------
+# A status file with no record: one written before the record existed, or by passes that never synced.
+# --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("record", [{}, {"last_sync_ok": None}])
+def test_an_update_is_quiet_until_the_next_pass(tmp_path, record):
+    """FAILS IF a status file from before the update alarms, or the first good sync does not end the
+    grace however old its start is."""
+    tree = _alert_tree(tmp_path, **record)
+    alert._assert_all_ok(tree, alert._run(tree))
+    (tree["state"] / _WATCH).write_text(json.dumps({"first_missing": alert._ago(days=90)}), encoding="utf-8")
+    _judge(tree, last_sync_ok=_now(), action="noop")
+    alert._assert_all_ok(tree, alert._run(tree))
+
+
+@pytest.mark.parametrize("record", [{}, {"last_sync_ok": None}])
+def test_a_host_that_never_syncs_goes_red_and_stays_red(tmp_path, record):
+    """FAILS IF later passes renew the grace, or it runs past the threshold."""
+    tree = _alert_tree(tmp_path, **record)
+    watch = tree["state"] / _WATCH
+    watch.write_text(json.dumps({"first_missing": alert._ago(hours=5, minutes=50)}), encoding="utf-8")
+    alert._assert_all_ok(tree, alert._run(tree))
+    started = json.dumps({"first_missing": alert._ago(hours=6, minutes=10)})
+    watch.write_text(started, encoding="utf-8")
+    for _ in range(2):
+        _judge(tree, **record)
+        alert._assert_fail_ping(tree, alert._run(tree), "survey-sync: no good sync has ever been recorded")
+        assert watch.read_text(encoding="utf-8") == started
+
+
+def test_a_grace_that_cannot_be_kept_is_not_ok(tmp_path):
+    """FAILS IF a damaged watch file, or one that cannot be written, reads as a fresh grace."""
+    tree = _alert_tree(tmp_path / "damaged")
+    (tree["state"] / _WATCH).write_text("{", encoding="utf-8")
+    alert._assert_fail_ping(tree, alert._run(tree), f"{_WATCH} cannot be read")
+    if os.geteuid() == 0:
+        pytest.skip("root can write to a read-only directory, so the second fault cannot be staged")
+    tree = _alert_tree(tmp_path / "locked")
+    tree["state"].chmod(0o555)
+    try:
+        r = alert._run(tree)
+    finally:
+        tree["state"].chmod(0o755)
+    _assert_red(tree, r, "alert: the survey-sync check could not run")
+
+
+def test_a_lapsed_token_from_the_update_to_the_repair(tmp_path):
+    """Both scripts over one state dir. FAILS IF the record one writes is not the record the other
+    judges: green after a good pass, red once fetches have failed for too long, green after a repair."""
+    (tmp_path / "repo").mkdir()
+    repo = rec._make_tree(tmp_path / "repo", source_commit="deadbeef")
+    rec._at_head(repo)
+    tree = _alert_tree(tmp_path / "host")
+
+    def both(**aged) -> subprocess.CompletedProcess:
+        assert rec._run(repo).returncode == 0
+        doc = {**rec._status(repo), **aged}
+        _previous(repo, json.dumps(doc))
+        _judge(tree, **doc)
+        return alert._run(tree)
+
+    alert._assert_all_ok(tree, both())
+    _break_remote(repo)
+    alert._assert_all_ok(tree, both())
+    both(last_sync_ok=alert._ago(hours=7))
+    alert._assert_fail_ping(tree, both(), "survey-sync: the last good sync was at")
+    rec._git(repo["surveys"], "remote", "set-url", "origin", str(repo["origin"]))
+    alert._assert_all_ok(tree, both())

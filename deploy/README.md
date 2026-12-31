@@ -493,7 +493,9 @@ confirm commit+push through the **same fail-closed publish machinery** as an app
 The **serve-reconcile agent** closes the "published ≠ served" gap so the shell-less curator never has
 to run `make` by hand. A systemd timer runs `deploy/scripts/reconcile.sh` every ~15 min; each pass:
 
-1. `git -C surveys-live pull --ff-only` (a diverged checkout ⇒ status `sync_failed`, **no** rebuild —
+1. `git -C surveys-live pull --ff-only` (a fetch that fails or a diverged checkout: status
+   `sync_failed`, **no** rebuild, exit 0. One failed fetch is a network blip; the alert turns red once
+   the last good sync is 6 hours old, see [When the survey sync stops](#when-the-survey-sync-stops);
    never build from a state you cannot fast-forward to);
 2. compares the served build's `source_commit` (from `site-data/current/build.json` — the build ROOT;
    the portal's `/data/build.json` URL maps to this same file because Caddy strips the `/data` prefix)
@@ -646,7 +648,7 @@ JS in the curator origin). preview-data is already embargo-safe + PII-scrubbed b
 | **The C13 "Submit to AusMT" button never appears on Add Survey** | The gateway is not up/reachable, so the `/gateway/healthz` probe fails and the UI stays in manual-PR mode. | Bring the gateway up (section 3); `curl 127.0.0.1:8444/gateway/healthz` on the box; check Caddy is proxying `/gateway/*`. |
 | **Two checkouts / edits not taking effect** | You are running compose/`make` from a *different* checkout than the one you edited. | `git -C "$AUSMT_CODE_DIR" log -1` and compare to where you ran the command; standardise on the single `$AUSMT_CODE_DIR`. `make preflight` reports the live checkout + its origin freshness. |
 | **Curator pressed "Request rebuild" but nothing happens** | The **C40 reconcile timer is not installed** (the button only writes `gateway/state/rebuild.request`; the host timer is what consumes it). | `systemctl list-timers ausmt-reconcile.timer` — if it is not listed, install it (§3 "Serve reconcile"). Confirm `gateway/state/rebuild.request` exists (the button wrote it) and will be picked up on the next tick, or run `sudo systemctl start ausmt-reconcile.service` to consume it now. |
-| **Serve-state panel shows `sync_failed`** | `git pull --ff-only` on `surveys-live` **diverged** — the local checkout has commits/edits not on origin, so it cannot fast-forward. The reconcile agent refuses to build from an un-syncable state (by design) and does **not** rebuild. | Inspect: `git -C "$AUSMT_DATA_DIR/surveys-live" status` and `git -C … log --oneline origin/main..HEAD`. Reconcile the divergence (usually a stray local edit — review, then `git -C … reset --hard origin/main` if the local commits are unwanted, or push them). The next tick then syncs + rebuilds. |
+| **Serve-state panel shows `sync_failed`** | `git pull --ff-only` on `surveys-live` failed. Either the fetch never worked (network, or a **lapsed access token**), or the checkout has **diverged**: it holds commits or edits that are not on origin, so it cannot fast-forward. The agent never builds from a state it cannot sync, and the unit still exits 0. | `journalctl -u ausmt-reconcile.service -n 40` shows what git said. A refused login or a failed fetch: see [When the survey sync stops](#when-the-survey-sync-stops). A divergence: inspect with `git -C "$AUSMT_DATA_DIR/surveys-live" status` and `git -C ... log --oneline origin/main..HEAD`, then push the local commits, or `git -C ... reset --hard origin/main` once you have confirmed that they are unwanted. The next tick syncs and rebuilds. |
 | **Serve-state panel shows `failed`** (old data still serving) | The rebuild `build`/`verify` step failed; the atomic swap left the **previous** build serving (correct fail-closed behaviour). | Read the `log_tail` in the panel (or the full `site-data/logs/<ts>.build.log`, path in `reconcile-status.json`). Same causes as a manual `rebuild-data` failure (see the rows above — stale/dirty image, a bad survey package). Fix the cause; the next drift/button press/tick retries. The request file is already consumed, so it does **not** crash-loop. |
 | **Serve-state panel shows `failed` and the detail says `KILLED BY THE KERNEL FOR RUNNING OUT OF MEMORY`** (incident 2026-08-15: five nightly builds in a row) | The kernel's out-of-memory killer terminated the engine build (`Out of memory: Killed process ... (python) ... anon-rss:13740244kB ... UID:10001` in `journalctl -k`); the box does not have enough free RAM for the corpus. The reconcile agent asks the kernel journal for its own build window and names this by cause; the previous build keeps serving. `make doctor` also FAILs on any kernel OOM kill in the last 24 h. | Read the kernel lines in the panel detail. Bridge: add swap (`fallocate -l 32G /swapfile && mkswap /swapfile && swapon /swapfile`) or RAM. Then look at `build_report.json` `peak_rss_mib` on the last good build (also on the serve screen's build inventory): the engine's memory is bounded per station, not per corpus (about 1 GiB at 1,400 stations), so a peak near the box's RAM at a normal corpus means the per-station bound has regressed; `engine/tests/test_build_memory.py` is the pin to run. If the panel detail (or `make doctor`) says instead that the **kernel journal could not be read** by the user, the kill is not ruled out, only invisible: run install step 0c (`sudo usermod -aG systemd-journal "$USER"`, re-login) so the next failure is named by cause. |
 | **Reconcile exits 1 with `state dir not writable` / `cannot create log dir`** | The **one-time ownership prep (install step 0) is missing**: `site-data/` is uid-10001-owned and `gateway/state/` is 10002-owned, so the operator's reconcile pass cannot write its log dir or status file. The script fails early and loudly rather than half-running (the 2026-07-08 first-install symptom). | Run install step 0 (the `install -d` + shared-group commands), re-login (group membership), then `sudo systemctl start ausmt-reconcile.service` to re-run the pass. |
@@ -704,8 +706,8 @@ compose service, so it is monitored with systemd, not a compose healthcheck:
 | What | Check |
 |---|---|
 | Timer is scheduled | `systemctl list-timers ausmt-reconcile.timer` (shows the next/last run) |
-| Last pass result | `systemctl status ausmt-reconcile.service` — a non-zero exit (a `failed` build) shows here; `sync_failed`/`noop`/`rebuilt` all exit 0 |
-| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"` — `action`, `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file |
+| Last pass result | `systemctl status ausmt-reconcile.service`: a non-zero exit (a `failed` build) shows here; `sync_failed`/`noop`/`rebuilt` all exit 0 |
+| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"`: `action`, `last_sync_ok` (the last time the survey repository was fetched, `null` if never recorded), `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file, without `last_sync_ok` |
 | Build forensics | `site-data/logs/<ts>.build.log` (newest 20 kept), the full captured build output for the pass |
 
 **`gw-runner` has NO healthcheck — deliberately, not an oversight.** When idle the runner writes
@@ -747,7 +749,8 @@ timeout covers "the box is gone".
 |---|---|
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
-| Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
+| Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45**, three missed ticks), or `action` is `failed` or `untracked_blocked`, or `publish` is `failed`. (`sync_failed`/`noop`/`rebuilt` do **not** alert here; they are panel states, see §4.) |
+| Survey sync | the last good sync of the survey repository (`last_sync_ok` in the same file) is older than `AUSMT_ALERT_SYNC_MAX_H` h (**6**), or the file or that time cannot be read. |
 | Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is older than `AUSMT_ALERT_DRILL_MAX_H` h (**192**, 8 days), or is missing, failed or holds no readable verdict. |
 | Usage statistics | the last good statistics write (`generated_at` in `gateway/state/stats.json`) is older than `AUSMT_ALERT_STATS_MAX_H` h (**26**), or the newest write left a finished day open or closed it short, or `systemctl is-failed ausmt-stats.service` reports the unit failed, or the file cannot be read. |
 | Front-door log pull | the last good pull (`logs/caddy/frontdoor-pull.json`) is older than `AUSMT_ALERT_PULL_MAX_MIN` min (**180**), or its record cannot be read. Checked only where `AUSMT_FRONTDOOR_LOG_REMOTE` is set; a record with no setting beside it also fails, because it means the setting was lost. |
@@ -757,10 +760,13 @@ timeout covers "the box is gone".
 The two usage thresholds come from the timers. The fold starts within 30 minutes of 03:35 UTC each day,
 so a healthy write is never older than 24 h 35 min. The pull starts within 5 minutes of each hour, so a
 healthy pull is never older than 70 minutes: one missed pull does not alarm, three in a row always do.
+The survey sync runs every 15 minutes but is recorded only when its pass ends, so a rebuild adds its own
+length; raise `AUSMT_ALERT_SYNC_MAX_H` if two rebuilds in a row can take longer than 6 hours.
 While no record exists at all, the alert allows one threshold of grace from the first pass that found it
-missing (kept in `gateway/state/stats-watch.json` and `gateway/state/frontdoor-pull-watch.json`), then
-goes red and stays red until a run succeeds. Later passes never renew the grace. The usage statistics
-are expected on every box that runs the alert, so install `ausmt-stats.timer` with it.
+missing (kept in `gateway/state/stats-watch.json`, `gateway/state/frontdoor-pull-watch.json` and
+`gateway/state/sync-watch.json`), then goes red and stays red until a run succeeds. Later passes never
+renew the grace. The usage statistics are expected on every box that runs the alert, so install
+`ausmt-stats.timer` with it.
 
 Both kernel legs record their reading in `ops-status.json` (`kernel.sunreclaim_mb`,
 `kernel.acpi_per_min`) on **every** pass, so the curator floor shows a series rather than only the
@@ -787,6 +793,7 @@ reboot, it is not a reason to refuse a release.
 | Fail line | Do this |
 | --- | --- |
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
+| `survey-sync: ...` | See [When the survey sync stops](#when-the-survey-sync-stops). |
 | `usage-stats: ...` | See [When the statistics job fails](#when-the-statistics-job-fails). |
 | `log-pull: ...` | Run `sudo systemctl start ausmt-frontdoor-logs.service` and read `journalctl -u ausmt-frontdoor-logs.service`: the tailnet, the ssh key or the ACL is the usual cause. `holds no access-frontdoor.json` means the path in `AUSMT_FRONTDOOR_LOG_REMOTE` is wrong or the front door does not write its log. Nothing is lost yet; the statistics job holds its days open (see [How long a day waits for its logs](#how-long-a-day-waits-for-its-logs)). |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
@@ -807,6 +814,50 @@ value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
 
 All OK => one success beat to the ping URL. Any failure => a ping to `<url>/fail` with the failure
 lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service` shows it too.
+
+#### When the survey sync stops
+
+The box fetches the survey repository every 15 minutes with the access token (or key) of the account that
+runs `ausmt-reconcile.service`. When that token lapses, every fetch fails. No unit turns red, because one
+failed fetch is a network blip, and the site keeps serving the last build. What you see:
+
+- at once: the serve-state panel shows `sync_failed`, and surveys published since then are not served;
+- after 6 hours without a good sync: the alert goes red with `survey-sync: the last good sync was at ...`
+  and stays red until a sync works.
+
+`no good sync has ever been recorded` means that no fetch has worked since the box began to record them.
+`cannot be read` or `is stamped in the future` means that the age is unknown: check the clock
+(`timedatectl`) and the access to `gateway/state/`; the next good sync writes the record again.
+
+1. Read what git said: `journalctl -u ausmt-reconcile.service -n 40 --no-pager`. `Authentication failed`,
+   `could not read Username`, `Repository not found` or `Permission denied (publickey)` mean the token or
+   key. `Could not resolve host` or a timeout means the network. `Not possible to fast-forward` means that
+   the checkout diverged: see the `sync_failed` row in §4.
+2. For a lapsed token, issue a new one at the Git host with read access to the survey repository, and note
+   its expiry date somewhere you will see it. As the `User=` of the unit, find where the old one is kept:
+
+   ```sh
+   systemctl show -p User ausmt-reconcile.service
+   git -C "$AUSMT_DATA_DIR/surveys-live" config --show-origin --get-all credential.helper
+   git -C "$AUSMT_DATA_DIR/surveys-live" remote -v    # may print a token kept in the URL: do not share it
+   ```
+
+   Replace it there. The curator publish uses its own copy in `AUSMT_GIT_CREDS_DIR` (see
+   [Curator publish credentials](#curator-publish-credentials)); if that is the same token, replace it
+   there too, or approvals end in `PUBLISH_FAILED`.
+3. Test it, then run a pass. The first command must not ask for a name or a password:
+
+   ```sh
+   GIT_TERMINAL_PROMPT=0 git -C "$AUSMT_DATA_DIR/surveys-live" fetch
+   sudo systemctl start ausmt-reconcile.service      # syncs, and rebuilds if surveys are waiting
+   grep last_sync_ok "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"
+   ```
+
+   The next alert pass is green. Nothing is lost: the first good sync brings every waiting survey.
+
+**After an update from a version without this record** the status file holds no `last_sync_ok` until the
+first reconcile pass ends. The alert stays green for that time, and goes red after 6 hours if no sync has
+worked by then, so a token that had already lapsed shows on the day of the update.
 
 #### Set up the external check (one-time)
 
