@@ -2324,7 +2324,8 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
     so no archive is read twice.
 
     Tolerant, as the whole file is (retention pin): a missing dir, an unreadable file, or a
-    truncated/non-gzip archive contributes no lines from THAT file and never raises.
+    truncated/non-gzip archive contributes no lines from THAT file and never raises. A damaged
+    archive is reported like a file that cannot be opened: the lines it lost are lost to the day.
 
     TOLERANT IS NOT SILENT, and the difference cost real days. The box's own access.json was
     root:root 0600, every open raised, and this function swallowed it: the fold ran for days on the
@@ -2332,11 +2333,6 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
     A file that the glob MATCHED but that could not be OPENED is an operational fault, so it is named
     on stderr and recorded in `skipped` (an optional list the caller passes to get the count into the
     journal line). Never raising is unchanged; being quiet about it is not.
-
-    A gzip archive gets the distinction it earns. Failing to OPEN it is the same fault as above and is
-    reported. Opening it and finding it is not a gzip stream (or is truncated mid-stream) is the
-    already-documented salvage case, expected of a hand-placed or half-pulled archive, and stays a
-    silent skip: it must not turn a routine recovery into a nightly warning.
 
     `with_source` returns (source, line) pairs instead, where source is _log_source of the file name,
     so the fold can tell a box-log line from a front-door one. `other_files`, when given, receives the
@@ -2381,10 +2377,10 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
         try:
             with gzip.open(raw, "rt", encoding="utf-8", errors="replace") as fh:
                 _take(f, fh.read())
-        except (OSError, EOFError, zlib.error):
-            # Not a gzip stream, truncated, or corrupt mid-stream. Skip this archive and keep the
-            # readable ones: one bad file must never cost a whole fold (gzip.BadGzipFile is an OSError).
-            continue
+        except (OSError, EOFError, zlib.error) as exc:
+            # Not a gzip stream, truncated, or corrupt mid-stream (gzip.BadGzipFile is an OSError). The
+            # readable files still count: one bad archive must never cost a whole fold.
+            _unreadable(f, exc)
         finally:
             raw.close()
     return lines

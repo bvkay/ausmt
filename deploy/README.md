@@ -1170,10 +1170,10 @@ longer needed and is never read again. That is why a day closes only when its lo
 #### How long a day waits for its logs
 
 A day closes when every input is present: the log dir, the box's own log, every log file that can hold
-its lines, the served `manifest.json` and, where `AUSMT_FRONTDOOR_LOG_REMOTE` is set, the front-door log
-and a good pull that **began after the day ended** (00:00 UTC). A pull is good only when the front
-door still offers its live `access-frontdoor.json`, which it does on the quietest day; a pull that finds
-no such file fails. Otherwise the day stays open, the days
+its lines (a damaged `.json.gz` archive counts as missing), the served `manifest.json` and, where
+`AUSMT_FRONTDOOR_LOG_REMOTE` is set, the front-door log and a good pull that **began after the day ended**
+(00:00 UTC). A pull is good only when the front door still offers its live `access-frontdoor.json`, which
+it does on the quietest day; a pull that finds no such file fails. Otherwise the day stays open, the days
 after it stay open too, and the first pass that has the logs counts them all in full.
 
 | What is missing | What happens |
@@ -1479,7 +1479,7 @@ journalctl -u ausmt-stats.service -n 20 --no-pager
 
 | The journal says | Do this |
 | --- | --- |
-| `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
+| `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it; if it is a damaged `.json.gz`, put a whole copy in its place or move it out of the log dir. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
 | `SHORT -- <day> closed without all of its logs` | That day is final and its figures are short. Fix the cause as above so the next day is not lost too. |
 | `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. Restore it as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
 | `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |

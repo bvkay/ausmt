@@ -258,7 +258,7 @@ def test_compressed_rolled_logs_are_folded_and_a_corrupt_archive_is_skipped(tmp_
     rolled before that setting shipped (or an operator hand-placing a salvaged archive) has whole days
     sitting in access*.json.gz. The fold reads a day once and then advances its watermark past it, so a
     .gz the glob never opens is a day lost for good. Every compressed sibling must be read, and a
-    corrupt/truncated archive must be skipped SILENTLY without costing the readable ones. FAILS IF a
+    corrupt/truncated archive must be skipped without costing the readable ones. FAILS IF a
     .gz roll is ignored, or if one bad archive raises or suppresses the good ones."""
     logdir = tmp_path / "caddy"
     logdir.mkdir()
@@ -1756,13 +1756,13 @@ def test_an_unreadable_log_file_is_named_and_counted_rather_than_swallowed(tmp_p
         assert len(lines) == 1, f"the readable sibling must still fold: {lines}"
         assert skipped == [str(locked)], f"the unreadable file must be counted: {skipped}"
         assert "access-2026-07-09T03-25-02.001.json" in err, f"and named on stderr: {err}"
-        # A corrupt gz is a different case and stays a silent skip: it is the documented salvage
-        # path, not an operational fault, and it must not become a nightly warning.
-        (logdir / "access-2026-07-08T03-25-00.000.json.gz").write_text("not gzip", encoding="utf-8")
-        quiet: list[str] = []
-        AGG.read_log_lines(logdir, skipped=quiet)
-        capsys.readouterr()
-        assert quiet == [str(locked)], f"a corrupt archive is not an unreadable file: {quiet}"
+        # A corrupt archive lost its lines just the same, so it is named and counted too.
+        corrupt = logdir / "access-2026-07-08T03-25-00.000.json.gz"
+        corrupt.write_text("not gzip", encoding="utf-8")
+        both: list[str] = []
+        AGG.read_log_lines(logdir, skipped=both)
+        assert both == [str(locked), str(corrupt)]
+        assert corrupt.name in capsys.readouterr().err
     finally:
         locked.chmod(0o644)
 

@@ -9,6 +9,7 @@ first pass that could close it.
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import importlib.util
 import json
 import os
@@ -324,6 +325,20 @@ def test_a_host_back_from_a_long_stop_closes_one_day_not_a_backlog(tmp_path, mon
     box.log("access.json", BEFORE)
     assert box.fold("2026-07-25T03:40:00Z") == 1
     assert box.stats()["last_folded_date"] == DAY
+
+
+def test_a_damaged_archive_holds_the_day_it_may_have_lines_for(tmp_path, monkeypatch, capsys):
+    """FAILS IF a cut-short compressed roll is skipped in silence and its day closes without it."""
+    box = Box(tmp_path, monkeypatch, pulls=False)
+    box.log("access.json", NEXT)
+    roll = box.logs / "access-2026-07-10T23-00-00.000.json.gz"
+    whole = gzip.compress((_visit(DAY) * 50).encode())
+    roll.write_bytes(whole[:len(whole) // 2])
+    os.utime(roll, (_at("2026-07-10T23:00:00Z"),) * 2)
+    assert box.fold(NIGHT) == 1
+    assert box.stats()["last_folded_date"] == BEFORE and roll.name in capsys.readouterr().err
+    roll.write_bytes(whole)
+    assert box.fold(NIGHT) == 0 and box.visits() == {BEFORE: 1, DAY: 50}
 
 
 def test_with_no_log_at_all_a_day_never_closes(tmp_path, monkeypatch, capsys):
