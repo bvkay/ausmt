@@ -23,7 +23,10 @@ name: build-products
 
 on:
   workflow_dispatch:
+  # Main only: a pull request is covered by the pull_request trigger below, so a push to its branch
+  # would run the same check a second time.
   push:
+    branches: [main]
     paths:
       - "engine/**"
       - "contract/**"
@@ -33,8 +36,8 @@ on:
       - "portal/tools/gen_config.py"
       - ".github/workflows/build-products.yml"
   # Also run on pull requests touching the engine subtree, so a fork/branch PR gets the full
-  # engine lane (build + tests + skip accounting) BEFORE merge. On the push trigger alone a PR
-  # that broke the engine shows zero checks here (portal-ci.yml and
+  # engine lane (build + tests + skip accounting) BEFORE merge. The push trigger covers main alone, so
+  # without this one a PR that broke the engine shows zero checks here (portal-ci.yml and
   # deploy-images.yml already run on pull_request; this keeps build-products.yml in line).
   pull_request:
     paths:
