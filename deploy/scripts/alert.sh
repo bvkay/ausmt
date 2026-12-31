@@ -66,7 +66,7 @@
 # follows a value on the same line, so such a line is not a plain number.
 #
 # Dependency-light on purpose: POSIX sh, coreutils, `docker compose`, and `curl`. python3/python is
-# used ONLY to parse the JSON inputs and the times in them — the same interpreter
+# used ONLY to parse the JSON inputs and the times in them: the same interpreter
 # reconcile.sh/backup.sh already require on the deploy host; a fragile grep would misparse reordered
 # JSON. Read it top to bottom.
 
@@ -687,10 +687,9 @@ check_backup() {
 
 # --------------------------------------------------------------------------------------------------
 # Checks d2 and d3: the usage statistics job and the pull of the front-door logs it counts.
-#   Both ask for the age of the last GOOD run, from the record that run leaves behind. A host that has
-#   no record yet gets one full threshold of grace, counted from the first pass that found it missing.
-#   That moment is kept in a watch file which is never moved, so a job that never once succeeds goes
-#   red when the grace ends and stays red.
+#   A host with no record of a good run yet gets one threshold of grace, counted from the first pass
+#   that found it missing. The watch file that keeps that moment is never moved, or a job that never
+#   succeeds would stay green.
 # --------------------------------------------------------------------------------------------------
 # judge_record <kind> <record> <watch file> <threshold min>: sets VERDICT to OK, to "GRACE <text>" or
 # to one failure reason. Returns nonzero when the reader did not finish.

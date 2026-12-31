@@ -308,7 +308,6 @@ OPERATOR_UNKNOWN = "unknown"
 _OPERATOR_LIST_PARTS = ("stats-private", "operator-networks.txt")
 # The switch is the first day of a month, so a labelled month is labelled from its first day.
 _LABELS_FROM_RE = re.compile(r"^\d{4}-\d{2}-01$")
-# A bare ISO day, the only form a count-free date key in stats.json may take.
 
 # THE CLIENT CLASS, for a non-operator request on a labelled day. Precedence:
 #   * a declared crawler is not a class: it stays excluded and is tallied in crawler_excluded;
