@@ -77,15 +77,25 @@ mkdir -p "$DEST"
 # on the box for the same reason.
 # The time is taken BEFORE the copy: a line written while rsync runs may not be in it.
 began="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-# shellcheck disable=SC2086 -- RSYNC_CMD / SSH_CMD may be multi-word overrides (tests pass `sh shim.sh`).
 log "pulling access-frontdoor logs from $REMOTE -> $DEST"
-$RSYNC_CMD -az \
-  -e "$SSH_CMD" \
-  --include='access-frontdoor*.json' \
-  --include='access-frontdoor*.json.gz' \
-  --exclude='*' \
-  "$REMOTE/" "$DEST/" \
-  || die "rsync of front-door logs failed — check the tailnet, the ssh key, and the ACL (box -> VPS:22)."
+# shellcheck disable=SC2086 -- RSYNC_CMD / SSH_CMD may be multi-word overrides (tests pass `sh shim.sh`).
+front_door_rsync() {
+  $RSYNC_CMD -az \
+    -e "$SSH_CMD" \
+    --include='access-frontdoor*.json' \
+    --include='access-frontdoor*.json.gz' \
+    --exclude='*' \
+    "$REMOTE/" "$@"
+}
+front_door_rsync "$DEST/" \
+  || die "rsync of front-door logs failed: check the tailnet, the ssh key, and the ACL (box -> VPS:22)."
+
+# rsync also succeeds when it finds nothing to copy, and the server keeps its live log even on a quiet
+# day, so a source without that file is the wrong path. With no destination rsync lists the source,
+# over the same read-only command the log account's gate admits.
+listing="$(front_door_rsync)" || die "the logs were copied but the source could not be listed to check it."
+printf '%s\n' "$listing" | grep -q '[[:space:]]access-frontdoor\.json$' \
+  || die "$REMOTE holds no access-frontdoor.json: check the path, and that the front door writes its log there."
 
 record="$DEST/frontdoor-pull.json"
 if ! { printf '{"last_good_pull": "%s"}\n' "$began" > "$record.tmp.$$" && mv -f "$record.tmp.$$" "$record"; }; then

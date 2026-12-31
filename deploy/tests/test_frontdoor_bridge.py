@@ -905,7 +905,8 @@ def test_ship_invokes_rsync_with_the_frontdoor_filter(tmp_path):
     remote/dest are not passed."""
     marker = tmp_path / "rsync.argv"
     shim = tmp_path / "rsync.sh"
-    shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + marker.as_posix() + "\"\n", encoding="utf-8")
+    shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + marker.as_posix() + "\"\n"
+                    "echo '-rw-r--r-- 10 2026/07/11 03:00:00 access-frontdoor.json'\n", encoding="utf-8")
     shim.chmod(0o755)
     dest = tmp_path / "logs"
     env = {"PATH": __import__("os").environ["PATH"],
@@ -915,7 +916,8 @@ def test_ship_invokes_rsync_with_the_frontdoor_filter(tmp_path):
            "AUSMT_SHIP_SSH": "ssh"}
     r = subprocess.run([_SH, str(_SHIP)], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
-    argv = marker.read_text(encoding="utf-8")
+    argv, listing = marker.read_text(encoding="utf-8").splitlines()
+    assert listing.split() == argv.split()[:-1], "the check lists the source with the same command"
     assert "access-frontdoor*.json" in argv, f"rsync must filter to the front-door log family; argv={argv!r}"
     assert "--exclude=*" in argv or "--exclude" in argv, f"rsync must exclude everything else; argv={argv!r}"
     assert "-e ssh" in argv, f"rsync must tunnel over ssh; argv={argv!r}"

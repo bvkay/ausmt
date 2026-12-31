@@ -788,7 +788,7 @@ reboot, it is not a reason to refuse a release.
 | --- | --- |
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
 | `usage-stats: ...` | See [When the statistics job fails](#when-the-statistics-job-fails). |
-| `log-pull: ...` | Run `sudo systemctl start ausmt-frontdoor-logs.service` and read `journalctl -u ausmt-frontdoor-logs.service`: the tailnet, the ssh key or the ACL is the usual cause. Nothing is lost yet; the statistics job holds its days open (see [How long a day waits for its logs](#how-long-a-day-waits-for-its-logs)). |
+| `log-pull: ...` | Run `sudo systemctl start ausmt-frontdoor-logs.service` and read `journalctl -u ausmt-frontdoor-logs.service`: the tailnet, the ssh key or the ACL is the usual cause. `holds no access-frontdoor.json` means the path in `AUSMT_FRONTDOOR_LOG_REMOTE` is wrong or the front door does not write its log. Nothing is lost yet; the statistics job holds its days open (see [How long a day waits for its logs](#how-long-a-day-waits-for-its-logs)). |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
 
 **When the alert itself cannot judge.** A check counts as OK only when it runs to the end and reports
@@ -1171,7 +1171,9 @@ longer needed and is never read again. That is why a day closes only when its lo
 
 A day closes when every input is present: the log dir, the box's own log, every log file that can hold
 its lines, the served `manifest.json` and, where `AUSMT_FRONTDOOR_LOG_REMOTE` is set, the front-door log
-and a good pull that **began after the day ended** (00:00 UTC). Otherwise the day stays open, the days
+and a good pull that **began after the day ended** (00:00 UTC). A pull is good only when the front
+door still offers its live `access-frontdoor.json`, which it does on the quietest day; a pull that finds
+no such file fails. Otherwise the day stays open, the days
 after it stay open too, and the first pass that has the logs counts them all in full.
 
 | What is missing | What happens |

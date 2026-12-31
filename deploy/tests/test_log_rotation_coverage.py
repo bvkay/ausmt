@@ -97,7 +97,8 @@ def test_ship_filter_carries_the_compressed_frontdoor_family(tmp_path):
     import os
     marker = tmp_path / "rsync.argv"
     shim = tmp_path / "rsync.sh"
-    shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + marker.as_posix() + "\"\n",
+    shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + marker.as_posix() + "\"\n"
+                    "echo '-rw-r--r-- 10 2026/07/11 03:00:00 access-frontdoor.json'\n",
                     encoding="utf-8")
     shim.chmod(0o755)
     dest = tmp_path / "logs"
@@ -108,7 +109,7 @@ def test_ship_filter_carries_the_compressed_frontdoor_family(tmp_path):
            "AUSMT_SHIP_SSH": "ssh"}
     r = subprocess.run([_SH, str(_SHIP)], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stderr
-    argv = marker.read_text(encoding="utf-8")
+    argv = marker.read_text(encoding="utf-8").splitlines()[0]      # the copy; the listing follows it
     # WHOLE ARGUMENTS, not substrings. `access-frontdoor*.json` is a proper prefix of
     # `access-frontdoor*.json.gz`, so a substring test for the plain family passes on the .gz include
     # alone and cannot fail independently: delete the plain --include from the script and a substring

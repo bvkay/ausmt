@@ -243,7 +243,8 @@ sudo systemctl enable --now ausmt-frontdoor-logs.timer
 ```
 (You can run it once now to test only after the front door is serving — step 9.4.)
 
-Each good pull writes `frontdoor-pull.json` beside the logs. From the moment
+Each good pull writes `frontdoor-pull.json` beside the logs. A pull that finds no `access-frontdoor.json`
+at the remote path fails, so start the front door before the first pull. From the moment
 `AUSMT_FRONTDOOR_LOG_REMOTE` is set, the statistics job closes no day without a pull that began after
 that day ended, and the alert fails when the last good pull is more than 180 minutes old. Set it and
 enable the timer in the same sitting.

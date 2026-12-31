@@ -390,9 +390,16 @@ def test_a_recorded_pull_changes_no_figure(tmp_path, monkeypatch):
 
 
 # ---- the record the pull leaves -------------------------------------------------------------------
-def _ship(tmp_path: Path, body: str) -> tuple[subprocess.CompletedProcess, Path]:
+_LISTING = """-rw-r-----  10,485,760 2026/07/11 02:10:00 access-frontdoor-2026-07-11T02-10-00.000.json
+-rw-r-----     120,331 2026/07/11 03:00:00 access-frontdoor.json"""
+
+
+def _ship(tmp_path: Path, body: str, listing: str = _LISTING) -> tuple[subprocess.CompletedProcess, Path]:
+    """Run the real script. `body` stands in for the copy; the call with no destination prints `listing`."""
     shim = tmp_path / "rsync.sh"
-    shim.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    (tmp_path / "listing").write_text(listing + "\n", encoding="utf-8")
+    shim.write_text(f'#!/bin/sh\nfor last; do :; done\ncase "$last" in *:/) cat "{tmp_path}/listing"; '
+                    f"exit 0 ;; esac\n{body}\n", encoding="utf-8")
     dest = tmp_path / "logs"
     env = {"PATH": os.environ["PATH"], "AUSMT_FRONTDOOR_LOG_REMOTE": "caddylog@front-door:",
            "AUSMT_FRONTDOOR_LOG_DEST": str(dest), "AUSMT_SHIP_RSYNC": f"sh {shim}"}
@@ -412,6 +419,16 @@ def test_a_good_pull_records_when_it_began_and_the_fold_reads_it(tmp_path):
     covered = (dt.date.fromisoformat(began[:10]) - dt.timedelta(days=1)).isoformat()
     assert AGG.pull_state(record.parent, now) == (covered, None)
     assert [p.name for p in record.parent.iterdir()] == [RECORD]
+
+
+@pytest.mark.parametrize("listing", ["", "-rw-r--r-- 10 2026/07/11 03:00:00 access.json",
+                                     "-rw-r--r-- 10 2026/07/01 03:00:00 access-frontdoor-old.json"])
+def test_a_pull_from_a_source_without_the_live_log_is_not_good(tmp_path, listing):
+    """rsync exits 0 when it finds nothing to copy. FAILS IF such a pull leaves a record or passes, so
+    that days close without the public traffic."""
+    r, record = _ship(tmp_path, "exit 0", listing)
+    assert r.returncode != 0 and not record.exists()
+    assert "holds no access-frontdoor.json" in r.stderr
 
 
 def test_a_failed_pull_leaves_the_older_record(tmp_path):
