@@ -35,10 +35,9 @@ on:
       - "portal/data/mtcat.json"
       - "portal/tools/gen_config.py"
       - ".github/workflows/build-products.yml"
-  # Also run on pull requests touching the engine subtree, so a fork/branch PR gets the full
-  # engine lane (build + tests + skip accounting) BEFORE merge. The push trigger covers main alone, so
-  # without this one a PR that broke the engine shows zero checks here (portal-ci.yml and
-  # deploy-images.yml already run on pull_request; this keeps build-products.yml in line).
+  # A pull request touching the engine subtree gets the build and the PR gate subset of the tests
+  # here, and the full suite inside the image (deploy-images.yml engine-full-tests). The push trigger
+  # covers main alone, so without this one a PR that broke the engine would show no check here.
   pull_request:
     paths:
       - "engine/**"
@@ -103,7 +102,7 @@ jobs:
         if: ${{ vars.DECOMP_COMMIT != '' }}
         run: pip install -c environments/requirements-mtmetadata-lock.txt "mtpy-v2 @ git+https://github.com/bvkay/mtpy-v2.git@${{ vars.DECOMP_COMMIT }}"
 
-      # THE PER-PR RUN IS A GATE SUBSET; THE FULL HOST-ENV SUITE RUNS ON PUSH AND DISPATCH.
+      # THE PER-PR RUN IS A GATE SUBSET; THE FULL HOST-ENV SUITE RUNS ON PUSH TO MAIN AND DISPATCH.
       # Measured per-job Actions timings showed PR CI's ~37 min
       # wall-clock was ONE ~650-test suite run twice, single-threaded: 36.1 min HERE on the host
       # runner and 34.3 min inside the shipped image (deploy-images.yml's engine-full-tests). The
@@ -213,9 +212,14 @@ jobs:
       #                                       run on made-up layers with no network, and the
       #                                       committed fine coast and borders. Reads only
       #                                       engine/
+      #   tests/test_build_cache_mth5.py      the MTH5 half of the build cache, and the default size cap
+      #                                       that deploy/, docs/ and maintainer/ restate: those pins
+      #                                       skip in the image, which ships none of the three
+      #   tests/test_validator_gate.py        validator resolution against the vendored validator in
+      #                                       gateway/tests, which the image does not ship
       # (the files enumerated above, plus tests/test_ci_check_skips.py which gates the
       #  skip tripwire itself.)
-      # The last three are named by what they ASSERT ABOUT rather than by what they are called, and
+      # The time-series files are here for what they ASSERT ABOUT, not for what they are called, and
       # engine/tests/test_station_invariants.py mechanises exactly that: any test file naming one of
       # the four time-series projection surfaces (ts_access.json, has_time_series, /go/ts/ and the
       # shared ts_url_vectors.json) must be listed here, so the next one is caught on the PR that
@@ -223,9 +227,10 @@ jobs:
       #
       # RESIDUAL RISK, STATED HONESTLY: a HOST-ENV-ONLY failure in an out-of-subset test now
       # surfaces on the push-to-main full run, not on the PR. Accepted because the in-image full
-      # suite still gates every PR (deploy-images.yml engine-full-tests) and the two environments
-      # rarely diverge: both install the same committed lock, so slipping through needs a
-      # host-runner quirk the image misses AND that only an out-of-subset test can see. The full
+      # suite still gates every PR (deploy-images.yml engine-full-tests) and both environments
+      # install the same committed lock. That holds only for tests the image RUNS: a test that skips
+      # there because the image does not ship deploy/, docs/, gateway/, maintainer/, portal/ or
+      # .github/ has no other run before the merge, so its file MUST be in the subset below. The full
       # host-env run still lands on every push to main and on workflow_dispatch: those are this
       # repo's existing trigger conventions (no workflow uses cron, and this one
       # already carries both triggers), so main coverage costs no new trigger surface.
@@ -308,6 +313,8 @@ jobs:
             tests/test_ci_check_skips.py \
             tests/test_tipper_recovery.py \
             tests/test_impedance_mask.py \
+            tests/test_build_cache_mth5.py \
+            tests/test_validator_gate.py \
             | tee /tmp/pytest-engine.out
           python tests/ci_check_skips.py < /tmp/pytest-engine.out
 
