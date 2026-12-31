@@ -1481,7 +1481,7 @@ journalctl -u ausmt-stats.service -n 20 --no-pager
 | --- | --- |
 | `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it; if it is a damaged `.json.gz`, put a whole copy in its place or move it out of the log dir. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
 | `SHORT -- <day> closed without all of its logs` | That day is final and its figures are short. Fix the cause as above so the next day is not lost too. |
-| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. Restore it as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
+| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. If the reason is a `last_folded_date` that has not ended, check the clock first (`timedatectl`): when the clock is wrong, correct it and run the job again. Otherwise restore the file as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
 | `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |
 | `aborted (...)` | An unexpected error, named in the brackets, often a full disk or a damaged table under `geoip/`. |
 

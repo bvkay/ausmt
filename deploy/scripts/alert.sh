@@ -743,6 +743,8 @@ if age > max_min:
 if kind == "stats":
     # A good write closes the day before it. One that closed less left days open, however new it is.
     closed = doc.get("last_folded_date")
+    if isinstance(closed, str) and closed >= at.date().isoformat():
+        done(f"{record} names {closed} as closed, a day that had not ended at {doc[field]}")
     if closed != (at.date() - datetime.timedelta(days=1)).isoformat():
         done(f"the write at {doc[field]} closed days only up to {closed}; the days after it are open")
     if closed in (doc.get("incomplete_days") or []):

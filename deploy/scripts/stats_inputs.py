@@ -36,6 +36,11 @@ MAX_HOLD_DAYS = 6
 # A pull can start while a fold is under way; a stamp further ahead than this is a wrong clock.
 _PULL_CLOCK_SLACK = dt.timedelta(hours=1)
 
+# What every file that carries archive_through also holds. A list and not the current empty file, so a
+# part added later cannot make an older healthy file read as damaged.
+_ARCHIVED_PARTS = {"": ("by_country_detail", "by_state", "by_state_detail", "by_collection", "handoffs"),
+                   "totals": ("download_bytes", "unattributed", "api_requests", "bulk_export_events"),
+                   "downloads": ("by_kind",)}
 # The parts of stats.json that hold counts, and the fields inside them that hold text.
 _COUNT_PARTS = ("totals", "downloads", "handoffs", "countries", "by_country_detail", "by_state",
                 "by_state_detail", "by_collection", "daily", "monthly")
@@ -98,7 +103,36 @@ def _count_fault(value, where: str) -> str | None:
     return None if type(value) is int else where
 
 
-def _history_fault(doc) -> str | None:
+def _shape_fault(value, like, where: str = "") -> str | None:
+    """The path of the first part of `value` that is not the kind `like` has there. A part that is
+    absent is no fault, and a list in `like` holds one sample row."""
+    if isinstance(like, list):
+        if not isinstance(value, list):
+            return where
+        return next(filter(None, (_shape_fault(row, like[0], f"{where}[{i}]")
+                                  for i, row in enumerate(value))), None) if like else None
+    if isinstance(like, dict):
+        if not isinstance(value, dict):
+            return where
+        return next(filter(None, (_shape_fault(value[key], like[key], f"{where}.{key}".lstrip("."))
+                                  for key in like if key in value)), None)
+    return where if type(like) is int and type(value) is not int else None
+
+
+def _missing_part(doc: dict) -> str | None:
+    """The first part that a file carrying archive_through must hold and this one does not. An empty
+    daily list is no fault, because a window with no request in it is empty too."""
+    if not iso_day(doc.get("archive_through")):
+        return None
+    for part, keys in _ARCHIVED_PARTS.items():
+        for key in keys:
+            if key not in (doc[part] if part else doc):
+                return f"{part}.{key}".lstrip(".")
+    counted = any(doc["totals"][key] for key in ("downloads", "visits", "api_requests"))
+    return "monthly" if counted and not doc.get("monthly") else None
+
+
+def _history_fault(doc, today: str, like: dict) -> str | None:
     """Why `doc` cannot be the history this job wrote, or None. The tolerant read in _coerce_prev
     drops what it does not recognise, so anything it would drop has to be refused here."""
     if not isinstance(doc, dict):
@@ -108,13 +142,15 @@ def _history_fault(doc) -> str | None:
         return "its schema number is not one this version reads"
     if not iso_day(doc.get("last_folded_date")):
         return "last_folded_date is missing or is not a day"
+    if doc["last_folded_date"] >= today:
+        return f"last_folded_date is {doc['last_folded_date']}, and at this pass that day has not ended"
     lists = ("daily", "monthly") if schema > 1 or "monthly" in doc else ("daily",)
     for key in ("totals", "downloads", "countries", *lists):
         if key not in doc:
             return f"{key} is missing"
-    for key in _COUNT_PARTS:
-        if key in doc and not isinstance(doc[key], list if key in ("daily", "monthly") else dict):
-            return f"{key} is not in its stored shape"
+    shape = _shape_fault(doc, like)
+    if shape:
+        return f"{shape} is not in its stored shape"
     for key in ("downloads", "visits"):
         if key not in doc["totals"]:
             return f"totals.{key} is missing"
@@ -132,19 +168,21 @@ def _history_fault(doc) -> str | None:
         found = None if key in ("daily", "monthly") else _count_fault(doc.get(key, {}), key)
         if found:
             return f"{found} is not a whole number"
-    return None
+    lost = _missing_part(doc)
+    return f"{lost} is missing" if lost else None
 
 
-def load_history(stats_file) -> dict | None:
+def load_history(stats_file, today: str, like: dict) -> dict | None:
     """The statistics file, or None when there is no file at all, which is a first run. Raises
-    HistoryFault for a file that is there and cannot be read or is damaged."""
+    HistoryFault for a file that is there and cannot be read or is damaged. `today` is the UTC day of
+    the pass, and `like` is an empty statistics file with one sample row in each list."""
     if not os.path.lexists(stats_file):
         return None
     try:
         doc = json.loads(Path(stats_file).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError) as exc:
         raise HistoryFault(f"{type(exc).__name__}: {exc}") from exc
-    fault = _history_fault(doc)
+    fault = _history_fault(doc, today, like)
     if fault:
         raise HistoryFault(fault)
     return doc

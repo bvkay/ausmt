@@ -2554,6 +2554,17 @@ def _label_journal(labels: _Labels, folded, other_files: int, label_stats: dict)
             f"prepass={label_stats.get('prepass', 'none')}")
 
 
+def _history_shape() -> dict:
+    """An empty statistics file with one sample row in each list and every optional count in place, for
+    load_history to compare a stored file with."""
+    like = {**_empty_stats(),
+            "daily": [{**_day_row({}, [], ""), "networks": 0, "handoffs": _empty_handoffs()}],
+            "monthly": [{**_empty_month(""), **dict.fromkeys(_LABEL_DAY_COUNTERS, 0)}]}
+    for row in (like["totals"], *like["monthly"]):
+        _dense_label_blocks(row)
+    return like
+
+
 def _write_archive(stats_file: str, stats: dict, rows: list[dict], start_watermark) -> tuple[int, bool]:
     """Append the folded days to the archive and move archive_through. Returns the lines archived and
     whether all of it landed. Called only after stats.json has landed: a failed stats write folds the
@@ -2589,7 +2600,8 @@ def _run_pass(data_dir: str) -> int:
         daily_keep = DEFAULT_DAILY_KEEP_DAYS
     retain_days = _log_retain_days(os.environ.get("AUSMT_STATS_LOG_RETAIN_DAYS", ""))
     run_dt = _run_datetime()
-    prev = load_history(stats_file)
+    today = run_dt.date().isoformat()
+    prev = load_history(stats_file, today, _history_shape())
     start_watermark = prev["last_folded_date"] if prev else None
     first_open = next_day(start_watermark)
 
@@ -2669,7 +2681,7 @@ def _run_pass(data_dir: str) -> int:
     if window.short:
         print(f"aggregate_stats: SHORT -- {folded} closed without all of its logs and is listed in "
               f"incomplete_days: {'; '.join(faults) or 'no good front-door pull covers it'}", file=sys.stderr)
-    all_closed = folded >= prev_day(run_dt.date().isoformat())
+    all_closed = folded >= prev_day(today)
     if not all_closed:
         report_open_days(next_day(folded), faults, pull, hold_days, any_log=bool(sources))
     return 0 if all_closed and archive_ok and not window.short and not expire_failed else 1

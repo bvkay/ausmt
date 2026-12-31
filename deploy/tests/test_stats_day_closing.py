@@ -124,6 +124,26 @@ _DAMAGE = {
     "a survey count that is null": lambda doc: json.dumps(
         {**doc, "downloads": {**doc["downloads"], "by_survey": {"a": {"downloads": None}}}}),
     "a newer schema": _with(schema=99),
+    "a watermark in the future": _with(last_folded_date="2099-01-01"),
+    "a watermark on the day of the pass": _with(last_folded_date=NEXT),
+    "a total that is an object": lambda doc: json.dumps(
+        {**doc, "totals": {**doc["totals"], "visits": {}}}),
+    "a day count that is an object": lambda doc: json.dumps(
+        {**doc, "daily": [{**doc["daily"][0], "visits": {}}]}),
+    "a day's network count that is an object": lambda doc: json.dumps(
+        {**doc, "daily": [{**doc["daily"][0], "networks": {}}]}),
+    "a month's label counter that is an object": lambda doc: json.dumps(
+        {**doc, "monthly": [{**doc["monthly"][0], "label_days": {}}]}),
+    "an operator count that is an object": lambda doc: json.dumps(
+        {**doc, "totals": {**doc["totals"], "operator": {"downloads": {}}}}),
+    "a month map that is a number": lambda doc: json.dumps(
+        {**doc, "monthly": [{**doc["monthly"][0], "surveys": 3}]}),
+    "no hand-offs": _without("handoffs"),
+    "no country detail": _without("by_country_detail"),
+    "no states": _without("by_state"),
+    "no API total": lambda doc: json.dumps(
+        {**doc, "totals": {k: v for k, v in doc["totals"].items() if k != "api_requests"}}),
+    "an emptied month list": _with(monthly=[]),
 }
 
 
@@ -140,6 +160,16 @@ def test_a_damaged_history_is_refused_and_left_alone(tmp_path, monkeypatch, caps
     assert box.file.read_text(encoding="utf-8") == broken
     assert box.archived() == before
     assert "REFUSED" in capsys.readouterr().err
+
+
+def test_a_history_of_a_box_nobody_visited_is_healthy(tmp_path, monkeypatch):
+    """FAILS IF the empty lists of a host with no request yet read as damage."""
+    box = Box(tmp_path, monkeypatch, pulls=False, history=False)
+    box.log("access.json")
+    assert box.fold("2026-07-10T03:40:00Z") == 0
+    assert box.stats()["archive_through"] == BEFORE and box.stats()["monthly"] == []
+    box.log("access.json", DAY)
+    assert box.fold(NIGHT) == 0 and box.visits() == {DAY: 1}
 
 
 def test_a_history_that_is_not_text_or_cannot_be_opened_is_refused(tmp_path, monkeypatch):

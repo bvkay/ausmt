@@ -1131,6 +1131,8 @@ def test_a_new_write_that_left_days_open_or_closed_one_short_pings_fail(tmp_path
     now = _now_iso()
     tree = _usage_tree(tmp_path / "open", stats=_stats_doc(now, days_behind=6))
     _assert_fail_ping(tree, _run(tree), "the days after it are open")
+    tree = _usage_tree(tmp_path / "ahead", stats=_stats_doc(now, days_behind=-30))
+    _assert_fail_ping(tree, _run(tree), "a day that had not ended")
     closed = json.loads(_stats_doc(now))["last_folded_date"]
     tree = _usage_tree(tmp_path / "short", stats=_stats_doc(now, incomplete_days=[closed]))
     _assert_fail_ping(tree, _run(tree), "without all of its logs")
