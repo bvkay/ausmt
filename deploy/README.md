@@ -1514,7 +1514,9 @@ sudo systemctl start ausmt-stats.timer
 
 The raw logs cover about seven days, so a snapshot from the last week costs nothing. Restore it within the
 week: pulled copies still expire on time while the history is refused. With an older snapshot, the days
-between it and the oldest log left are not counted again, and `incomplete_days` does not list them.
+between it and the oldest log left are not counted again, and `incomplete_days` does not list them. The check of the file finds a cut-short file and a missing
+part that every file holds. It cannot see that a whole day or month row, or an optional part such as the
+request labels, is gone, so restore from a snapshot rather than repair the file by hand.
 
 Then open **Curator → Operations → Usage**. Before the first fold it shows an honest empty state;
 a `stats.json` older than ~2 aggregation periods (≈ 2 days) marks the header stale and the health line

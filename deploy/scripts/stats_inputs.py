@@ -47,6 +47,15 @@ _PULL_CLOCK_SLACK = dt.timedelta(hours=1)
 _ARCHIVED_PARTS = {"": ("by_country_detail", "by_state", "by_state_detail", "by_collection", "handoffs"),
                    "totals": ("download_bytes", "unattributed", "api_requests", "bulk_export_events"),
                    "downloads": ("by_kind",)}
+# The same promise for the cumulative hand-off block and for each row. A month row may lack the whole
+# hand-off block, which says it was not measured, and a day row may be older than most of its fields.
+_ARCHIVED_HANDOFFS = ("requests", "bytes", "unattributed", "by_survey", "by_level", "by_destination",
+                      "countries")
+_ARCHIVED_DAY = ("downloads", "visits")
+_ARCHIVED_MONTH = ("downloads", "visits", "download_bytes", "unattributed", "api_requests", "days",
+                   "seeded_days", "geo_days", "detail_days", "networks_peak", "bulk_export_events",
+                   "formats", "kinds", "surveys", "countries", "by_country_detail", "by_state",
+                   "by_state_detail", "downloads_by_client", "downloads_by_select", "by_collection")
 # The parts of stats.json that hold counts, and the fields inside them that hold text.
 _COUNT_PARTS = ("totals", "downloads", "handoffs", "countries", "by_country_detail", "by_state",
                 "by_state_detail", "by_collection", "daily", "monthly")
@@ -125,15 +134,29 @@ def _shape_fault(value, like, where: str = "") -> str | None:
     return where if type(like) is int and type(value) is not int else None
 
 
+def _archived_blocks(doc: dict):
+    """(where, block, required keys) for every part of a file that carries archive_through. The top
+    level comes first, so a caller that stops at a missing key never reads a block that is not there."""
+    for part, keys in _ARCHIVED_PARTS.items():
+        yield part, doc[part] if part else doc, keys
+    yield "handoffs", doc["handoffs"], _ARCHIVED_HANDOFFS
+    for i, row in enumerate(doc["daily"]):
+        yield f"daily[{i}]", row, _ARCHIVED_DAY
+    for i, row in enumerate(doc.get("monthly", [])):
+        yield f"monthly[{i}]", row, _ARCHIVED_MONTH
+        if "handoffs" in row:
+            yield f"monthly[{i}].handoffs", row["handoffs"], _ARCHIVED_HANDOFFS
+
+
 def _missing_part(doc: dict) -> str | None:
     """The first part that a file carrying archive_through must hold and this one does not. An empty
     daily list is no fault, because a window with no request in it is empty too."""
     if not iso_day(doc.get("archive_through")):
         return None
-    for part, keys in _ARCHIVED_PARTS.items():
+    for where, block, keys in _archived_blocks(doc):
         for key in keys:
-            if key not in (doc[part] if part else doc):
-                return f"{part}.{key}".lstrip(".")
+            if key not in block:
+                return f"{where}.{key}".lstrip(".")
     counted = any(doc["totals"][key] for key in ("downloads", "visits", "api_requests"))
     return "monthly" if counted and not doc.get("monthly") else None
 

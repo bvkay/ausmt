@@ -146,6 +146,13 @@ _DAMAGE = {
     "no API total": lambda doc: json.dumps(
         {**doc, "totals": {k: v for k, v in doc["totals"].items() if k != "api_requests"}}),
     "an emptied month list": _with(monthly=[]),
+    "an emptied hand-off block": _with(handoffs={}),
+    "a day row with no visits": lambda doc: json.dumps(
+        {**doc, "daily": [{k: v for k, v in doc["daily"][0].items() if k != "visits"}]}),
+    "a month row with no bytes": lambda doc: json.dumps(
+        {**doc, "monthly": [{k: v for k, v in doc["monthly"][0].items() if k != "download_bytes"}]}),
+    "a month with an emptied hand-off block": lambda doc: json.dumps(
+        {**doc, "monthly": [{**doc["monthly"][0], "handoffs": {}}]}),
 }
 
 
@@ -183,6 +190,18 @@ def test_a_history_that_is_not_text_or_cannot_be_opened_is_refused(tmp_path, mon
     box.file.symlink_to(tmp_path / "gone.json")
     assert box.fold(NIGHT) == 1
     assert box.file.is_symlink()
+
+
+def test_a_history_older_than_the_hand_offs_is_healthy(tmp_path, monkeypatch):
+    """FAILS IF a month that never measured hand-offs, or a day row that holds only the two oldest
+    counts, reads as damage."""
+    box = Box(tmp_path, monkeypatch, pulls=False)
+    box.log("access.json", DAY)
+    doc = box.stats()
+    del doc["monthly"][0]["handoffs"]
+    doc["daily"] = [{k: doc["daily"][0][k] for k in ("date", "downloads", "visits")}]
+    box.file.write_text(json.dumps(doc), encoding="utf-8")
+    assert box.fold(NIGHT) == 0 and box.visits() == {BEFORE: 1, DAY: 1}
 
 
 def test_a_true_first_run_still_works(tmp_path, monkeypatch):
