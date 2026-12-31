@@ -54,6 +54,10 @@ The home box, while it holds the curation role, publishes to the serving host in
 4. A build that fails verification is refused and the previous build keeps serving; the failure
    reaches the operator through the reconcile status and the external alert.
 
+If the curation host can no longer fetch the survey repository, for example because its access token has
+lapsed, the site goes on serving the last build and new surveys wait. The external alert tells the operator
+once the last good fetch is more than six hours old.
+
 A curator's rollback to an earlier build travels the same path, so the public site follows it.
 
 ## Who can reach what
