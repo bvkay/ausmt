@@ -243,6 +243,11 @@ sudo systemctl enable --now ausmt-frontdoor-logs.timer
 ```
 (You can run it once now to test only after the front door is serving — step 9.4.)
 
+Each good pull writes `frontdoor-pull.json` beside the logs. From the moment
+`AUSMT_FRONTDOOR_LOG_REMOTE` is set, the statistics job closes no day without a pull that began after
+that day ended, and the alert fails when the last good pull is more than 180 minutes old. Set it and
+enable the timer in the same sitting.
+
 The front door keeps 49 rolls (`roll_keep`), 7 rolls a day for the 168-hour age window. That rate is
 a bound, not a measurement: the busiest day's count is unknown and at least 5 (`README.md`, "Log
 retention and the pull cadence"). Recount it from the roll timestamps in `/var/log/caddy` on
@@ -441,7 +446,7 @@ sudo tail -n1 /var/log/caddy/access-frontdoor.json
 sudo getfacl -p /var/log/caddy/access-frontdoor.json
 # on the box: ship once now, then confirm the file arrived where the aggregator reads it
 sudo systemctl start ausmt-frontdoor-logs.service
-ls -l "$AUSMT_DATA_DIR/logs/caddy/"            # access-frontdoor*.json present
+ls -l "$AUSMT_DATA_DIR/logs/caddy/"            # access-frontdoor*.json and frontdoor-pull.json present
 # fold once and confirm the public counts appear in stats.json (the curator Usage page reads it)
 sudo systemctl start ausmt-stats.service
 ```
@@ -546,8 +551,11 @@ git checkout -- ts-routes.map && ./install-frontdoor.sh              # restore t
 10.4  **Box-side (optional, fully reverts the box):** stop shipping and withdraw the reader port —
 ```sh
 sudo systemctl disable --now ausmt-frontdoor-logs.timer
+rm "$AUSMT_DATA_DIR/logs/caddy/frontdoor-pull.json"   # and unset AUSMT_FRONTDOOR_LOG_REMOTE in deploy/.env
 sudo tailscale serve --tcp=8445 off
 ```
+     With the setting or the record left behind, the alert goes red and the statistics job holds its days
+     open, because both still expect a pull.
      The `:8081` listener may stay (it is loopback-only and harmless) or be removed by reverting the
      C47 portal-image change. Curator/admin access over the tailnet is unaffected throughout.
 

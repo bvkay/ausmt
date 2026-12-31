@@ -749,8 +749,18 @@ timeout covers "the box is gone".
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
 | Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
 | Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is older than `AUSMT_ALERT_DRILL_MAX_H` h (**192**, 8 days), or is missing, failed or holds no readable verdict. |
+| Usage statistics | the last good statistics write (`generated_at` in `gateway/state/stats.json`) is older than `AUSMT_ALERT_STATS_MAX_H` h (**26**), or the newest write left a finished day open or closed it short, or `systemctl is-failed ausmt-stats.service` reports the unit failed, or the file cannot be read. |
+| Front-door log pull | the last good pull (`logs/caddy/frontdoor-pull.json`) is older than `AUSMT_ALERT_PULL_MAX_MIN` min (**180**), or its record cannot be read. Checked only where `AUSMT_FRONTDOOR_LOG_REMOTE` is set; a record with no setting beside it also fails, because it means the setting was lost. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
+
+The two usage thresholds come from the timers. The fold starts within 30 minutes of 03:35 UTC each day,
+so a healthy write is never older than 24 h 35 min. The pull starts within 5 minutes of each hour, so a
+healthy pull is never older than 70 minutes: one missed pull does not alarm, three in a row always do.
+While no record exists at all, the alert allows one threshold of grace from the first pass that found it
+missing (kept in `gateway/state/stats-watch.json` and `gateway/state/frontdoor-pull-watch.json`), then
+goes red and stays red until a run succeeds. Later passes never renew the grace. The usage statistics
+are expected on every box that runs the alert, so install `ausmt-stats.timer` with it.
 
 Both kernel legs record their reading in `ops-status.json` (`kernel.sunreclaim_mb`,
 `kernel.acpi_per_min`) on **every** pass, so the curator floor shows a series rather than only the
@@ -772,11 +782,13 @@ an outage, which is exactly long enough for a 15-minute timer to catch them.
 cannot disagree. There it is a **WARN**, never a FAIL: a slab figure tells the operator to book a
 reboot, it is not a reason to refuse a release.
 
-**What to do when either fires**
+**What to do when one of these fires**
 
 | Fail line | Do this |
 | --- | --- |
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
+| `usage-stats: ...` | See [When the statistics job fails](#when-the-statistics-job-fails). |
+| `log-pull: ...` | Run `sudo systemctl start ausmt-frontdoor-logs.service` and read `journalctl -u ausmt-frontdoor-logs.service`: the tailnet, the ssh key or the ACL is the usual cause. Nothing is lost yet; the statistics job holds its days open (see [How long a day waits for its logs](#how-long-a-day-waits-for-its-logs)). |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
 
 **When the alert itself cannot judge.** A check counts as OK only when it runs to the end and reports
@@ -787,8 +799,8 @@ no sign, no leading zero, nothing after it. Any other value sends
 pass so a real fault still shows. In both cases the run fails, and its journal line names the checks:
 `checks FAILED (the alert itself could not judge: disk) -- sending fail ping:`. A kernel reading the
 host does not have is not a fault: the journal says there is no verdict to give and the run carries on.
-A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup unit
-are readings the alert could not take, so they fail as above.
+A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup or
+statistics unit are readings the alert could not take, so they fail as above.
 
 Keep comments in `deploy/.env` on their own lines. systemd treats everything after the `=` as the
 value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
@@ -1152,8 +1164,34 @@ daily series — **never an address (masked or not) and never a user-agent**.
 
 **Raw-log retention.** The access log is Caddy's own rolled file with a **~7-day retention**
 (`roll_keep_for 168h` in the Caddyfile) — the tail exists only for debugging. The aggregator runs
-daily and the raw lines are **not** the database: once a day is folded into `stats.json` the log is no
-longer needed, and the aggregator tolerates an already-rotated / absent log without error.
+daily and the raw lines are **not** the database: once a day is folded into `stats.json` its log is no
+longer needed and is never read again. That is why a day closes only when its logs are there.
+
+#### How long a day waits for its logs
+
+A day closes when every input is present: the log dir, the box's own log, every log file that can hold
+its lines, the served `manifest.json` and, where `AUSMT_FRONTDOOR_LOG_REMOTE` is set, the front-door log
+and a good pull that **began after the day ended** (00:00 UTC). Otherwise the day stays open, the days
+after it stay open too, and the first pass that has the logs counts them all in full.
+
+| What is missing | What happens |
+| --- | --- |
+| One night's pull | The pass writes nothing and exits 1. The next pass, or one you start by hand after a good pull, closes the day. No figure changes. |
+| An input, for days | Each day waits until the pass **six days after it**, then closes on the lines that did arrive. Its date goes into `incomplete_days` in `stats.json`, its figures stay short for good, and the journal says `SHORT`. One day closes per pass. |
+| Every log (no log dir, an unmounted disk) | Days stay open with no limit: there is nothing to count, and waiting loses nothing. |
+| The statistics file itself is damaged | Nothing closes and nothing is written. See [When the statistics job fails](#when-the-statistics-job-fails). |
+
+The limit is six days because the front door deletes its rolls after seven. When
+`AUSMT_STATS_LOG_RETAIN_DAYS` is shorter than six, that number of days is the limit, so an open day never
+keeps a pulled log copy past its stated retention. The box's own log keeps five rolls: if it rolls more
+than five times while a day is open, the oldest lines go before they are counted.
+
+On a box with no recorded pull yet (the first night after an update, or a new curation host), run the
+pull once by hand before the fold: `sudo systemctl start ausmt-frontdoor-logs.service`. Otherwise the
+first fold may hold one day open and the alert may go red until the next pass.
+
+While a day is open the Usage page shows the last closed day's figures, and marks itself stale after two
+days. The alert is red the whole time.
 
 The front-door copies the box pulls (`access-frontdoor-*`: the timestamped rolls in `.json` or
 `.json.gz`, and any renamed retired-host copy) expire on the box on the same retention. After
@@ -1163,7 +1201,7 @@ disables; an invalid value reads as 7) and is also before 00:00 UTC of the day a
 watermark, so a stalled fold never loses a line it has not yet counted. The live
 `access-frontdoor.json`, the box's own `access.json` and its rolls, symbolic links and directories are
 never removed. The journal line reports `logs_expired=` and, when a removal failed,
-`logs_expire_failed=`, with no file name. A non-zero failure count means the account the fold runs as
+`logs_expire_failed=`, with no file name, and the job exits 1. A non-zero failure count means the account the fold runs as
 cannot remove files in the log dir; give it write access to that dir. A copy the serve host still
 holds can be pulled again and expires at the next fold; its lines are not counted twice, because the
 fold never re-reads a day behind its watermark.
@@ -1222,12 +1260,13 @@ unanswerable, and unanswerable retroactively.
 | Backups | **Include it.** `backup.sh` copies every non-secret flat file in the state dir, so it rides along already, but verify it is in your snapshots, because it is the one file there whose loss is permanent: once the logs have rotated, nothing can rebuild it. The snapshot scheme keeps 14 copies, so the archive is duplicated into each; at roughly a hundred bytes per active dataset per day that stays trivial for years, but it is the one state file that only grows |
 
 A write failure is warned about on stderr and does **not** break the fold: `stats.json` still lands,
-and the journal line reports `archived_days=`, the number of day lines that actually landed in the
+the job exits 1 so that the alert shows it, and the journal line reports `archived_days=`, the number of day lines that actually landed in the
 archive (0 on a failed append, with the path named on stderr), alongside `files_skipped=`, the number of log files the
 glob matched but could not open, each one named on stderr. `files_skipped` is not cosmetic: on
 2026-07-30 the box's `access.json` was `root:root 0600`, every open failed silently, and the fold ran
-for days on the shipped front-door file alone while writing a complete-looking `stats.json`. A
-non-zero count there means the fold is missing lines it should have had.
+for days on the shipped front-door file alone while writing a complete-looking `stats.json`. Such a
+file now holds the day open. The one exception is a file last written before the oldest open day: it
+can hold no line of that day, so it is named and counted there and holds nothing.
 
 **How far the archive reaches.** The fold records `archive_through` in `stats.json`: the last fold
 watermark the archive is known to hold. It moves to the new watermark only when every newly folded
@@ -1421,8 +1460,47 @@ sudo cp deploy/systemd/ausmt-stats.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now ausmt-stats.timer
 systemctl list-timers ausmt-stats.timer          # confirm the next run (daily, 03:35 UTC + jitter)
+sudo systemctl start ausmt-frontdoor-logs.service # only where front-door logs are pulled: a day needs a pull
 sudo systemctl start ausmt-stats.service         # fold once NOW to test -> writes gateway/state/stats.json
 ```
+
+#### When the statistics job fails
+
+The job exits 1 whenever it could not close every finished day with all of its logs, or could not finish
+its own work. systemd then marks `ausmt-stats.service` **failed**: `systemctl status ausmt-stats.service`
+shows it, the alert sends `usage-stats: systemd reports ausmt-stats.service FAILED` within 15 minutes,
+and both stay red until a pass succeeds. The timer still fires the next night. Read the reason first:
+
+```sh
+journalctl -u ausmt-stats.service -n 20 --no-pager
+```
+
+| The journal says | Do this |
+| --- | --- |
+| `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
+| `SHORT -- <day> closed without all of its logs` | That day is final and its figures are short. Fix the cause as above so the next day is not lost too. |
+| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. Restore it as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
+| `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |
+| `aborted (...)` | An unexpected error, named in the brackets, often a full disk or a damaged table under `geoip/`. |
+
+Once the cause is fixed, one good pass clears the failed state and the next alert pass is green.
+
+**Restore a damaged history.** Take `stats.json` and `daily_archive.jsonl` from the **same** snapshot, so
+the archive does not get a second line for a day that folds again. Keep the damaged files.
+
+```sh
+sudo systemctl stop ausmt-stats.timer
+cd "$AUSMT_DATA_DIR/gateway/state"
+for f in stats.json daily_archive.jsonl; do mv "$f" "$f.damaged"; done
+SNAP="$AUSMT_DATA_DIR/backups/latest"            # or the newest snapshot whose stats.json is whole
+python3 -m json.tool "$SNAP/stats.json" > /dev/null && echo "the snapshot reads"
+cp -p "$SNAP/stats.json" "$SNAP/daily_archive.jsonl" .
+sudo systemctl start ausmt-stats.service         # folds again every day whose raw log is still here
+sudo systemctl start ausmt-stats.timer
+```
+
+The raw logs cover about seven days, so a snapshot from the last week costs nothing. While the history is
+refused no pulled log copy is removed either, so restore it within the week to keep the log retention.
 
 Then open **Curator → Operations → Usage**. Before the first fold it shows an honest empty state;
 a `stats.json` older than ~2 aggregation periods (≈ 2 days) marks the header stale and the health line
@@ -1536,7 +1614,8 @@ those days cannot be folded again once their raw logs have rotated away.
 | Symptom | Cause → fix |
 | --- | --- |
 | Usage page shows "No usage figures yet" | The `ausmt-stats` timer has not produced a `stats.json`. Install + start it (above); check `journalctl -u ausmt-stats.service`. |
-| Usage page header reads **stale** and the health line warns that no count has finished | The timer stopped, or no complete day has been folded since. Check `systemctl list-timers ausmt-stats.timer` and the service journal. |
+| Usage page header reads **stale** and the health line warns that no count has finished | The timer stopped, or the job is holding a day open or refusing the history. Check `systemctl list-timers ausmt-stats.timer`, then "When the statistics job fails" above. |
+| `ausmt-stats.service` is **failed** | A day is open or closed short, or a write failed. See "When the statistics job fails" above. |
 | Usage health line warns that the archive stops at a date | The daily archive append is failing, usually because the fold account cannot write the file. See "How far the archive reaches" above. |
 | Usage health line warns that the archive date is not recorded | The `stats.json` on disk was written by a fold that did not yet record `archive_through`, or no fold since then has appended a day. Expected after an upgrade until the first nightly append; if it persists, read the fold journal (`journalctl -u ausmt-stats.service`) for the archive line. |
 | Every country shows as `unknown` | The db-ip CSV is missing/unreadable at `$AUSMT_DATA_DIR/geoip/dbip-country-lite.csv` (or `AUSMT_STATS_DBIP_CSV`). Place/refresh it (above). Counts are still correct; only the country split degrades. |

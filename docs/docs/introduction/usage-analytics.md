@@ -42,6 +42,10 @@ identification, sessions and funnels are never collected.
   `Forwarded`, `Referer`) and credentials (`Cookie`, `Authorization`) from the log.
 - Only aggregates are retained. The published `stats.json` contains no address and no user-agent string.
 - The raw log rotates with about seven days of retention; it is for debugging, not the database.
+- A day is counted once, when all of its logs have arrived. A day whose logs are late stays uncounted for
+  up to six days and is then counted in full. If they are still missing on the sixth day, it is counted
+  from what did arrive, and the date is kept in a list of incomplete days. Waiting never keeps a raw log
+  past the retention stated here.
 - Nothing is added in the browser to measure a hand-off. The redirect is a request the reader was
   making anyway and the web server was already logging it, so there is no beacon, no extra request and
   no client-side event: the analytics client stays disabled and the page adds no measurement call.
@@ -310,5 +314,7 @@ column.
 
 The aggregator runs as a daily host timer and the curator Usage page (under Operations) renders the
 result. Before the first nightly count has written its file the page says so and shows no figure.
+The job refuses to replace a statistics file it cannot read, and reports a failure whenever a finished
+day is not fully counted; the host's alert watches the job and the pull of the public server's logs.
 Installing the timer, refreshing the DB-IP Country CSV and rebuilding the state table and the
 network-type table are documented in `deploy/README.md` under "Usage analytics".
