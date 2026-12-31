@@ -1072,7 +1072,7 @@ A curator can ask for a restore on the Serve state page. The actions agent
 `gateway/state/actions-audit.log` records `ok` only if step 4 passes. Any other end is recorded as
 `failed` or `refused`, with the reason. `drill FAILED` means the drill judged against the snapshot.
 `drill could not run` means it ended without judging the snapshot, for example because the scratch
-folder is full or missing: put that right and ask for the restore again. Either way
+folder is full or missing, or the host has no `sqlite3`: put that right and ask for the restore again. Either way
 `journalctl -u ausmt-actions.service` shows what the drill said. The operator must be in group 10002 (**Ownership prep** above),
 and `docker compose up` must accept `--wait` and `--wait-timeout`.
 

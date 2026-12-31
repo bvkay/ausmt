@@ -74,7 +74,8 @@ _SYMLINKS = None  # resolved per-test against its own tmp_path
 
 def _shim(path: Path, mark: Path, *, rc: int = 0, stderr: str = "") -> None:
     """Write a recording shim that appends its argv (prefixed by an uppercase tag = the basename) to
-    `mark`, prints `stderr` there and exits `rc`. The tag lets one marker file record several shims unambiguously."""
+    `mark`, prints `stderr` to its error output and exits `rc`. The tag lets one marker file record
+    several shims unambiguously."""
     tag = path.stem.upper().replace("-SHIM", "")
     path.write_text(
         "#!/bin/sh\n"
@@ -150,6 +151,8 @@ def _make_tree(tmp: Path, *, builds=("20260101T000000Z", "20260202T000000Z"),
         AUSMT_ACTIONS_GIT=(tmp / "git-shim.sh").as_posix(),
         AUSMT_ACTIONS_BACKUP=(tmp / "backup-shim.sh").as_posix(),
         AUSMT_ACTIONS_DRILL=(tmp / "drill-shim.sh").as_posix(),
+        # A failed drill reads as one that could not run where sqlite3 is missing, so name one that exists.
+        AUSMT_BACKUP_SQLITE=_sqlite_shim(tmp),
         AUSMT_ACTIONS_RATELIMIT_S=str(ratelimit_s),
         # Deterministic lock path under tmp so parallel test runs never collide.
         AUSMT_ACTIONS_LOCK=str(tmp / "actions.lock"),
@@ -469,7 +472,7 @@ def test_restore_of_a_good_newest_snapshot_does_not_need_the_drill_record(tmp_pa
         assert not (t["backups"] / "latest-drill.json").exists(), "the folder must have refused the record"
 
 
-@pytest.mark.parametrize("fault", ["no scratch folder", "no drill script"])
+@pytest.mark.parametrize("fault", ["no scratch folder", "no drill script", "no sqlite3"])
 def test_a_drill_that_could_not_run_is_not_reported_as_a_failed_drill(tmp_path, fault):
     """A drill that ends without a verdict says nothing about the snapshot, and the audit line that the
     workbench shows must say so. The restore still stops. The real restore-drill.sh runs here.
@@ -482,9 +485,10 @@ def test_a_drill_that_could_not_run_is_not_reported_as_a_failed_drill(tmp_path, 
     missing = tmp_path / "missing"
     drill = (_REPO / "deploy/scripts/restore-drill.sh").as_posix()
     # TMPDIR is set for the drill alone, because the shell that runs actions.sh may need it too.
-    t["env"].update(AUSMT_BACKUP_SQLITE=_sqlite_shim(tmp_path),
-                    AUSMT_ACTIONS_DRILL=(f"env TMPDIR={missing.as_posix()} sh {drill}"
-                                         if fault == "no scratch folder" else f"sh {missing.as_posix()}"))
+    t["env"].update(AUSMT_BACKUP_SQLITE=missing.as_posix() if fault == "no sqlite3" else _sqlite_shim(tmp_path),
+                    AUSMT_ACTIONS_DRILL={"no scratch folder": f"env TMPDIR={missing.as_posix()} sh {drill}",
+                                         "no drill script": f"sh {missing.as_posix()}",
+                                         "no sqlite3": f"sh {drill}"}[fault])
     _write_intent(t["state"], "restore", requested_by="c1", snapshot_id="20260303T000000Z")
     r = _run(t["env"])
     audit = [ln for ln in _audit_lines(t["state"]) if "intent=restore" in ln]
