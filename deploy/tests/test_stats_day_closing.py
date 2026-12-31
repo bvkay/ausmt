@@ -632,6 +632,34 @@ def test_a_disk_that_was_away_for_weeks_lists_no_day(tmp_path, monkeypatch):
     assert box.fold("2026-07-25T04:40:00Z") == 0 and "incomplete_days" not in box.stats()
 
 
+def test_a_clock_that_jumped_ahead_closes_no_backlog(tmp_path, monkeypatch, capsys):
+    """FAILS IF one pass with the clock a month ahead closes days that have not happened, so that the
+    history is refused once the clock is right."""
+    box = Box(tmp_path, monkeypatch)
+    for path in box.logs.glob("access*"):
+        os.utime(path, (_at("2026-07-10T03:00:00Z"),) * 2)
+    assert box.fold("2026-08-12T03:40:00Z") == 1
+    assert box.stats()["last_folded_date"] == DAY and box.stats()["incomplete_days"] == [DAY]
+    assert "check the clock" in capsys.readouterr().err
+    box.log("access.json", NEXT)
+    _record(box, "2026-07-12T03:00:00Z")
+    assert box.fold("2026-07-12T03:40:00Z") == 0
+    assert box.stats()["last_folded_date"] == NEXT
+
+
+@pytest.mark.parametrize("retain,through", [("3", "2026-07-22"), ("7", "2026-07-18"), ("30", "2026-07-18"),
+                                            ("0", "2026-07-18")])
+def test_a_backlog_closes_up_to_the_age_the_logs_really_reach(tmp_path, monkeypatch, retain, through):
+    """FAILS IF a shorter pulled-log retention does not move the point at which a backlog closes at once,
+    or a longer one, or none, puts it past the week the front door keeps."""
+    box = Box(tmp_path, monkeypatch)
+    monkeypatch.setenv("AUSMT_STATS_LOG_RETAIN_DAYS", retain)
+    _backlog(box)
+    assert box.fold("2026-07-25T03:40:00Z") == 1
+    assert box.stats()["last_folded_date"] == through
+    assert box.stats()["incomplete_days"] == _days(DAY, through)
+
+
 # ---- exit codes and healthy output ----------------------------------------------------------------
 def test_every_failure_exits_non_zero(tmp_path, monkeypatch):
     """FAILS IF the job reports success with no data dir, no state dir, a failed statistics write, a

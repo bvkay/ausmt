@@ -120,8 +120,8 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stats_inputs import (
     SCHEMA_VERSION, UTC_FMT, HistoryFault, aged_out_through, expire_pulled_logs, expire_uncounted_logs,
-    fold_window, hold_days_for, input_faults, iso_day, load_history, load_json, next_day, prev_day,
-    pull_state, report_open_days, report_short_days)
+    fold_window, hold_days_for, input_faults, iso_day, load_history, load_json, logs_are_current, next_day,
+    prev_day, pull_state, report_open_days, report_short_days)
 
 # The daily aggregation cadence, in minutes — stamped into stats.json as the staleness clock the
 # gateway reads (serve_state.ops_status_stale: stale past ~2 periods => ~2 days).
@@ -2602,8 +2602,9 @@ def _run_pass(data_dir: str) -> int:
     # Unreadable logs count here: pulled copies expire on age while a day waits, so a longer wait could
     # end with the day closed as complete without them.
     any_log = bool(sources) or any(not os.path.isdir(p) for p in skipped_logs)
+    current = logs_are_current(log_dir, run_dt)
     aged_out = aged_out_through(stats_file, run_dt, retain_days)
-    window = fold_window(start_watermark, run_dt, faults, pull, any_log=any_log,
+    window = fold_window(start_watermark, run_dt, faults, pull, any_log=any_log, current=current,
                          aged_out=aged_out, retain_days=retain_days)
     if window.through is None:
         report_open_days(first_open, faults, pull, hold_days, any_log=any_log)
@@ -2649,7 +2650,7 @@ def _run_pass(data_dir: str) -> int:
           + (f"logs_expire_failed={expire_failed} " if expire_failed else "")
           + f"{_label_journal(labels, folded, len(other_logs), label_stats)} "
           f"fold_seconds={time.monotonic() - started:.1f} -> {stats_file}", file=sys.stderr)
-    report_short_days(window.short, faults, pull, aged_out=aged_out)
+    report_short_days(window.short, faults, pull, current=current, aged_out=aged_out)
     all_closed = folded >= prev_day(today)
     if not all_closed:
         report_open_days(next_day(folded), faults, pull, hold_days, any_log=any_log)

@@ -45,6 +45,9 @@ MAX_HOLD_DAYS = 6
 FRONTDOOR_KEEP_DAYS = 7
 # Written beside stats.json by a pass that lets logs go uncounted: the last day they may have held.
 _AGED_OUT_RECORD = "stats-aged-out.json"
+# A web server writes its log many times a day, so logs older than this mean a wrong clock or a host
+# that has only just come back.
+LOG_SILENCE_DAYS = 2
 # A pull can start while a fold is under way; a stamp further ahead than this is a wrong clock.
 _PULL_CLOCK_SLACK = dt.timedelta(hours=1)
 
@@ -396,6 +399,19 @@ def expire_uncounted_logs(stats_file, log_dir, run_dt: dt.datetime, retain_days:
         expire_pulled_logs(log_dir, run_dt, prev_day(run_dt.date().isoformat()), retain_days)
 
 
+def logs_are_current(log_dir, run_dt: dt.datetime) -> bool:
+    """Whether any access log was written in the LOG_SILENCE_DAYS before `run_dt`. A clock that jumped
+    ahead leaves every log far behind it."""
+    since = (run_dt - dt.timedelta(days=LOG_SILENCE_DAYS)).timestamp()
+    for path in Path(log_dir).glob("access*"):
+        try:
+            if path.stat().st_mtime >= since:
+                return True
+        except OSError:
+            continue
+    return False
+
+
 class FoldWindow(NamedTuple):
     """The last day this pass may close (None: close nothing), and which of the days it closes are
     short of their logs."""
@@ -404,15 +420,17 @@ class FoldWindow(NamedTuple):
 
 
 def fold_window(prev_folded: str | None, run_dt: dt.datetime, faults: list[str],
-                pull: PullState | None, *, any_log: bool, aged_out: str | None, retain_days: int) -> FoldWindow:
+                pull: PullState | None, *, any_log: bool, current: bool, aged_out: str | None,
+                retain_days: int) -> FoldWindow:
     """Which days may close. With every input present, all complete days up to the last one the pull
     covers. A day after those closes short once it is hold_days_for() days old.
 
     One such day closes per pass, because a host that was switched off may fold before its first pull,
     which still brings the rest. The exception is a day so old that the front door has deleted its
     rolls or its pulled copies are due to expire: waiting gains nothing, so all of those close at once.
-    Days up to `aged_out` are short whenever they close. With no log at all, or no history yet, nothing
-    closes short."""
+    That needs a `current` log, because a clock that jumped ahead makes recent days look as old. Days up
+    to `aged_out` are short whenever they close. With no log at all, or no history yet, nothing closes
+    short."""
     def back(days: int) -> str:
         return (run_dt.date() - dt.timedelta(days=days)).isoformat()
 
@@ -426,7 +444,7 @@ def fold_window(prev_folded: str | None, run_dt: dt.datetime, faults: list[str],
         return FoldWindow(None)
     first_open, through = next_day(closed), closed
     if any_log and first_open <= back(hold_days_for(retain_days)):
-        through = max(first_open, _aged_limit(run_dt, retain_days))
+        through = max(first_open, _aged_limit(run_dt, retain_days)) if current else first_open
     if through == prev_folded:
         return FoldWindow(None)
     return FoldWindow(through, (*_days_that_lost_logs(prev_folded, closed, pull, aged_out),
@@ -456,7 +474,7 @@ def _days_that_lost_logs(prev_folded: str | None, through: str, pull: PullState 
 
 
 def report_short_days(days: tuple[str, ...], faults: list[str], pull: PullState | None, *,
-                      aged_out: str | None) -> None:
+                      current: bool, aged_out: str | None) -> None:
     """Name the days that closed without all of their logs, and why. Silent when there are none."""
     if not days:
         return
@@ -468,6 +486,8 @@ def report_short_days(days: tuple[str, ...], faults: list[str], pull: PullState 
     if days[0] <= (aged_out or ""):
         why.append(f"the job could not count for so long that logs of days up to {aged_out} may have been "
                    f"deleted first")
+    if not current:
+        why.append(f"no log was written in the {LOG_SILENCE_DAYS} days before this pass, so check the clock")
     print(f"aggregate_stats: SHORT -- {which} closed without all of the logs, listed in incomplete_days: "
           f"{'; '.join(why) or 'no good front-door pull covers them'}", file=sys.stderr)
 

@@ -48,7 +48,8 @@ identification, sessions and funnels are never collected.
   logs were deleted on the public server before they were collected, and of a day still uncounted a week
   later because the statistics file could not be used, since its logs may have been deleted by then. Neither
   a waiting day nor a damaged statistics file keeps the collected copy of a rolled log past the retention
-  stated here. Copies stay longer only while the job cannot run or cannot write its files.
+  stated here. Copies stay longer only while the job cannot run, cannot write its files, or finds no log
+  written in the last two days.
 - Nothing is added in the browser to measure a hand-off. The redirect is a request the reader was
   making anyway and the web server was already logging it, so there is no beacon, no extra request and
   no client-side event: the analytics client stays disabled and the page adds no measurement call.
