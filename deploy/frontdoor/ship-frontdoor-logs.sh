@@ -22,6 +22,10 @@
 #   AUSMT_SHIP_RSYNC   the rsync command (default `rsync`)
 #   AUSMT_SHIP_SSH     the ssh command rsync tunnels over (default `ssh`)
 #
+# RECORD: a good pull writes frontdoor-pull.json into DEST with the time the pull began. The fold closes
+# a day only when a pull that began after that day ended is on record, and alert.sh watches its age. A
+# failed pull leaves the record as it was.
+#
 # See deploy/frontdoor/RUNBOOK.md ("Log shipping") for the ssh key + first-run verification.
 
 set -eu
@@ -36,7 +40,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --remote) REMOTE="${2:?--remote needs a value}"; shift 2 ;;
     --dest)   DEST="${2:?--dest needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) printf 'ship-frontdoor-logs: unknown argument: %s\n' "$1" >&2; exit 2 ;;
   esac
 done
@@ -71,6 +75,8 @@ mkdir -p "$DEST"
 # first-match-wins: without an explicit include ahead of the catch-all exclude those archives never
 # leave the VPS, and its own 7-day retention then deletes them. The aggregator reads access*.json.gz
 # on the box for the same reason.
+# The time is taken BEFORE the copy: a line written while rsync runs may not be in it.
+began="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 # shellcheck disable=SC2086 -- RSYNC_CMD / SSH_CMD may be multi-word overrides (tests pass `sh shim.sh`).
 log "pulling access-frontdoor logs from $REMOTE -> $DEST"
 $RSYNC_CMD -az \
@@ -80,5 +86,11 @@ $RSYNC_CMD -az \
   --exclude='*' \
   "$REMOTE/" "$DEST/" \
   || die "rsync of front-door logs failed — check the tailnet, the ssh key, and the ACL (box -> VPS:22)."
+
+record="$DEST/frontdoor-pull.json"
+if ! { printf '{"last_good_pull": "%s"}\n' "$began" > "$record.tmp.$$" && mv -f "$record.tmp.$$" "$record"; }; then
+  rm -f "$record.tmp.$$"
+  die "the logs were pulled but $record could not be written, so the fold and the alert cannot count this pull."
+fi
 
 log "front-door logs shipped; the daily ausmt-stats fold will pick them up from $DEST."
