@@ -1,5 +1,8 @@
 """What the usage statistics job may trust and close: its history file, the inputs of a day, and how
-long a day waits for them. Imported by aggregate_stats.py, which counts; nothing here counts."""
+long a day waits for them. Imported by aggregate_stats.py, which counts; nothing here counts.
+
+Run as a script it writes the record of a good front-door pull, for deploy/frontdoor/
+ship-frontdoor-logs.sh:  stats_inputs.py record-pull <record file> <time the pull began>"""
 from __future__ import annotations
 
 import datetime as dt
@@ -33,6 +36,9 @@ _PULL_RECORD = "frontdoor-pull.json"
 # A day short of an input closes on the pass this many days after it. The front door deletes a roll
 # after 7 days, so a longer wait would gain nothing and would hold raw lines past their retention.
 MAX_HOLD_DAYS = 6
+# roll_keep_for in deploy/frontdoor/Caddyfile, in days. A pull that comes later than this after the one
+# before it finds the older rolls already deleted.
+FRONTDOOR_KEEP_DAYS = 7
 # A pull can start while a fold is under way; a stamp further ahead than this is a wrong clock.
 _PULL_CLOCK_SLACK = dt.timedelta(hours=1)
 
@@ -189,9 +195,49 @@ def load_history(stats_file, today: str, like: dict) -> dict | None:
 
 
 class PullState(NamedTuple):
-    """How far the pulled front-door logs reach: every line of the days up to `through`."""
+    """How far the pulled front-door logs reach: every line of the days up to `through`, except the
+    days in `gaps`, which are (first, last) pairs whose rolls the front door had deleted before a pull
+    came. A first day of None means every day up to the last one."""
     through: str | None
     fault: str | None
+    gaps: tuple = ()
+
+
+def _stamp(value) -> dt.datetime | None:
+    try:
+        return dt.datetime.strptime(value, UTC_FMT).replace(tzinfo=dt.timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+def _read_gaps(doc: dict) -> tuple | None:
+    """The gaps in a pull record, or None when they cannot be read."""
+    gaps = doc.get("gaps", [])
+    if not isinstance(gaps, list) or not all(
+            isinstance(g, list) and len(g) == 2 and (g[0] is None or iso_day(g[0])) and iso_day(g[1])
+            for g in gaps):
+        return None
+    return tuple((first, last) for first, last in gaps)
+
+
+def record_pull(record: str, began: str) -> None:
+    """Write the record of a good pull that began at `began`, with the gap it leaves behind the pull
+    before it. With no readable earlier record, no day older than the front door's rolls is vouched for."""
+    now = dt.datetime.strptime(began, UTC_FMT).replace(tzinfo=dt.timezone.utc)
+    kept_from = now - dt.timedelta(days=FRONTDOOR_KEEP_DAYS)
+    before = load_json(record) or {}
+    last, gaps = _stamp(before.get("last_good_pull")), _read_gaps(before)
+    if last is None or gaps is None or last > now:
+        gaps = ((None, kept_from.date().isoformat()),)
+    elif last < kept_from:
+        gaps = (*gaps, (last.date().isoformat(), kept_from.date().isoformat()))
+    tmp = f"{record}.tmp.{os.getpid()}"
+    try:
+        Path(tmp).write_text(json.dumps({"last_good_pull": began, "gaps": gaps}) + "\n", encoding="utf-8")
+        os.replace(tmp, record)
+    except OSError:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def pull_state(log_dir, run_dt: dt.datetime) -> PullState | None:
@@ -202,14 +248,13 @@ def pull_state(log_dir, run_dt: dt.datetime) -> PullState | None:
         return None
     if not os.path.lexists(record):
         return PullState(None, "no good pull of the front-door logs is on record")
-    try:
-        at = dt.datetime.strptime((load_json(record) or {})["last_good_pull"], UTC_FMT).replace(
-            tzinfo=dt.timezone.utc)
-    except (KeyError, TypeError, ValueError):
+    doc = load_json(record) or {}
+    at, gaps = _stamp(doc.get("last_good_pull")), _read_gaps(doc)
+    if at is None or gaps is None:
         return PullState(None, f"the pull record {record} cannot be read")
     if at > run_dt + _PULL_CLOCK_SLACK:
         return PullState(None, f"the pull record {record} is stamped in the future")
-    return PullState(prev_day(min(at, run_dt).date().isoformat()), None)
+    return PullState(prev_day(min(at, run_dt).date().isoformat()), None, gaps)
 
 
 def input_faults(log_dir, sources: set, skipped: list, first_open: str | None, *,
@@ -246,27 +291,68 @@ def hold_days_for(retain_days: int) -> int:
 
 
 class FoldWindow(NamedTuple):
-    """The last day this pass may close (None: close nothing), and whether that day closes short."""
+    """The last day this pass may close (None: close nothing), and which of the days it closes are
+    short of their logs."""
     through: str | None
-    short: bool
+    short: tuple[str, ...] = ()
 
 
 def fold_window(prev_folded: str | None, run_dt: dt.datetime, faults: list[str],
-                pull: PullState | None, *, any_log: bool, hold_days: int) -> FoldWindow:
+                pull: PullState | None, *, any_log: bool, retain_days: int) -> FoldWindow:
     """Which days may close. With every input present, all complete days up to the last one the pull
-    covers. Otherwise none, until the oldest open day is `hold_days` old: then that one day closes
-    short, one per pass, so a host that was switched off does not close a backlog before its first
-    pull. With no log at all, or no history yet, nothing waits to be counted and nothing closes."""
-    last = prev_day(run_dt.date().isoformat())
+    covers. A day after those closes short once it is hold_days_for() days old.
+
+    One such day closes per pass, because a host that was switched off may fold before its first pull,
+    which still brings the rest. The exception is a day so old that the front door has deleted its
+    rolls or its pulled copies are due to expire: waiting gains nothing, so all of those close at once.
+    With no log at all, or no history yet, nothing closes short."""
+    def back(days: int) -> str:
+        return (run_dt.date() - dt.timedelta(days=days)).isoformat()
+
+    last, closed = back(1), prev_folded
     if not faults:
         ready = last if pull is None or pull.through is None else min(last, pull.through)
-        if prev_folded is None or ready > prev_folded or prev_folded >= last:
-            return FoldWindow(ready if prev_folded is None or ready > prev_folded else last, False)
-    first_open = next_day(prev_folded)
-    oldest = (run_dt.date() - dt.timedelta(days=hold_days)).isoformat()
-    if any_log and first_open is not None and first_open <= oldest:
-        return FoldWindow(first_open, True)
-    return FoldWindow(None, False)
+        closed = ready if prev_folded is None else max(ready, prev_folded)
+        if prev_folded is None or closed >= last:
+            return FoldWindow(closed, _days_in_gaps(prev_folded, closed, pull))
+    if closed is None:
+        return FoldWindow(None)
+    first_open, through = next_day(closed), closed
+    if any_log and first_open <= back(hold_days_for(retain_days)):
+        through = max(first_open, back(min(FRONTDOOR_KEEP_DAYS, retain_days or FRONTDOOR_KEEP_DAYS)))
+    if through == prev_folded:
+        return FoldWindow(None)
+    return FoldWindow(through, (*_days_in_gaps(prev_folded, closed, pull), *_days_after(closed, through)))
+
+
+def _days_after(day: str, through: str) -> list[str]:
+    days = []
+    while day < through:
+        day = next_day(day)
+        days.append(day)
+    return days
+
+
+def _days_in_gaps(prev_folded: str | None, through: str, pull: PullState | None) -> tuple[str, ...]:
+    """The newly closed days whose rolls were gone before a pull came. A first run promises nothing
+    about the days before it, so it has none."""
+    if prev_folded is None or pull is None:
+        return ()
+    return tuple(day for day in _days_after(prev_folded, through)
+                 if any((first or day) <= day <= last for first, last in pull.gaps))
+
+
+def report_short_days(days: tuple[str, ...], faults: list[str], pull: PullState | None) -> None:
+    """Name the days that closed without all of their logs, and why. Silent when there are none."""
+    if not days:
+        return
+    which = days[0] if len(days) == 1 else f"{len(days)} days from {days[0]} to {days[-1]}"
+    why = list(faults)
+    if pull is not None and any((first or d) <= d <= last for d in days for first, last in pull.gaps):
+        why.append(f"no pull came for more than {FRONTDOOR_KEEP_DAYS} days, so the front door had deleted "
+                   f"logs that were never pulled")
+    print(f"aggregate_stats: SHORT -- {which} closed without all of the logs, listed in incomplete_days: "
+          f"{'; '.join(why) or 'no good front-door pull covers them'}", file=sys.stderr)
 
 
 def report_open_days(first_open: str | None, faults: list[str], pull: PullState | None,
@@ -279,3 +365,19 @@ def report_open_days(first_open: str | None, faults: list[str], pull: PullState 
         f"{hold_days} days after it.")
     print(f"aggregate_stats: HELD -- {since} open: {why}. Nothing is counted for them yet; the first "
           f"pass that has their logs counts them.{until}", file=sys.stderr)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or argv[0] != "record-pull":
+        print("usage: stats_inputs.py record-pull <record file> <UTC time the pull began>", file=sys.stderr)
+        return 2
+    try:
+        record_pull(argv[1], argv[2])
+    except (OSError, ValueError) as exc:
+        print(f"stats_inputs: {argv[1]} not written ({type(exc).__name__}: {exc})", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

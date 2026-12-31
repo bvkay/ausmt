@@ -1179,18 +1179,27 @@ after it stay open too, and the first pass that has the logs counts them all in 
 | What is missing | What happens |
 | --- | --- |
 | One night's pull | The pass writes nothing and exits 1. The next pass, or one you start by hand after a good pull, closes the day. No figure changes. |
-| An input, for days | Each day waits until the pass **six days after it**, then closes on the lines that did arrive. Its date goes into `incomplete_days` in `stats.json`, its figures stay short for good, and the journal says `SHORT`. One day closes per pass. |
-| Every log (no log dir, an unmounted disk) | Days stay open with no limit: there is nothing to count, and waiting loses nothing. |
+| An input, for days | Each day waits until the pass **six days after it**, then closes on the lines that did arrive. Its date goes into `incomplete_days` in `stats.json`, its figures stay short for good, and the journal says `SHORT`. One day closes per pass, except that all the days a week old or more close at once: the front door has deleted their rolls and the pulled copies are due to expire. |
+| Every pull for more than seven days (a host that was switched off) | The front door deleted rolls that nobody pulled. The next good pull records which days that touches, and the pass after it counts what is left of them, lists them in `incomplete_days` and exits 1 once. The later days are counted in full. |
+| Any input, on a first run (no `stats.json` yet) | Every day stays open with no limit. Pulled copies still expire on time, so after a week the history starts later than the logs did. |
+| Every log file (no log dir, an unmounted disk) | Days stay open with no limit: there is nothing to count, and waiting loses nothing. |
 | The statistics file itself is damaged | Nothing closes and nothing is written. See [When the statistics job fails](#when-the-statistics-job-fails). |
 
 The limit is six days because the front door deletes its rolls after seven. When
 `AUSMT_STATS_LOG_RETAIN_DAYS` is shorter than six, that number of days is the limit, so an open day never
-keeps a pulled log copy past its stated retention. The box's own log keeps five rolls: if it rolls more
-than five times while a day is open, the oldest lines go before they are counted.
+keeps a pulled log copy past its stated retention.
+
+`incomplete_days` lists what the job can tell. It cannot tell a front door that has stopped writing to its
+live log from a quiet one, and after a pull with no earlier record it lists every open day more than a week
+old, even one that lost nothing. The box's own log keeps five rolls: if it rolls more than five times
+while a day is open, the oldest lines go before they are counted. A pull that dies after it copies a new
+roll and before it replaces the live log leaves the same lines in two files; a fold that comes before the
+next good pull may count them twice.
 
 On a box with no recorded pull yet (the first night after an update, or a new curation host), run the
 pull once by hand before the fold: `sudo systemctl start ausmt-frontdoor-logs.service`. Otherwise the
-first fold may hold one day open and the alert may go red until the next pass.
+first fold may hold one day open and the alert may go red until the next pass. That first pull has no
+earlier one to compare with, so any day still open from more than a week before it is listed as short.
 
 While a day is open the Usage page shows the last closed day's figures, and marks itself stale after two
 days. The alert is red the whole time.
@@ -1200,11 +1209,13 @@ The front-door copies the box pulls (`access-frontdoor-*`: the timestamped rolls
 `stats.json` has been written, the fold removes such a copy when it is a regular file whose
 modification time is more than `AUSMT_STATS_LOG_RETAIN_DAYS` days before the run (default 7; 0
 disables; an invalid value reads as 7) and is also before 00:00 UTC of the day after the fold
-watermark, so a stalled fold never loses a line it has not yet counted. The live
+watermark, so a copy that may hold an uncounted line stays. A pass that closes nothing, or refuses a
+damaged `stats.json`, goes by the age alone, so waiting never keeps a copy longer. A job that stops
+earlier than that (no state dir, a full disk) removes nothing until it is repaired. The live
 `access-frontdoor.json`, the box's own `access.json` and its rolls, symbolic links and directories are
 never removed. The journal line reports `logs_expired=` and, when a removal failed,
-`logs_expire_failed=`, with no file name, and the job exits 1. A non-zero failure count means the account the fold runs as
-cannot remove files in the log dir; give it write access to that dir. A copy the serve host still
+`logs_expire_failed=`, with no file name, and the job exits 1. A non-zero failure count means the account
+the fold runs as cannot remove files in the log dir; give it write access to that dir. A copy the serve host still
 holds can be pulled again and expires at the next fold; its lines are not counted twice, because the
 fold never re-reads a day behind its watermark.
 
@@ -1480,7 +1491,7 @@ journalctl -u ausmt-stats.service -n 20 --no-pager
 | The journal says | Do this |
 | --- | --- |
 | `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it; if it is a damaged `.json.gz`, put a whole copy in its place or move it out of the log dir. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
-| `SHORT -- <day> closed without all of its logs` | That day is final and its figures are short. Fix the cause as above so the next day is not lost too. |
+| `SHORT -- <days> closed without all of the logs` | Those days are final and their figures are short. Fix the cause as above so the next day is not lost too. If the reason is that no pull came for more than 7 days, there is nothing left to fix: the next pass is green. |
 | `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. If the reason is a `last_folded_date` that has not ended, check the clock first (`timedatectl`): when the clock is wrong, correct it and run the job again. Otherwise restore the file as below. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
 | `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |
 | `aborted (...)` | An unexpected error, named in the brackets, often a full disk or a damaged table under `geoip/`. |
@@ -1501,8 +1512,9 @@ sudo systemctl start ausmt-stats.service         # folds again every day whose r
 sudo systemctl start ausmt-stats.timer
 ```
 
-The raw logs cover about seven days, so a snapshot from the last week costs nothing. While the history is
-refused no pulled log copy is removed either, so restore it within the week to keep the log retention.
+The raw logs cover about seven days, so a snapshot from the last week costs nothing. Restore it within the
+week: pulled copies still expire on time while the history is refused. With an older snapshot, the days
+between it and the oldest log left are not counted again, and `incomplete_days` does not list them.
 
 Then open **Curator → Operations → Usage**. Before the first fold it shows an honest empty state;
 a `stats.json` older than ~2 aggregation periods (≈ 2 days) marks the header stale and the health line

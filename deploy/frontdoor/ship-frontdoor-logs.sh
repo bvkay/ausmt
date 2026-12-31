@@ -22,9 +22,8 @@
 #   AUSMT_SHIP_RSYNC   the rsync command (default `rsync`)
 #   AUSMT_SHIP_SSH     the ssh command rsync tunnels over (default `ssh`)
 #
-# RECORD: a good pull writes frontdoor-pull.json into DEST with the time the pull began. The fold closes
-# a day only when a pull that began after that day ended is on record, and alert.sh watches its age. A
-# failed pull leaves the record as it was.
+# RECORD: a good pull writes frontdoor-pull.json into DEST (scripts/stats_inputs.py says how the fold
+# reads it, and alert.sh watches its age). A failed pull leaves the record as it was.
 #
 # See deploy/frontdoor/RUNBOOK.md ("Log shipping") for the ssh key + first-run verification.
 
@@ -97,10 +96,7 @@ listing="$(front_door_rsync)" || die "the logs were copied but the source could 
 printf '%s\n' "$listing" | grep -q '[[:space:]]access-frontdoor\.json$' \
   || die "$REMOTE holds no access-frontdoor.json: check the path, and that the front door writes its log there."
 
-record="$DEST/frontdoor-pull.json"
-if ! { printf '{"last_good_pull": "%s"}\n' "$began" > "$record.tmp.$$" && mv -f "$record.tmp.$$" "$record"; }; then
-  rm -f "$record.tmp.$$"
-  die "the logs were pulled but $record could not be written, so the fold and the alert cannot count this pull."
-fi
+python3 "$(dirname "$0")/../scripts/stats_inputs.py" record-pull "$DEST/frontdoor-pull.json" "$began" \
+  || die "the logs were pulled but $DEST/frontdoor-pull.json could not be written, so the fold and the alert cannot count this pull."
 
 log "front-door logs shipped; the daily ausmt-stats fold will pick them up from $DEST."

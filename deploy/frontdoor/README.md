@@ -53,11 +53,14 @@ files outlast a pull outage of up to a week; above it, an outage of a week loses
 
 The figures wait for less time than the files last. A good pull records when it began
 (`frontdoor-pull.json` beside the pulled logs), and the statistics job closes a day only when a pull
-that began after the day ended is on record. Each day waits up to six days for that pull. An outage
-shorter than that loses no log and no count: the days close late and in full. In a longer one the
-oldest open day closes each night on what had arrived, stays short for good and is listed in
-`incomplete_days` in `stats.json`. `alert.sh` reports a pull that is more than 180 minutes old, long
-before that. `deploy/README.md`, "How long a day waits for its logs", has the whole rule.
+that began after the day ended is on record. A pull that finds no `access-frontdoor.json` on the front
+door fails and records nothing. Each day waits up to six days for its pull. An outage shorter than that
+loses no log and no count: the days close late and in full. In a longer one the oldest open day closes
+each night on what had arrived, stays short for good and is listed in `incomplete_days` in
+`stats.json`. When the box itself was off for more than seven days, no night listed anything; the
+first good pull afterwards records which days had lost rolls, and the next count lists them. `alert.sh`
+reports a pull that is more than 180 minutes old, long before that. `deploy/README.md`, "How long a day
+waits for its logs", has the whole rule.
 The owner should recount the daily rate from the roll timestamps in `/var/log/caddy` on
 ausmt-serve (each rolled file's name carries the time it rolled) and raise `roll_keep` if any day
 exceeds 7.

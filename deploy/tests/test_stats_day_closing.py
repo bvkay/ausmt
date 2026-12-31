@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -29,6 +30,7 @@ _SH = shutil.which("sh")
 _spec = importlib.util.spec_from_file_location("aggregate_stats", _SCRIPT)
 AGG = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(AGG)
+INPUTS = sys.modules["stats_inputs"]
 
 BEFORE, DAY, NEXT = "2026-07-09", "2026-07-10", "2026-07-11"
 NIGHT = "2026-07-11T03:40:00Z"
@@ -149,8 +151,7 @@ _DAMAGE = {
 
 @pytest.mark.parametrize("damage", _DAMAGE.values(), ids=_DAMAGE.keys())
 def test_a_damaged_history_is_refused_and_left_alone(tmp_path, monkeypatch, capsys, damage):
-    """FAILS IF a statistics file that cannot be trusted is replaced, the archive grows, a log copy is
-    removed, or the job reports success."""
+    """FAILS IF a statistics file that cannot be trusted is replaced, the archive grows, or the job reports success."""
     box = Box(tmp_path, monkeypatch, pulls=False)
     box.log("access.json", BEFORE, DAY)
     broken = damage(box.stats())
@@ -348,13 +349,81 @@ def test_an_open_day_closes_short_on_the_sixth_day_and_is_listed(tmp_path, monke
     assert box.stats()["incomplete_days"] == [DAY]
 
 
-def test_a_host_back_from_a_long_stop_closes_one_day_not_a_backlog(tmp_path, monkeypatch):
-    """The first pass after a stop can run before the first pull. FAILS IF it closes every old day at
-    once, when the pull minutes later still brings most of them."""
+def _days(first: str, last: str) -> list[str]:
+    a, b = dt.date.fromisoformat(first), dt.date.fromisoformat(last)
+    return [(a + dt.timedelta(days=n)).isoformat() for n in range((b - a).days + 1)]
+
+
+def _record(box, began: str) -> None:
+    assert INPUTS.main(["record-pull", str(box.logs / RECORD), began]) == 0
+
+
+def test_a_host_back_from_a_long_stop_keeps_the_days_a_pull_still_brings(tmp_path, monkeypatch):
+    """The first pass after a stop can run before the first pull. FAILS IF it closes a day whose rolls
+    the front door has, or a day whose rolls are gone is not listed as short."""
     box = Box(tmp_path, monkeypatch)
     box.log("access.json", BEFORE)
     assert box.fold("2026-07-25T03:40:00Z") == 1
-    assert box.stats()["last_folded_date"] == DAY
+    assert box.stats()["last_folded_date"] == "2026-07-18"
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-18")
+    box.log("access-frontdoor.json", "2026-07-19", "2026-07-24")
+    _record(box, "2026-07-25T04:00:00Z")
+    assert box.fold("2026-07-25T04:40:00Z") == 0
+    assert box.visits() == {BEFORE: 2, "2026-07-19": 1, "2026-07-24": 1}
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-18")
+
+
+def test_a_pull_after_a_stop_longer_than_the_rolls_last_lists_the_lost_days(tmp_path, monkeypatch, capsys):
+    """FAILS IF one good pull closes days as complete although the front door had deleted their rolls,
+    or a stop shorter than that lists any day."""
+    box = Box(tmp_path / "long", monkeypatch)
+    _record(box, "2026-07-11T03:00:00Z")
+    box.log("access-frontdoor.json", "2026-07-19", "2026-07-21")
+    _record(box, "2026-07-22T03:00:00Z")
+    _record(box, "2026-07-22T03:30:00Z")
+    capsys.readouterr()
+    assert box.fold("2026-07-22T03:40:00Z") == 1
+    assert "SHORT" in capsys.readouterr().err
+    assert box.stats()["last_folded_date"] == "2026-07-21"
+    assert box.stats()["incomplete_days"] == _days(NEXT, "2026-07-15"), "10 July was pulled before the stop"
+    assert box.fold("2026-07-22T04:40:00Z") == 0, "the days are final and do not keep the job failing"
+    box = Box(tmp_path / "short", monkeypatch)
+    _record(box, "2026-07-11T03:00:00Z")
+    _record(box, "2026-07-18T03:00:00Z")
+    assert box.fold("2026-07-18T03:40:00Z") == 0
+    assert "incomplete_days" not in box.stats()
+
+
+@pytest.mark.parametrize("record", [None, "{", '{"last_good_pull": "2027-01-01T00:00:00Z"}',
+                                    '{"last_good_pull": "2026-07-21T03:00:00Z", "gaps": [["x", 1]]}'])
+def test_a_pull_with_no_earlier_record_vouches_only_for_what_the_front_door_keeps(tmp_path, monkeypatch, record):
+    """The first pull after an update, or after a damaged record. FAILS IF it closes an older open day as
+    complete, or lists a day the front door still held."""
+    box = Box(tmp_path, monkeypatch)
+    (box.logs / RECORD).unlink()
+    if record is not None:
+        (box.logs / RECORD).write_text(record, encoding="utf-8")
+    _record(box, "2026-07-22T03:00:00Z")
+    assert box.fold("2026-07-22T03:40:00Z") == 1
+    assert box.stats()["incomplete_days"] == _days(DAY, "2026-07-15")
+    _record(box, "2026-07-23T03:00:00Z")
+    assert box.fold("2026-07-23T03:40:00Z") == 0
+
+
+@pytest.mark.parametrize("gaps", ['"none"', "[[]]", '[["2026-07-10", null]]'])
+def test_gaps_that_cannot_be_read_hold_the_day(tmp_path, monkeypatch, gaps):
+    """FAILS IF a damaged list of gaps reads as no gap."""
+    box = Box(tmp_path, monkeypatch)
+    (box.logs / RECORD).write_text(f'{{"last_good_pull": "2026-07-11T03:00:20Z", "gaps": {gaps}}}',
+                                   encoding="utf-8")
+    assert box.fold(NIGHT) == 1
+    assert box.stats()["last_folded_date"] == BEFORE
+
+
+def test_the_gap_rule_uses_the_age_the_front_door_really_keeps():
+    """FAILS IF roll_keep_for changes in the front door's Caddyfile and the constant does not follow."""
+    caddy = (_REPO / "deploy" / "frontdoor" / "Caddyfile").read_text(encoding="utf-8")
+    assert re.findall(r"^\s*roll_keep_for\s+(\S+)", caddy, flags=re.M) == [f"{INPUTS.FRONTDOOR_KEEP_DAYS * 24}h"]
 
 
 def test_a_damaged_archive_holds_the_day_it_may_have_lines_for(tmp_path, monkeypatch, capsys):
@@ -395,6 +464,47 @@ def test_a_held_day_keeps_no_raw_log_past_its_retention(tmp_path, monkeypatch):
         box.fold(f"2026-07-{night}T03:40:00Z")
     assert not waiting.exists(), "seven days after it was written the copy is gone"
     assert [AGG.hold_days_for(n) for n in (0, 1, 3, 7, 30)] == [6, 1, 3, 6, 6]
+
+
+def _copy(box, stamp: str) -> Path:
+    path = box.log("access-frontdoor-waiting.json", stamp[:10])
+    os.utime(path, (_at(stamp),) * 2)
+    return path
+
+
+def _first_run(box):
+    box.file.unlink(missing_ok=True)
+    (box.logs / RECORD).unlink()
+
+
+def _refused(box):
+    box.file.write_text("{", encoding="utf-8")
+
+
+def _backlog(box):
+    box.manifest.write_text("{", encoding="utf-8")
+
+
+def _locked(box):
+    for path in box.logs.glob("access*"):
+        path.chmod(0)
+
+
+@pytest.mark.parametrize("state", [_first_run, _refused, _backlog, _locked])
+def test_no_held_state_keeps_a_pulled_copy_past_its_retention(tmp_path, monkeypatch, state):
+    """FAILS IF a pulled copy is on disk after the first pass more than seven days after it was written,
+    or goes earlier, while the job holds a first run, refuses its history, works through a backlog or
+    cannot read its logs."""
+    if state is _locked and os.geteuid() == 0:
+        pytest.skip("root can read a file of any mode, so the fault cannot be staged")
+    box = Box(tmp_path, monkeypatch)
+    copy = _copy(box, "2026-07-19T06:00:00Z")
+    state(box)
+    for night in ("2026-07-20", "2026-07-25", "2026-07-26"):
+        assert box.fold(f"{night}T03:40:00Z") == 1
+        assert copy.exists(), night
+    assert box.fold("2026-07-27T03:40:00Z") == 1
+    assert not copy.exists()
 
 
 # ---- exit codes and healthy output ----------------------------------------------------------------
@@ -462,7 +572,7 @@ def test_a_good_pull_records_when_it_began_and_the_fold_reads_it(tmp_path):
     assert began < stamp.read_text(encoding="utf-8").strip()
     now = dt.datetime.now(dt.timezone.utc)
     covered = (dt.date.fromisoformat(began[:10]) - dt.timedelta(days=1)).isoformat()
-    assert AGG.pull_state(record.parent, now) == (covered, None)
+    assert AGG.pull_state(record.parent, now)[:2] == (covered, None)
     assert [p.name for p in record.parent.iterdir()] == [RECORD]
 
 
