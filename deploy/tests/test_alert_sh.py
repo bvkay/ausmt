@@ -62,15 +62,19 @@ def _compose_shim(tmp_path: Path, jsonl: str) -> Path:
     return shim
 
 
+_END_OF_CALL = "\x1e\n"     # the curl shim writes it as \036
+
+
 def _curl_shim(tmp_path: Path, *, fail: bool = False) -> tuple[Path, Path]:
-    """A stand-in for `curl`. It APPENDS one line per invocation to a record file: the full argv joined
-    by spaces (so a test can see the URL, the /fail suffix, and the --data-raw body). When fail=True it
-    also exits non-zero (rc=7) to simulate an unreachable monitor. Returns (shim_path, record_path)."""
+    """A stand-in for `curl`. It APPENDS one record per invocation to a record file: the full argv joined
+    by spaces (so a test can see the URL, the /fail suffix, and the --data-raw body), closed by
+    _END_OF_CALL because a body with several failures holds line breaks. When fail=True it also exits
+    non-zero (rc=7) to simulate an unreachable monitor. Returns (shim_path, record_path)."""
     record = tmp_path / "curl_calls.log"
     shim = tmp_path / "curl_shim.sh"
     body = (
         "#!/bin/sh\n"
-        f'printf "%s\\n" "$*" >> "{record.as_posix()}"\n'
+        f'printf "%s\\036\\n" "$*" >> "{record.as_posix()}"\n'
     )
     if fail:
         body += "exit 7\n"
@@ -153,10 +157,11 @@ def _run(tree: dict, env_extra: dict | None = None,
 
 
 def _curl_calls(tree: dict) -> list[str]:
+    """Return one string per curl invocation, line breaks in the body included."""
     rec = tree["curl_record"]
     if not rec.exists():
         return []
-    return [ln for ln in rec.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    return rec.read_text(encoding="utf-8").split(_END_OF_CALL)[:-1]
 
 
 # --------------------------------------------------------------------------------------------------
@@ -195,14 +200,17 @@ def test_all_ok_sends_exactly_one_success_ping(tmp_path):
 # (c) each failure class -> curl to $URL/fail with the failure text in the body + nonzero exit.
 # --------------------------------------------------------------------------------------------------
 
-def _assert_fail_ping(tree: dict, r: subprocess.CompletedProcess, needle: str) -> None:
-    """Shared failure-criterion: rc!=0, exactly one curl call, it targets $URL/fail, and the failure
-    `needle` appears in the recorded argv (which includes the --data-raw body)."""
+def _assert_fail_ping(tree: dict, r: subprocess.CompletedProcess, *needles: str) -> None:
+    """Shared failure-criterion: rc!=0, exactly one curl call, it targets $URL/fail, and its body holds
+    one line per failure, in the order of `needles`, each naming its needle, and no other line."""
     assert r.returncode != 0, f"a failed check must exit nonzero; stderr={r.stderr}"
     calls = _curl_calls(tree)
     assert len(calls) == 1, f"expected exactly one fail ping, got {calls}"
     assert f"{_URL}/fail" in calls[0], f"a failed check must ping $URL/fail; got {calls[0]}"
-    assert needle in calls[0], f"the fail body must name the failure ({needle!r}); got {calls[0]}"
+    lines = calls[0].splitlines()
+    assert len(lines) == len(needles), f"expected {len(needles)} failure line(s), got {lines}"
+    for needle, line in zip(needles, lines):
+        assert needle in line, f"the fail body must name the failure ({needle!r}); got {line}"
 
 
 def test_unhealthy_service_pings_fail(tmp_path):
@@ -1223,19 +1231,24 @@ def test_a_job_that_never_succeeds_goes_red_and_stays_red(tmp_path, watch, recor
 
 
 def test_a_grace_that_cannot_be_measured_is_not_ok(tmp_path):
-    """FAILS IF a damaged watch file, or one that cannot be written, reads as a fresh grace."""
+    """A read-only state directory also stops the acpi check where the host has an acpi line, so both
+    kinds of host are staged. FAILS IF a damaged watch file, or one that cannot be written, reads as a
+    fresh grace, or a check that could not store its state is missing from the one fail ping."""
     tree = _usage_tree(tmp_path / "damaged", stats=None)
     (tree["state"] / "stats-watch.json").write_text("{", encoding="utf-8")
     _assert_fail_ping(tree, _run(tree), "stats-watch.json cannot be read")
     if os.geteuid() == 0:
         pytest.skip("root can write to a read-only directory, so the second fault cannot be staged")
-    tree = _usage_tree(tmp_path / "locked", stats=None)
-    tree["state"].chmod(0o555)
-    try:
-        r = _run(tree)
-    finally:
-        tree["state"].chmod(0o755)
-    _assert_fail_ping(tree, r, "alert: the usage-stats check could not run")
+    acpi, usage = (f"alert: the {name} check could not run" for name in ("acpi", "usage-stats"))
+    for interrupts, faults in ((_FIXTURES / "proc-interrupts.acpi", (acpi, usage)),
+                               (tmp_path / "no-such-interrupts", (usage,))):
+        tree = _usage_tree(tmp_path / f"locked-{len(faults)}", stats=None)
+        tree["state"].chmod(0o555)
+        try:
+            r = _run(tree, {"AUSMT_ALERT_INTERRUPTS": str(interrupts)})
+        finally:
+            tree["state"].chmod(0o755)
+        _assert_fail_ping(tree, r, *faults)
 
 
 def test_a_host_that_pulls_nothing_has_no_pull_to_watch(tmp_path):
