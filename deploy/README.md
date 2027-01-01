@@ -707,7 +707,7 @@ compose service, so it is monitored with systemd, not a compose healthcheck:
 |---|---|
 | Timer is scheduled | `systemctl list-timers ausmt-reconcile.timer` (shows the next/last run) |
 | Last pass result | `systemctl status ausmt-reconcile.service`: a non-zero exit (a `failed` build) shows here; `sync_failed`/`noop`/`rebuilt` all exit 0 |
-| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"`: `action`, `last_sync_ok` (the last time the survey repository was fetched, `null` if never recorded), `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file, without `last_sync_ok` |
+| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"`: `action`, `last_sync_ok` (the last time the survey repository was fetched, `null` if never recorded, `unknown` if the file before it could not be read), `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file, without `last_sync_ok` |
 | Build forensics | `site-data/logs/<ts>.build.log` (newest 20 kept), the full captured build output for the pass |
 
 **`gw-runner` has NO healthcheck — deliberately, not an oversight.** When idle the runner writes
@@ -827,7 +827,8 @@ failed fetch is a network blip, and the site keeps serving the last build. What 
 
 `no good sync has ever been recorded` means that no fetch has worked since the box began to record them.
 `cannot be read` or `is stamped in the future` means that the age is unknown: check the clock
-(`timedatectl`) and the access to `gateway/state/`; the next good sync writes the record again.
+(`timedatectl`) and the access to `gateway/state/`. A failed sync does not clear either line: after a
+damaged status file it records `"last_sync_ok": "unknown"`, and the alert stays red until a sync works.
 
 1. Read what git said: `journalctl -u ausmt-reconcile.service -n 40 --no-pager`. `Authentication failed`,
    `could not read Username`, `Repository not found` or `Permission denied (publickey)` mean the token or

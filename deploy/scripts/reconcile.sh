@@ -507,13 +507,15 @@ def orval(name):
     v = os.environ.get(name)
     return v if v else None
 def last_sync_ok():
-    # A pass that did not sync repeats the stored value as it is, even a damaged one: null means that
-    # no sync was ever recorded, which earns a grace in alert.sh.
+    # A pass that did not sync repeats the stored value as it is, even a damaged one. Null means that no
+    # sync was ever recorded, which earns a grace in alert.sh, so an unreadable file must not become null.
     try:
         with open(os.environ["AUSMT_RS_PREVIOUS"], encoding="utf-8") as fh:
             return json.load(fh).get("last_sync_ok")
-    except Exception:
+    except FileNotFoundError:
         return None
+    except Exception:
+        return "unknown"
 doc = {
     "last_run": os.environ["AUSMT_RS_LAST_RUN"],
     "last_sync_ok": orval("AUSMT_RS_SYNCED_AT") or last_sync_ok(),

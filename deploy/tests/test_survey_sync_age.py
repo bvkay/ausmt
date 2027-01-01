@@ -93,9 +93,9 @@ def test_a_failed_fetch_keeps_the_last_good_moment_and_exits_0(tmp_path):
     assert not tree["marker"].exists()
 
 
-@pytest.mark.parametrize("before", [None, "", "{", "[]", '{"action": "noop", "last_run": "%s"}' % _OLD])
+@pytest.mark.parametrize("before", [None, '{"action": "noop", "last_run": "%s"}' % _OLD])
 def test_a_failed_fetch_with_no_earlier_record_claims_none(tmp_path, before):
-    """FAILS IF a pass that never fetched presents a time, or a damaged file stops the status write."""
+    """FAILS IF a pass that never fetched presents a time."""
     tree = rec._make_tree(tmp_path, source_commit="deadbeef")
     if before is not None:
         _previous(tree, before)
@@ -114,6 +114,31 @@ def test_a_damaged_record_is_not_turned_into_no_record(tmp_path, damaged):
     _break_remote(tree)
     rec._run(tree)
     assert rec._status(tree)["last_sync_ok"] == damaged
+
+
+@pytest.mark.parametrize("damaged", [b"", b"{", b"[]", b"null", b"\xff"])
+def test_a_damaged_status_file_is_not_turned_into_no_record(tmp_path, damaged):
+    """Both scripts over one damaged file. FAILS IF a failed fetch stops the status write, or turns the
+    red alert into a grace; a second failed pass must keep it red and a good sync must clear it."""
+    (tmp_path / "repo").mkdir()
+    repo = rec._make_tree(tmp_path / "repo", source_commit="deadbeef")
+    rec._at_head(repo)
+    (repo["state"] / _STATUS).write_bytes(damaged)
+    _break_remote(repo)
+    tree = _alert_tree(tmp_path / "host")
+
+    def judged() -> subprocess.CompletedProcess:
+        assert rec._run(repo).returncode == 0
+        _judge(tree, **rec._status(repo))
+        return alert._run(tree)
+
+    for _ in range(2):
+        r = judged()
+        assert rec._status(repo)["action"] == "sync_failed"
+        alert._assert_fail_ping(tree, r, f"{_STATUS} cannot be read")
+        assert not (tree["state"] / _WATCH).exists()
+    rec._git(repo["surveys"], "remote", "set-url", "origin", str(repo["origin"]))
+    alert._assert_all_ok(tree, judged())
 
 
 def test_a_pass_killed_while_fetching_keeps_the_last_good_moment(tmp_path):
@@ -140,10 +165,10 @@ def test_the_curator_page_reads_a_status_with_the_record_as_before(tmp_path):
     for action in ("noop", "rebuilt", "failed", "sync_failed", "untracked_blocked", "paused", "pinned"):
         doc = {key: None for key in _EXISTING_KEYS} | {"action": action, "last_run": _OLD, "log_tail": "x"}
         pages = []
-        for record in ({}, {"last_sync_ok": _OLD}, {"last_sync_ok": None}):
+        for record in ({}, {"last_sync_ok": _OLD}, {"last_sync_ok": None}, {"last_sync_ok": "unknown"}):
             (tmp_path / _STATUS).write_text(json.dumps(doc | record), encoding="utf-8")
             pages.append(curatorpage._reconcile_status_block(serve_state.read_reconcile_status(tmp_path)))
-        assert action in pages[0] and pages[0] == pages[1] == pages[2]
+        assert action in pages[0] and len(set(pages)) == 1
 
 
 # --------------------------------------------------------------------------------------------------
