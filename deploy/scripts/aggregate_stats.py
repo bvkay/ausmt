@@ -3,8 +3,8 @@
 
 A host-side, STDLIB-ONLY daily job (deploy/systemd/ausmt-stats.timer fires it) that folds the Caddy
 access log into a cumulative `stats.json` the curator Usage page reads. It is the same
-trust class as alert.sh's ops-status writer: it NEVER raises into the timer (main() catches
-everything and exits 0), writes atomically (tmp -> chmod 0644 -> os.replace), and stamps the shared
+trust class as alert.sh's ops-status writer: main() catches everything and turns it into a message and a
+non-zero exit, writes atomically (tmp -> chmod 0644 -> os.replace), and stamps the shared
 UTC timestamp so the gateway's staleness clock parses it identically.
 
 WHAT IT DOES, once a day:
@@ -52,6 +52,9 @@ WHAT IT DOES, once a day:
     it is never re-read, so losing a rotated log loses nothing already folded. Idempotent: only days
     AFTER `last_folded_date` and STRICTLY BEFORE the run's UTC date (i.e. complete days) are folded, so
     re-runs never double-count;
+  * CLOSES a day only when its inputs were there: every log source, every log file that can hold its
+    lines, the served manifest and, where front-door logs are pulled, a good pull that began after the
+    day ended. Otherwise the day stays open for a later pass (see fold_window for how long);
   * credits a download to the COLLECTION its survey belongs to (the served mtcat.json's collection_id),
     so a programme-level figure needs no join at report time. Optional: no mtcat.json, no dimension;
   * APPENDS one line per newly folded day to a permanent archive beside stats.json, at the finest
@@ -59,7 +62,9 @@ WHAT IT DOES, once a day:
 
 RAW LOG RETENTION: the box's own log keeps Caddy's ~7-day rotation, and the front-door copies pulled
 onto the box (the access-frontdoor prefix followed by a hyphen) expire after AUSMT_STATS_LOG_RETAIN_DAYS once the
-fold has written stats.json and passed every line they can hold (see expire_pulled_logs).
+fold has written stats.json and passed every line they can hold, or on age alone after a pass that closed
+nothing. Such a pass records how far back logs may have gone, and those days are listed as incomplete
+when they close (see expire_uncounted_logs).
 
 RETENTION (aggregates only):
   * DAILY rows are a rolling window of AUSMT_STATS_DAILY_KEEP days (default 184, about six months) ending
@@ -88,8 +93,10 @@ Config (env; every path derives from AUSMT_DATA_DIR, each overridable for tests)
   AUSMT_STATS_LOG_RETAIN_DAYS pulled front-door log copies, in DAYS [default 7; 0 disables expiry]
   AUSMT_STATS_NOW           run instant (ISO %Y-%m-%dT%H:%M:%SZ or %Y-%m-%d) — TEST hook for determinism
 
-Exit code is ALWAYS 0 on the normal path (best-effort, timer-safe); a genuinely broken environment
-prints ONE loud note to stderr and still exits 0 so the timer never flaps.
+  AUSMT_FRONTDOOR_LOG_REMOTE set where front-door logs are pulled; a day then waits for its pull
+
+Exit code: 0 when every complete day is closed with its inputs present. 1 otherwise, with the reason on
+stderr: a day held open or closed short, a history that cannot be read, a failed write or removal.
 """
 from __future__ import annotations
 
@@ -106,25 +113,19 @@ import sys
 import time
 import zlib
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
+
+# The job runs from the checkout and is not installed, so its sibling module is found by path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from stats_inputs import (
+    SCHEMA_VERSION, UTC_FMT, HistoryFault, aged_out_through, expire_pulled_logs, expire_uncounted_logs,
+    fold_window, hold_days_for, input_faults, iso_day, load_history, load_json, logs_are_current, next_day,
+    prev_day, pull_state, report_open_days, report_short_days)
 
 # The daily aggregation cadence, in minutes — stamped into stats.json as the staleness clock the
 # gateway reads (serve_state.ops_status_stale: stale past ~2 periods => ~2 days).
 TIMER_PERIOD_MIN = 1440
-
-# The stats.json schema version. v2 adds: per-survey volume, per-dataset volume, the station-file vs
-# survey-bundle split, an API-consumer request class, per-day volume/format/kind/network detail, and the
-# permanent monthly rollups. v1 files are UPGRADED IN PLACE by _coerce_prev (tolerant read, no migration
-# script): every v1 field is carried forward, the new dimensions simply start accruing from the next fold.
-#
-# The AU state breakdown (`by_state`, cumulative and per calendar month) is an ADDITIVE v2 dimension
-# and does NOT bump this number: like every other optional input in this file it is detected by KEY
-# PRESENCE, never by version, and a v2 file written before it existed reads back cleanly with the maps
-# empty. Bumping the version would gate nothing and would only invite a migration step that is not
-# needed. That also covers the reverse case: a file folded by a build that briefly wrote a `states` map
-# onto each DAY row reads back fine here -- the key is simply carried forward untouched and ages out
-# with the daily window (see _count_geo for why no day-by-state cell is written any more).
-SCHEMA_VERSION = 2
 
 # The rolling window (in DAYS) of daily rows kept in stats.json, about six months, which the day-by-day
 # charts show. Monthly rollups are NOT subject to this; they are kept forever.
@@ -292,9 +293,6 @@ _BOX_LOG_NAME = "access.json"
 _BOX_LOG_ROLL = re.compile(
     r"^access-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(\.\d+)?(-[a-z]+)?\.(json|log)(\.gz)?$")
 _FRONTDOOR_LOG_PREFIX = "access-frontdoor"
-# The pulled copies that expire: the front-door name followed by a hyphen, which covers a timestamped
-# roll and a renamed retired-host copy and never the live access-frontdoor.json.
-_EXPIRING_LOG_PREFIX = _FRONTDOOR_LOG_PREFIX + "-"
 # The stated raw-log retention, in days, applied to the pulled copies on the box.
 DEFAULT_LOG_RETAIN_DAYS = 7
 _OPERATOR_UA_PREFIX = "ausmt-ops/"
@@ -309,8 +307,6 @@ OPERATOR_UNKNOWN = "unknown"
 _OPERATOR_LIST_PARTS = ("stats-private", "operator-networks.txt")
 # The switch is the first day of a month, so a labelled month is labelled from its first day.
 _LABELS_FROM_RE = re.compile(r"^\d{4}-\d{2}-01$")
-# A bare ISO day, the only form a count-free date key in stats.json may take.
-_ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # THE CLIENT CLASS, for a non-operator request on a labelled day. Precedence:
 #   * a declared crawler is not a class: it stays excluded and is tallied in crawler_excluded;
@@ -350,11 +346,10 @@ _ARCHIVE_FILENAME = "daily_archive.jsonl"
 # Timestamp helpers (the shared UTC shape, kept identical to alert.sh / serve_state so the gateway's
 # staleness clock parses stats.json the same way it parses ops-status.json).
 # --------------------------------------------------------------------------------------------------
-_UTC_FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def now_utc(now: dt.datetime | None = None) -> str:
-    return (now or dt.datetime.now(dt.timezone.utc)).strftime(_UTC_FMT)
+    return (now or dt.datetime.now(dt.timezone.utc)).strftime(UTC_FMT)
 
 
 def _run_datetime() -> dt.datetime:
@@ -362,7 +357,7 @@ def _run_datetime() -> dt.datetime:
     (accepts a full ISO stamp or a bare date); otherwise it is wall-clock UTC now."""
     raw = os.environ.get("AUSMT_STATS_NOW", "").strip()
     if raw:
-        for fmt in (_UTC_FMT, "%Y-%m-%d"):
+        for fmt in (UTC_FMT, "%Y-%m-%d"):
             try:
                 return dt.datetime.strptime(raw, fmt).replace(tzinfo=dt.timezone.utc)
             except ValueError:
@@ -1007,7 +1002,7 @@ def _ts_to_date(ts) -> str | None:
         except (OverflowError, OSError, ValueError):
             return None
     if isinstance(ts, str) and ts:
-        for fmt in (_UTC_FMT, "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%d"):
+        for fmt in (UTC_FMT, "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%d"):
             try:
                 return dt.datetime.strptime(ts, fmt).replace(tzinfo=dt.timezone.utc).strftime("%Y-%m-%d")
             except ValueError:
@@ -1266,28 +1261,6 @@ def _as_int(v, default: int = 0) -> int:
         return default
 
 
-def _iso_day(value) -> str | None:
-    """`value` when it is a bare, real ISO day, else None."""
-    if not isinstance(value, str) or not _ISO_DAY_RE.match(value):
-        return None
-    try:
-        dt.date.fromisoformat(value)
-    except ValueError:
-        return None
-    return value
-
-
-def _next_day(date_str) -> str | None:
-    """The ISO day after `date_str`, or None if it is not an ISO date. It stamps `detail_since` when
-    a v1 file is upgraded: the richer dimensions begin the day AFTER that file's fold watermark."""
-    if not isinstance(date_str, str):
-        return None
-    try:
-        return (dt.date.fromisoformat(date_str) + dt.timedelta(days=1)).isoformat()
-    except ValueError:
-        return None
-
-
 def _coerce_survey_map(raw) -> dict[str, dict]:
     """The by_survey map, tolerant of ALL FOUR shapes it has had: v1 `{survey: count}`, v2
     `{survey: {downloads, bytes}}`, then `{..., countries}`, and now `{..., files, bundles}`. A v1 int
@@ -1453,7 +1426,7 @@ def _seed_monthly_from_daily(daily: list) -> list[dict]:
 def _coerce_prev(prev: dict | None) -> dict:
     """Start from a fresh skeleton and merge a well-formed prior stats.json over it (defensive against a
     truncated/older-schema file). Anything unparseable falls back to the empty skeleton — a corrupt
-    prior must not crash the fold (worst case, cumulative counts restart; the daily tail re-accrues).
+    prior must not crash the fold. main() never passes one in: load_history refuses it first.
 
     This is ALSO the v1 -> v2 migration seam: it is a TOLERANT READ, not a migration script. A v1 file
     (no `monthly`, by_survey as bare ints, no by_kind/api_requests) is carried forward whole, its monthly
@@ -1484,8 +1457,10 @@ def _coerce_prev(prev: dict | None) -> dict:
         s["labels_since"] = prev["labels_since"]
     # The last watermark the daily archive is known to hold: carried by name, and only as an ISO day,
     # so nothing but a count-free date can ever ride under it.
-    if _iso_day(prev.get("archive_through")):
+    if iso_day(prev.get("archive_through")):
         s["archive_through"] = prev["archive_through"]
+    if isinstance(prev.get("incomplete_days"), list):
+        s["incomplete_days"] = [d for d in prev["incomplete_days"] if iso_day(d)]
     # The bulk/single split is the one dimension here whose start date IS recorded. `detail_since` marks
     # the v1 hinge and the dimensions after it were left undated on purpose (the fold that added them is
     # written nowhere), but this one is stamped as it begins, so the screen can NAME the day instead of
@@ -1496,7 +1471,7 @@ def _coerce_prev(prev: dict | None) -> dict:
     if isinstance(prev.get("select_since"), str):
         s["select_since"] = prev["select_since"]
     elif not isinstance(pt, dict) or "downloads_by_select" not in pt:
-        s["select_since"] = _next_day(s["last_folded_date"])
+        s["select_since"] = next_day(s["last_folded_date"])
     pd = prev.get("downloads")
     if isinstance(pd, dict):
         if isinstance(pd.get("by_format"), dict):
@@ -1537,7 +1512,7 @@ def _coerce_prev(prev: dict | None) -> dict:
     else:
         s["monthly"] = _seed_monthly_from_daily(s["daily"])
         # None on a first-ever fold (nothing predates the detail, so there is nothing to caveat).
-        s["detail_since"] = _next_day(s["last_folded_date"])
+        s["detail_since"] = next_day(s["last_folded_date"])
     return s
 
 
@@ -1548,13 +1523,13 @@ def aggregate(prev: dict | None, lines, reverse_map: dict[str, dict], geoip: Geo
               ts_access: dict | None = None, labels_from: str | None = None,
               operator_nets: "OperatorNetworks | None" = None,
               nettypes: "NetTypes | None" = None,
-              label_stats_out: dict | None = None) -> dict:
+              label_stats_out: dict | None = None, through: str | None = None) -> dict:
     """Fold every COMPLETE day in `lines` into `prev`, returning the new cumulative stats dict.
 
-    Only dates d with last_folded_date < d < run_dt.date() are folded (a strictly-earlier complete
-    day), so the CURRENT (partial) day is never counted and re-runs never double-count. `run_dt.date()`
-    becomes the new last_folded_date, so a day rotated away before it could be folded is simply skipped
-    (losing a raw log loses nothing already folded, and nothing not-yet-folded is re-read).
+    Only dates d with last_folded_date < d <= `through` are folded, and `through` becomes the new
+    last_folded_date. It defaults to the day before run_dt, so the CURRENT (partial) day is never
+    counted and re-runs never double-count. The caller passes an earlier day to hold later ones open:
+    a line dated on or before the watermark is never read again.
 
     Each counted request lands in THREE places at once: the cumulative totals, its day row, and its
     calendar-month rollup. Accumulating the month AS THE DAY FOLDS (rather than summing the daily tail
@@ -1611,8 +1586,7 @@ def aggregate(prev: dict | None, lines, reverse_map: dict[str, dict], geoip: Geo
     network-type table (NetTypes); absent or unusable, every network type reads unknown."""
     stats = _coerce_prev(prev)
     prev_folded = stats.get("last_folded_date")
-    cutoff_date = (run_dt.date() - dt.timedelta(days=1))  # last complete day
-    cutoff = cutoff_date.isoformat()
+    cutoff = through or (run_dt.date() - dt.timedelta(days=1)).isoformat()  # last complete day
 
     totals = stats["totals"]
     by_format = stats["downloads"]["by_format"]
@@ -1670,7 +1644,7 @@ def aggregate(prev: dict | None, lines, reverse_map: dict[str, dict], geoip: Geo
     if labels_from is not None and cutoff >= labels_from:
         records = [_Record(rec) for rec in records]
         try:
-            evidence = _label_prepass(records, _prev_day(labels_from), operator_nets)
+            evidence = _label_prepass(records, prev_day(labels_from), operator_nets)
             prepass = "ok"
         except Exception:  # noqa: BLE001 -- lost evidence reads unknown, it never costs the fold
             evidence = _LabelEvidence()
@@ -1952,8 +1926,8 @@ def aggregate(prev: dict | None, lines, reverse_map: dict[str, dict], geoip: Geo
         label_stats_out["label_fallbacks"] = label_fallbacks
         label_stats_out["prepass"] = prepass
 
-    # Advance the fold watermark to the run's date-1 (the cutoff), always — a window with no lines
-    # still advances so old dates are never re-scanned.
+    # Advance the fold watermark to the cutoff, always: a window with no lines still advances so old
+    # dates are never re-scanned. The caller has already decided that the cutoff day may close.
     if prev_folded is None or cutoff > prev_folded:
         stats["last_folded_date"] = cutoff
     if stats["since"] is None and stats["daily"]:
@@ -2007,10 +1981,6 @@ def _dense_label_blocks(row: dict) -> None:
         labels.setdefault(metric, {})
 
 
-def _prev_day(date_str: str) -> str:
-    return (dt.date.fromisoformat(date_str) - dt.timedelta(days=1)).isoformat()
-
-
 def _fold_label_days(stats: dict, month_index: dict, days_seen: dict, prev_folded, cutoff: str,
                      labels_from: str, operator_nets: "OperatorNetworks | None",
                      nettypes: "NetTypes | None" = None) -> None:
@@ -2021,7 +1991,7 @@ def _fold_label_days(stats: dict, month_index: dict, days_seen: dict, prev_folde
     or a switch removed leaves it where it is. The label blocks are written only from that day on, at
     the cumulative and month grains, never on a day row or an archive line."""
     first = labels_from
-    after_prev = _next_day(prev_folded)
+    after_prev = next_day(prev_folded)
     if after_prev is not None and after_prev > first:
         first = after_prev
     if first > cutoff:
@@ -2338,7 +2308,7 @@ def _archive_line(row: dict, *, served_build: str | None = None) -> dict:
 # I/O: read the log dir, load inputs, write stats.json atomically (tmp -> chmod 0644 -> os.replace).
 # --------------------------------------------------------------------------------------------------
 def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = False,
-                   other_files: list | None = None) -> list:
+                   other_files: list | None = None, sources: set | None = None) -> list:
     """Every line of every Caddy access-log file under `log_dir`: the live access.json, its PLAIN
     rolled siblings (access*.json / access*.log), and its COMPRESSED rolled siblings (access*.json.gz).
 
@@ -2346,14 +2316,15 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
     which both shipped Caddyfiles now do, so new rolls stay plain and both this glob and the front-door
     ship filter see them. A box that rolled BEFORE that setting shipped, or an operator placing a
     recovered archive by hand, still has whole days sitting in .gz. Reading them here matters more than
-    it looks: a day is folded exactly once and the watermark then advances past it regardless (see
-    `aggregate`), so a roll this function never opens is not late data, it is lost data.
+    it looks: a day is folded exactly once and the watermark then advances past it, so a roll this
+    function never opens is not late data, it is lost data.
 
     The two globs are DISJOINT by construction (`access*.json` cannot match a name ending `.json.gz`),
     so no archive is read twice.
 
     Tolerant, as the whole file is (retention pin): a missing dir, an unreadable file, or a
-    truncated/non-gzip archive contributes no lines from THAT file and never raises.
+    truncated/non-gzip archive contributes no lines from THAT file and never raises. A damaged
+    archive is reported like a file that cannot be opened: the lines it lost are lost to the day.
 
     TOLERANT IS NOT SILENT, and the difference cost real days. The box's own access.json was
     root:root 0600, every open raised, and this function swallowed it: the fold ran for days on the
@@ -2362,14 +2333,11 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
     on stderr and recorded in `skipped` (an optional list the caller passes to get the count into the
     journal line). Never raising is unchanged; being quiet about it is not.
 
-    A gzip archive gets the distinction it earns. Failing to OPEN it is the same fault as above and is
-    reported. Opening it and finding it is not a gzip stream (or is truncated mid-stream) is the
-    already-documented salvage case, expected of a hand-placed or half-pulled archive, and stays a
-    silent skip: it must not turn a routine recovery into a nightly warning.
-
     `with_source` returns (source, line) pairs instead, where source is _log_source of the file name,
     so the fold can tell a box-log line from a front-door one. `other_files`, when given, receives the
-    path of each file read whose name is neither; only their count is ever reported."""
+    path of each file read whose name is neither; only their count is ever reported. `sources`, when
+    given, receives the source of every file read, so the caller can tell a missing source from a
+    quiet one."""
     lines: list = []
     if not log_dir:
         return lines
@@ -2385,6 +2353,8 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
 
     def _take(path, text: str) -> None:
         source = _log_source(Path(path).name)
+        if sources is not None:
+            sources.add(source)
         if other_files is not None and source == "other":
             other_files.append(str(path))
         got = text.splitlines()
@@ -2406,24 +2376,13 @@ def read_log_lines(log_dir, *, skipped: list | None = None, with_source: bool = 
         try:
             with gzip.open(raw, "rt", encoding="utf-8", errors="replace") as fh:
                 _take(f, fh.read())
-        except (OSError, EOFError, zlib.error):
-            # Not a gzip stream, truncated, or corrupt mid-stream. Skip this archive and keep the
-            # readable ones: one bad file must never cost a whole fold (gzip.BadGzipFile is an OSError).
-            continue
+        except (OSError, EOFError, zlib.error) as exc:
+            # Not a gzip stream, truncated, or corrupt mid-stream (gzip.BadGzipFile is an OSError). The
+            # readable files still count: one bad archive must never cost a whole fold.
+            _unreadable(f, exc)
         finally:
             raw.close()
     return lines
-
-
-def _load_json(path) -> dict | None:
-    if not path:
-        return None
-    try:
-        with open(path, encoding="utf-8") as fh:
-            doc = json.load(fh)
-        return doc if isinstance(doc, dict) else None
-    except (OSError, ValueError):
-        return None
 
 
 def write_stats_atomic(stats_file, stats: dict) -> None:
@@ -2449,7 +2408,7 @@ def _served_build_id(served_dir) -> str | None:
     stamp itself, and a tree that names itself nowhere simply archives no such key."""
     for name, keys in (("build.json", ("build_id",)),
                        ("build_report.json", ("build_id", "generated"))):
-        doc = _load_json(Path(served_dir) / name)
+        doc = load_json(Path(served_dir) / name)
         for key in (keys if isinstance(doc, dict) else ()):
             val = doc.get(key)
             if isinstance(val, str) and val.strip():
@@ -2468,8 +2427,8 @@ def append_daily_archive(archive_file, rows) -> int:
     the file. The reverse failure (stats written, this append fails) loses that day from the archive,
     which is the tolerable direction and is why it is noted loudly.
 
-    Never raises, like everything else the timer calls: a warning on stderr, and the fold still
-    counts as done."""
+    Never raises: a warning on stderr, and the fold still counts as done. main() turns the short
+    count into a non-zero exit."""
     if not archive_file or not rows:
         return 0
     existed = os.path.exists(archive_file)
@@ -2496,7 +2455,7 @@ def _next_archive_through(carried, start_watermark, folded, archived: int, offer
     """The archive_through a run leaves behind. It moves to the new watermark `folded` only when the
     archive is known to hold every folded day: every offered line landed, or nothing was offered and
     the archive already stood at the watermark the run started from. Otherwise it stays `carried`."""
-    if not _iso_day(folded):
+    if not iso_day(folded):
         return carried
     if offered:
         return folded if archived == offered else carried
@@ -2513,179 +2472,207 @@ def _log_retain_days(raw) -> int:
     return days if days >= 0 else DEFAULT_LOG_RETAIN_DAYS
 
 
-def expire_pulled_logs(log_dir, run_dt: dt.datetime, last_folded, retain_days: int) -> tuple[int, int]:
-    """Remove the pulled front-door log copies that are past the stated raw-log retention, and
-    return (removed, failed). A file goes only when all of these hold:
-      * it is a regular file (never a symbolic link or a directory) whose name begins with
-        _EXPIRING_LOG_PREFIX, so the live access-frontdoor.json and the box listener's own files are
-        never considered;
-      * its modification time is more than `retain_days` before `run_dt`;
-      * its modification time is before 00:00 UTC of the day after `last_folded`, so a copy that may
-        hold a line later than the watermark stays however old it is.
-    0 days, no usable watermark or an unreadable directory removes nothing. Never raises."""
-    if retain_days <= 0 or not log_dir or not _iso_day(last_folded):
-        return 0, 0
-    try:
-        folded_end = (dt.datetime.strptime(last_folded, "%Y-%m-%d").replace(tzinfo=dt.timezone.utc)
-                      + dt.timedelta(days=1))
-        cutoff = min((run_dt - dt.timedelta(days=retain_days)).timestamp(), folded_end.timestamp())
-        entries = list(os.scandir(log_dir))
-    except (OSError, OverflowError, ValueError):
-        return 0, 0
-    removed = failed = 0
-    for entry in entries:
-        if not entry.name.startswith(_EXPIRING_LOG_PREFIX):
-            continue
-        try:
-            if not entry.is_file(follow_symlinks=False):
-                continue
-            if entry.stat(follow_symlinks=False).st_mtime >= cutoff:
-                continue
-            os.unlink(entry.path)
-            removed += 1
-        except OSError:
-            failed += 1
-    return removed, failed
-
-
 def _cfg(name: str, default: str) -> str:
     v = os.environ.get(name, "").strip()
     return v if v else default
 
 
-def main(argv=None) -> int:
-    """The timer entry point. Best-effort by contract: any failure prints ONE loud stderr note and
-    still returns 0 so the daily timer never flaps. The atomic write is the only externally visible
-    effect; a stale/absent input degrades a metric, it does not abort the run."""
-    data_dir = os.environ.get("AUSMT_DATA_DIR", "").strip()
-    if not data_dir:
-        print("aggregate_stats: AUSMT_DATA_DIR unset -- nothing to aggregate; exiting 0", file=sys.stderr)
-        return 0
+class _Labels(NamedTuple):
+    """The labels switch as configured, and the two tables it opens."""
+    raw: str
+    start: str | None
+    operator_nets: OperatorNetworks | None
+    nettypes: NetTypes | None
+
+
+def _open_labels(data_dir: str, run_dt: dt.datetime) -> _Labels:
+    """The labels switch. Absent or malformed, labels are off, the operator list is not opened, and
+    the fold is exactly the unlabelled fold; removing the setting is the rollback."""
+    raw = os.environ.get("AUSMT_STATS_LABELS_FROM") or ""
+    start = _labels_from_cfg(raw)
+    if start is None:
+        return _Labels(raw, None, None, None)
+    return _Labels(
+        raw, start,
+        OperatorNetworks.load(
+            _cfg("AUSMT_STATS_OPERATOR_NETWORKS", str(_default_operator_list(data_dir)))),
+        NetTypes.open_table(
+            _cfg("AUSMT_STATS_NETTYPE_CSV", str(Path(data_dir).joinpath(*_NETTYPE_PARTS))),
+            today=run_dt.date(),
+            max_age_days=_nettype_max_age(os.environ.get("AUSMT_STATS_NETTYPE_MAX_AGE_DAYS"))))
+
+
+def _label_journal(labels: _Labels, folded, other_files: int, label_stats: dict) -> str:
+    """The label part of the journal line. A set but rejected switch is named, never echoed, and only
+    the state of the operator list is printed: no entry, count or line number."""
+    if labels.start is None:
+        return "labels=off" + (" from=invalid" if labels.raw.strip() else "")
+    on = str(folded or "") >= labels.start
+    nettypes = labels.nettypes
+    return (f"labels={'on' if on else 'waiting'} from={labels.start} "
+            f"operator_list={labels.operator_nets.state} "
+            f"nettype={nettypes.state} nettype_rows={nettypes.row_count} "
+            f"nettype_sources={','.join(nettypes.sources) or 'none'} "
+            f"other_files={other_files} "
+            f"label_fallbacks={label_stats.get('label_fallbacks', 0)} "
+            f"prepass={label_stats.get('prepass', 'none')}")
+
+
+def _history_shape() -> dict:
+    """An empty statistics file with one sample row in each list and every optional count in place, for
+    load_history to compare a stored file with."""
+    like = {**_empty_stats(),
+            "daily": [{**_day_row({}, [], ""), "networks": 0, "handoffs": _empty_handoffs()}],
+            "monthly": [{**_empty_month(""), **dict.fromkeys(_LABEL_DAY_COUNTERS, 0)}]}
+    for row in (like["totals"], *like["monthly"]):
+        _dense_label_blocks(row)
+    return like
+
+
+def _write_archive(stats_file: str, stats: dict, rows: list[dict], start_watermark) -> tuple[int, bool]:
+    """Append the folded days to the archive and move archive_through. Returns the lines archived and
+    whether all of it landed. Called only after stats.json has landed: a failed stats write folds the
+    same days again, so they must not already sit in the append-only file."""
+    # The archive lives BESIDE stats.json, outside the published site-data tree, because nothing
+    # serves it and nothing should be able to.
+    archived = append_daily_archive(
+        _cfg("AUSMT_STATS_DAILY_ARCHIVE", str(Path(stats_file).parent / _ARCHIVE_FILENAME)), rows)
+    through = _next_archive_through(stats.get("archive_through"), start_watermark,
+                                    stats.get("last_folded_date"), archived, len(rows))
+    if through != stats.get("archive_through"):
+        # A second write only when the date moves. No watermark moves with it, so the
+        # append-after-stats rule still holds; a failed write leaves the older date on disk.
+        try:
+            write_stats_atomic(stats_file, {**stats, "archive_through": through})
+            stats["archive_through"] = through
+        except OSError as exc:
+            print(f"aggregate_stats: could not record archive_through in stats.json "
+                  f"({type(exc).__name__}); the older date stands", file=sys.stderr)
+            return archived, False
+    return archived, archived == len(rows)
+
+
+def _run_pass(data_dir: str) -> int:
+    """One pass over the configured paths. Returns the exit code."""
+    started = time.monotonic()
     log_dir = _cfg("AUSMT_STATS_LOG_DIR", str(Path(data_dir) / "logs" / "caddy"))
     manifest_path = _cfg("AUSMT_STATS_MANIFEST", str(Path(data_dir) / "site-data" / "current" / "manifest.json"))
-    dbip_csv = _cfg("AUSMT_STATS_DBIP_CSV", str(Path(data_dir) / "geoip" / "dbip-country-lite.csv"))
-    au_states_csv = _cfg("AUSMT_STATS_AU_STATES_CSV",
-                         str(Path(data_dir) / "geoip" / "dbip-au-states.csv"))
     stats_file = _cfg("AUSMT_STATS_FILE", str(Path(data_dir) / "gateway" / "state" / "stats.json"))
-    # The permanent daily archive lives BESIDE stats.json, i.e. in the gateway state dir and outside
-    # the published site-data tree, because nothing serves it and nothing should be able to.
-    archive_file = _cfg("AUSMT_STATS_DAILY_ARCHIVE",
-                        str(Path(stats_file).parent / _ARCHIVE_FILENAME))
     try:
         daily_keep = int(_cfg("AUSMT_STATS_DAILY_KEEP", str(DEFAULT_DAILY_KEEP_DAYS)))
     except ValueError:
         daily_keep = DEFAULT_DAILY_KEEP_DAYS
-
+    retain_days = _log_retain_days(os.environ.get("AUSMT_STATS_LOG_RETAIN_DAYS", ""))
+    run_dt = _run_datetime()
+    today = run_dt.date().isoformat()
     try:
-        started = time.monotonic()
-        run_dt = _run_datetime()
-        reverse_map = build_reverse_map(_load_json(manifest_path))
-        geoip = GeoIP.load(dbip_csv)
-        # The AU state table is OPTIONAL in exactly the way the country CSV is: absent, the fold is
-        # country-only and silent about it (deploy/scripts/prep_au_states.py is what produces it).
-        au_states = AuStates.load(au_states_csv)
-        # The collection rollup and the build stamp both come from the SERVED tree beside the manifest
-        # (mtcat.json, build.json). Both optional, both read tolerantly: absent, the fold simply
-        # writes no collection dimension and stamps no build on the archive rows.
-        served_dir = Path(manifest_path).parent
-        collections = build_collection_map(_load_json(served_dir / "mtcat.json"), reverse_map)
-        served_build = _served_build_id(served_dir)
-        # The hand-off index, read from the SERVED tree beside the manifest exactly as mtcat.json and
-        # build.json are, and optional in exactly the same way: the build emits it only when a station
-        # actually has a verified, open archive route (a deployment with none serves no such file).
-        # Absent, hand-offs still count as requests and carry no bytes -- see `aggregate`.
-        ts_access = _load_json(served_dir / "ts_access.json") or {}
-        prev = _load_json(stats_file)
-        start_watermark = (prev.get("last_folded_date") if isinstance(prev, dict)
-                           and isinstance(prev.get("last_folded_date"), str) else None)
-        # The labels switch. Absent or malformed, labels are off, the operator list is not opened,
-        # and the fold is exactly the unlabelled fold; removing the setting is the rollback.
-        labels_raw = os.environ.get("AUSMT_STATS_LABELS_FROM") or ""
-        labels_from = _labels_from_cfg(labels_raw)
-        operator_nets = nettypes = None
-        if labels_from is not None:
-            operator_nets = OperatorNetworks.load(
-                _cfg("AUSMT_STATS_OPERATOR_NETWORKS", str(_default_operator_list(data_dir))))
-            nettypes = NetTypes.open_table(
-                _cfg("AUSMT_STATS_NETTYPE_CSV", str(Path(data_dir).joinpath(*_NETTYPE_PARTS))),
-                today=run_dt.date(),
-                max_age_days=_nettype_max_age(os.environ.get("AUSMT_STATS_NETTYPE_MAX_AGE_DAYS")))
-        skipped_logs: list[str] = []
-        other_logs: list[str] = []
-        # The source of each line is read only when labels are set; unlabelled, the log is read as
-        # plain lines.
-        lines = read_log_lines(log_dir, skipped=skipped_logs,
-                               with_source=labels_from is not None, other_files=other_logs)
-        archive_rows: list[dict] = []
-        label_stats: dict = {}
-        stats = aggregate(prev, lines, reverse_map, geoip, run_dt, daily_keep=daily_keep,
-                          au_states=au_states, collections=collections,
-                          served_build=served_build, archive_out=archive_rows,
-                          ts_access=ts_access, labels_from=labels_from,
-                          operator_nets=operator_nets, nettypes=nettypes,
-                          label_stats_out=label_stats)
-        # The configured label start date, count-free, written only while the setting is valid and
-        # never carried from a previous file, so an unset or invalid setting writes no such key.
-        if labels_from is not None:
-            stats["labels_configured_from"] = labels_from
-        else:
-            stats.pop("labels_configured_from", None)
-        if labels_from is None:
-            # A set but rejected switch is named, never echoed.
-            label_journal = "labels=off" + (" from=invalid" if labels_raw.strip() else "")
-        else:
-            # Only the state of the operator list is ever printed: no entry, count or line number.
-            on = str(stats.get("last_folded_date") or "") >= labels_from
-            label_journal = (f"labels={'on' if on else 'waiting'} from={labels_from} "
-                             f"operator_list={operator_nets.state} "
-                             f"nettype={nettypes.state} nettype_rows={nettypes.row_count} "
-                             f"nettype_sources={','.join(nettypes.sources) or 'none'} "
-                             f"other_files={len(other_logs)} "
-                             f"label_fallbacks={label_stats.get('label_fallbacks', 0)} "
-                             f"prepass={label_stats.get('prepass', 'none')}")
-        dest_dir = Path(stats_file).parent
-        if not dest_dir.is_dir():
-            print(f"aggregate_stats: state dir {dest_dir} does not exist -- not writing stats.json "
-                  f"(is the gateway state dir created?)", file=sys.stderr)
-            return 0
-        write_stats_atomic(stats_file, stats)
-        # AFTER the stats write, deliberately: a failed stats write leaves the watermark where it was,
-        # so those days fold again next run and must not already sit in the append-only archive.
-        archived = append_daily_archive(archive_file, archive_rows)
-        through = _next_archive_through(stats.get("archive_through"), start_watermark,
-                                        stats.get("last_folded_date"), archived, len(archive_rows))
-        if through != stats.get("archive_through"):
-            # A second write only when the date moves. No watermark moves with it, so the
-            # append-after-stats rule still holds; a failed write leaves the older date on disk.
-            try:
-                write_stats_atomic(stats_file, {**stats, "archive_through": through})
-                stats["archive_through"] = through
-            except OSError as exc:
-                print(f"aggregate_stats: could not record archive_through in stats.json "
-                      f"({type(exc).__name__}); the older date stands", file=sys.stderr)
-        # Only after stats.json has landed, so a fold that could not record its progress keeps every
-        # log it read. Only counts reach the journal, never a file name.
-        expired, expire_failed = expire_pulled_logs(
-            log_dir, run_dt, stats.get("last_folded_date"),
-            _log_retain_days(os.environ.get("AUSMT_STATS_LOG_RETAIN_DAYS", "")))
-        expire_journal = f"logs_expired={expired}" + (
-            f" logs_expire_failed={expire_failed}" if expire_failed else "")
-        print(f"aggregate_stats: folded up to {stats.get('last_folded_date')} -- "
-              f"downloads={stats['totals']['downloads']} visits={stats['totals']['visits']} "
-              f"api={stats['totals']['api_requests']} "
-              f"handoffs={stats['handoffs']['requests']} months={len(stats['monthly'])} "
-              f"days_kept={len(stats['daily'])} "
-              f"manifest_rows={len(reverse_map)} geoip_rows={geoip.row_count} "
-              f"au_state_rows={au_states.row_count} collections={len(collections)} "
-              f"log_lines={len(lines)} files_skipped={len(skipped_logs)} "
-              f"archived_days={archived} "
-              f"archive_through={stats.get('archive_through') or 'none'} {expire_journal} "
-              f"{label_journal} "
-              f"fold_seconds={time.monotonic() - started:.1f} -> {stats_file}", file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001 -- never raise into the timer; note loudly and exit 0
-        print(f"aggregate_stats: aborted without writing ({type(exc).__name__}: {exc})", file=sys.stderr)
-        return 0
-    return 0
+        prev = load_history(stats_file, today, _history_shape())
+    except HistoryFault:
+        expire_uncounted_logs(stats_file, log_dir, run_dt, retain_days)
+        raise
+    start_watermark = prev["last_folded_date"] if prev else None
+    first_open = next_day(start_watermark)
+
+    manifest = load_json(manifest_path)
+    reverse_map = build_reverse_map(manifest)
+    geoip = GeoIP.load(_cfg("AUSMT_STATS_DBIP_CSV", str(Path(data_dir) / "geoip" / "dbip-country-lite.csv")))
+    # The AU state table is OPTIONAL in exactly the way the country CSV is: absent, the fold is
+    # country-only and silent about it (deploy/scripts/prep_au_states.py is what produces it).
+    au_states = AuStates.load(
+        _cfg("AUSMT_STATS_AU_STATES_CSV", str(Path(data_dir) / "geoip" / "dbip-au-states.csv")))
+    # The collection rollup, the build stamp and the hand-off index come from the SERVED tree beside
+    # the manifest. All three are optional: absent, the fold writes no collection dimension, stamps no
+    # build on the archive rows, and counts hand-offs as requests with no bytes.
+    served_dir = Path(manifest_path).parent
+    collections = build_collection_map(load_json(served_dir / "mtcat.json"), reverse_map)
+    labels = _open_labels(data_dir, run_dt)
+    # Read before the logs: a pull that lands in between then only adds lines the record does not claim.
+    pull = pull_state(log_dir, run_dt)
+    skipped_logs: list[str] = []
+    other_logs: list[str] = []
+    sources: set[str] = set()
+    # The source of each line is read only when labels are set; unlabelled, the log is read as
+    # plain lines.
+    lines = read_log_lines(log_dir, skipped=skipped_logs, with_source=labels.start is not None,
+                           other_files=other_logs, sources=sources)
+
+    faults = input_faults(log_dir, sources, skipped_logs, first_open,
+                           manifest_read=manifest is not None, pull=pull)
+    hold_days = hold_days_for(retain_days)
+    # Unreadable logs count here: pulled copies expire on age while a day waits, so a longer wait could
+    # end with the day closed as complete without them.
+    any_log = bool(sources) or any(not os.path.isdir(p) for p in skipped_logs)
+    current = logs_are_current(log_dir, run_dt)
+    aged_out = aged_out_through(stats_file, run_dt, retain_days)
+    window = fold_window(start_watermark, run_dt, faults, pull, any_log=any_log, current=current,
+                         aged_out=aged_out, retain_days=retain_days)
+    if window.through is None:
+        report_open_days(first_open, faults, pull, hold_days, any_log=any_log)
+        expire_uncounted_logs(stats_file, log_dir, run_dt, retain_days)
+        return 1
+
+    archive_rows: list[dict] = []
+    label_stats: dict = {}
+    stats = aggregate(prev, lines, reverse_map, geoip, run_dt, daily_keep=daily_keep,
+                      au_states=au_states, collections=collections,
+                      served_build=_served_build_id(served_dir), archive_out=archive_rows,
+                      ts_access=load_json(served_dir / "ts_access.json") or {},
+                      labels_from=labels.start, operator_nets=labels.operator_nets,
+                      nettypes=labels.nettypes, label_stats_out=label_stats, through=window.through)
+    if window.short:
+        stats["incomplete_days"] = sorted({*stats.get("incomplete_days", []), *window.short})
+    # The configured label start date, count-free, written only while the setting is valid and
+    # never carried from a previous file, so an unset or invalid setting writes no such key.
+    stats.pop("labels_configured_from", None)
+    if labels.start is not None:
+        stats["labels_configured_from"] = labels.start
+    dest_dir = Path(stats_file).parent
+    if not dest_dir.is_dir():
+        print(f"aggregate_stats: state dir {dest_dir} does not exist -- not writing stats.json "
+              f"(is the gateway state dir created?)", file=sys.stderr)
+        return 1
+    write_stats_atomic(stats_file, stats)
+    archived, archive_ok = _write_archive(stats_file, stats, archive_rows, start_watermark)
+    # Only after stats.json has landed, so a fold that could not record its progress keeps every
+    # log it read. Only counts reach the journal, never a file name.
+    folded = stats.get("last_folded_date")
+    expired, expire_failed = expire_pulled_logs(log_dir, run_dt, folded, retain_days)
+    print(f"aggregate_stats: folded up to {folded} -- "
+          f"downloads={stats['totals']['downloads']} visits={stats['totals']['visits']} "
+          f"api={stats['totals']['api_requests']} "
+          f"handoffs={stats['handoffs']['requests']} months={len(stats['monthly'])} "
+          f"days_kept={len(stats['daily'])} "
+          f"manifest_rows={len(reverse_map)} geoip_rows={geoip.row_count} "
+          f"au_state_rows={au_states.row_count} collections={len(collections)} "
+          f"log_lines={len(lines)} files_skipped={len(skipped_logs)} "
+          f"archived_days={archived} "
+          f"archive_through={stats.get('archive_through') or 'none'} logs_expired={expired} "
+          + (f"logs_expire_failed={expire_failed} " if expire_failed else "")
+          + f"{_label_journal(labels, folded, len(other_logs), label_stats)} "
+          f"fold_seconds={time.monotonic() - started:.1f} -> {stats_file}", file=sys.stderr)
+    report_short_days(window.short, faults, pull, current=current, aged_out=aged_out)
+    all_closed = folded >= prev_day(today)
+    if not all_closed:
+        report_open_days(next_day(folded), faults, pull, hold_days, any_log=any_log)
+    return 0 if all_closed and archive_ok and not window.short and not expire_failed else 1
+
+
+def main(argv=None) -> int:
+    """The timer entry point. Never raises: every failure is one stderr note and exit 1, which marks
+    the systemd unit failed. An absent optional table degrades its own dimension and is not a failure."""
+    data_dir = os.environ.get("AUSMT_DATA_DIR", "").strip()
+    if not data_dir:
+        print("aggregate_stats: AUSMT_DATA_DIR unset -- nothing to aggregate", file=sys.stderr)
+        return 1
+    try:
+        return _run_pass(data_dir)
+    except HistoryFault as exc:
+        print(f"aggregate_stats: REFUSED -- the statistics file cannot be used and was left as it is "
+              f"({exc}). Nothing was counted. See the runbook, \"When the statistics job "
+              f"fails\".", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001 -- never raise into the timer; note loudly and fail
+        print(f"aggregate_stats: aborted ({type(exc).__name__}: {exc})", file=sys.stderr)
+    return 1
 
 
 if __name__ == "__main__":

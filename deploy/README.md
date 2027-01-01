@@ -493,7 +493,9 @@ confirm commit+push through the **same fail-closed publish machinery** as an app
 The **serve-reconcile agent** closes the "published ≠ served" gap so the shell-less curator never has
 to run `make` by hand. A systemd timer runs `deploy/scripts/reconcile.sh` every ~15 min; each pass:
 
-1. `git -C surveys-live pull --ff-only` (a diverged checkout ⇒ status `sync_failed`, **no** rebuild —
+1. `git -C surveys-live pull --ff-only` (a fetch that fails or a diverged checkout: status
+   `sync_failed`, **no** rebuild, exit 0. One failed fetch is a network blip; the alert turns red once
+   the last good sync is 6 hours old, see [When the survey sync stops](#when-the-survey-sync-stops);
    never build from a state you cannot fast-forward to);
 2. compares the served build's `source_commit` (from `site-data/current/build.json` — the build ROOT;
    the portal's `/data/build.json` URL maps to this same file because Caddy strips the `/data` prefix)
@@ -646,7 +648,7 @@ JS in the curator origin). preview-data is already embargo-safe + PII-scrubbed b
 | **The C13 "Submit to AusMT" button never appears on Add Survey** | The gateway is not up/reachable, so the `/gateway/healthz` probe fails and the UI stays in manual-PR mode. | Bring the gateway up (section 3); `curl 127.0.0.1:8444/gateway/healthz` on the box; check Caddy is proxying `/gateway/*`. |
 | **Two checkouts / edits not taking effect** | You are running compose/`make` from a *different* checkout than the one you edited. | `git -C "$AUSMT_CODE_DIR" log -1` and compare to where you ran the command; standardise on the single `$AUSMT_CODE_DIR`. `make preflight` reports the live checkout + its origin freshness. |
 | **Curator pressed "Request rebuild" but nothing happens** | The **C40 reconcile timer is not installed** (the button only writes `gateway/state/rebuild.request`; the host timer is what consumes it). | `systemctl list-timers ausmt-reconcile.timer` — if it is not listed, install it (§3 "Serve reconcile"). Confirm `gateway/state/rebuild.request` exists (the button wrote it) and will be picked up on the next tick, or run `sudo systemctl start ausmt-reconcile.service` to consume it now. |
-| **Serve-state panel shows `sync_failed`** | `git pull --ff-only` on `surveys-live` **diverged** — the local checkout has commits/edits not on origin, so it cannot fast-forward. The reconcile agent refuses to build from an un-syncable state (by design) and does **not** rebuild. | Inspect: `git -C "$AUSMT_DATA_DIR/surveys-live" status` and `git -C … log --oneline origin/main..HEAD`. Reconcile the divergence (usually a stray local edit — review, then `git -C … reset --hard origin/main` if the local commits are unwanted, or push them). The next tick then syncs + rebuilds. |
+| **Serve-state panel shows `sync_failed`** | `git pull --ff-only` on `surveys-live` failed. Either the fetch never worked (network, or a **lapsed access token**), or the checkout has **diverged**: it holds commits or edits that are not on origin, so it cannot fast-forward. The agent never builds from a state it cannot sync, and the unit still exits 0. | `journalctl -u ausmt-reconcile.service -n 40` shows what git said. A refused login or a failed fetch: see [When the survey sync stops](#when-the-survey-sync-stops). A divergence: inspect with `git -C "$AUSMT_DATA_DIR/surveys-live" status` and `git -C ... log --oneline origin/main..HEAD`, then push the local commits, or `git -C ... reset --hard origin/main` once you have confirmed that they are unwanted. The next tick syncs and rebuilds. |
 | **Serve-state panel shows `failed`** (old data still serving) | The rebuild `build`/`verify` step failed; the atomic swap left the **previous** build serving (correct fail-closed behaviour). | Read the `log_tail` in the panel (or the full `site-data/logs/<ts>.build.log`, path in `reconcile-status.json`). Same causes as a manual `rebuild-data` failure (see the rows above — stale/dirty image, a bad survey package). Fix the cause; the next drift/button press/tick retries. The request file is already consumed, so it does **not** crash-loop. |
 | **Serve-state panel shows `failed` and the detail says `KILLED BY THE KERNEL FOR RUNNING OUT OF MEMORY`** (incident 2026-08-15: five nightly builds in a row) | The kernel's out-of-memory killer terminated the engine build (`Out of memory: Killed process ... (python) ... anon-rss:13740244kB ... UID:10001` in `journalctl -k`); the box does not have enough free RAM for the corpus. The reconcile agent asks the kernel journal for its own build window and names this by cause; the previous build keeps serving. `make doctor` also FAILs on any kernel OOM kill in the last 24 h. | Read the kernel lines in the panel detail. Bridge: add swap (`fallocate -l 32G /swapfile && mkswap /swapfile && swapon /swapfile`) or RAM. Then look at `build_report.json` `peak_rss_mib` on the last good build (also on the serve screen's build inventory): the engine's memory is bounded per station, not per corpus (about 1 GiB at 1,400 stations), so a peak near the box's RAM at a normal corpus means the per-station bound has regressed; `engine/tests/test_build_memory.py` is the pin to run. If the panel detail (or `make doctor`) says instead that the **kernel journal could not be read** by the user, the kill is not ruled out, only invisible: run install step 0c (`sudo usermod -aG systemd-journal "$USER"`, re-login) so the next failure is named by cause. |
 | **Reconcile exits 1 with `state dir not writable` / `cannot create log dir`** | The **one-time ownership prep (install step 0) is missing**: `site-data/` is uid-10001-owned and `gateway/state/` is 10002-owned, so the operator's reconcile pass cannot write its log dir or status file. The script fails early and loudly rather than half-running (the 2026-07-08 first-install symptom). | Run install step 0 (the `install -d` + shared-group commands), re-login (group membership), then `sudo systemctl start ausmt-reconcile.service` to re-run the pass. |
@@ -704,8 +706,8 @@ compose service, so it is monitored with systemd, not a compose healthcheck:
 | What | Check |
 |---|---|
 | Timer is scheduled | `systemctl list-timers ausmt-reconcile.timer` (shows the next/last run) |
-| Last pass result | `systemctl status ausmt-reconcile.service` — a non-zero exit (a `failed` build) shows here; `sync_failed`/`noop`/`rebuilt` all exit 0 |
-| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"` — `action`, `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file |
+| Last pass result | `systemctl status ausmt-reconcile.service`: a non-zero exit (a `failed` build) shows here; `sync_failed`/`noop`/`rebuilt` all exit 0 |
+| The state the curator sees | `cat "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"`: `action`, `last_sync_ok` (the last time the survey repository was fetched, `null` if never recorded, `unknown` if the file before it could not be read), `head`, `built`, `build_id`, `log_file`, and (on a failure) `log_tail`; the curator queue page's serve-state panel renders the same file, without `last_sync_ok` |
 | Build forensics | `site-data/logs/<ts>.build.log` (newest 20 kept), the full captured build output for the pass |
 
 **`gw-runner` has NO healthcheck — deliberately, not an oversight.** When idle the runner writes
@@ -725,6 +727,34 @@ describes (`docker compose ps` for `unhealthy`/restarting, a disk check, reconci
 freshness, plus the two kernel-side legs no user-space measure can see) and pings an external
 dead-man monitor that emails the curator. Install it; then the manual
 loop is a backstop, not the only line of defence.
+
+### The doctor names an unclassified file
+
+`make doctor` on the box compares the files at the top of the current build, and directly in its
+`products/`, with `deploy/served-files.txt`, which calls each one `operator` or `public`. A file it does
+not hold is a FAIL:
+
+```
+FAIL build-files: not listed in <checkout>/deploy/served-files.txt, so PUBLIC whatever they hold: <name> (classify each one: ...)
+```
+
+The public listener refuses operator-only files by name, so an unlisted file is public from the next
+publish. What to do:
+
+1. Read the file and decide. It is `public` only when it holds nothing about a withheld station and no
+   working detail of the build. If in doubt, call it `operator`.
+2. Add its line to `deploy/served-files.txt`. For an `operator` file also add `/<name>` and `/<name>/*` to
+   the `@operatorOnly` rule of the `:8081` block in `deploy/docker/caddy/Caddyfile`, and the name to
+   `deploy/tests/test_operator_files.py`. This belongs in the same change that makes the build write the
+   file. `test_operator_files.py` fails without it, and a pull request that changes
+   `engine/extract/build_portal.py` runs it.
+3. For an `operator` file, deploy the new portal image on ausmt-serve first ("Update to a new image tag",
+   above), then on the box. The rule needs no rebuild. Until then the file is served wherever a build that
+   holds it is current.
+
+`FAIL operator-files` is the other half: the public listener did not refuse a listed operator-only file.
+The usual cause is a portal image older than the checkout, so pull it and recreate the container. The
+serve doctor reports the same fault on its `wall` lines.
 
 ### Alerting
 
@@ -747,10 +777,24 @@ timeout covers "the box is gone".
 |---|---|
 | Service health | any of `portal`, `gateway`, `clamd`, `gw-runner` is not `running`, restart-looping, or (for the three with a healthcheck) `unhealthy`. `gw-runner` has **no** healthcheck by design, so it is caught by **state** — a `restarting` `gw-runner` is the "stuck at `SCANNED`" crash-loop. `build-runner` is **not** checked (it is a one-shot job, absent by design between builds). |
 | Disk | the `$AUSMT_DATA_DIR` filesystem is over `AUSMT_ALERT_DISK_PCT`% used (**85**). |
-| Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45** — three missed ticks), or `action=failed`. (`sync_failed`/`noop`/`rebuilt` are healthy outcomes and do **not** alert — they are panel states, see §4.) |
+| Serve reconcile | `gateway/state/reconcile-status.json` `last_run` is older than `AUSMT_ALERT_RECONCILE_MAX_MIN` min (**45**, three missed ticks), or `action` is `failed` or `untracked_blocked`, or `publish` is `failed`. (`sync_failed`/`noop`/`rebuilt` do **not** alert here; they are panel states, see §4.) |
+| Survey sync | the last good sync of the survey repository (`last_sync_ok` in the same file) is older than `AUSMT_ALERT_SYNC_MAX_H` h (**6**), or the file or that time cannot be read. |
 | Backup freshness | the newest `backups/<ts>/` snapshot is older than `AUSMT_ALERT_BACKUP_MAX_H` h (**26**), or `systemctl is-failed ausmt-backup.service` reports the unit failed, or the last restore drill record (`backups/latest-drill.json`) is older than `AUSMT_ALERT_DRILL_MAX_H` h (**192**, 8 days), or is missing, failed or holds no readable verdict. |
+| Usage statistics | the last good statistics write (`generated_at` in `gateway/state/stats.json`) is older than `AUSMT_ALERT_STATS_MAX_H` h (**26**), or the newest write left a finished day open or closed it short, or `systemctl is-failed ausmt-stats.service` reports the unit failed, or the file cannot be read. |
+| Front-door log pull | the last good pull (`logs/caddy/frontdoor-pull.json`) is older than `AUSMT_ALERT_PULL_MAX_MIN` min (**180**), or its record cannot be read. Checked only where `AUSMT_FRONTDOOR_LOG_REMOTE` is set; a record with no setting beside it also fails, because it means the setting was lost. |
 | Kernel memory | `/proc/meminfo`'s `SUnreclaim` (unreclaimable kernel slab) is over `AUSMT_ALERT_SUNRECLAIM_MB` MB (**2048**). |
 | ACPI storm | the `acpi` IRQ in `/proc/interrupts` is firing faster than `AUSMT_ALERT_SCI_PER_MIN` per minute (**600**), measured against the previous pass's sample. |
+
+The two usage thresholds come from the timers. The fold starts within 30 minutes of 03:35 UTC each day,
+so a healthy write is never older than 24 h 35 min. The pull starts within 5 minutes of each hour, so a
+healthy pull is never older than 70 minutes: one missed pull does not alarm, three in a row always do.
+The survey sync runs every 15 minutes but is recorded only when its pass ends, so a rebuild adds its own
+length; raise `AUSMT_ALERT_SYNC_MAX_H` if two rebuilds in a row can take longer than 6 hours.
+While no record exists at all, the alert allows one threshold of grace from the first pass that found it
+missing (kept in `gateway/state/stats-watch.json`, `gateway/state/frontdoor-pull-watch.json` and
+`gateway/state/sync-watch.json`), then goes red and stays red until a run succeeds. Later passes never
+renew the grace. The usage statistics are expected on every box that runs the alert, so install
+`ausmt-stats.timer` with it.
 
 Both kernel legs record their reading in `ops-status.json` (`kernel.sunreclaim_mb`,
 `kernel.acpi_per_min`) on **every** pass, so the curator floor shows a series rather than only the
@@ -772,11 +816,14 @@ an outage, which is exactly long enough for a 15-minute timer to catch them.
 cannot disagree. There it is a **WARN**, never a FAIL: a slab figure tells the operator to book a
 reboot, it is not a reason to refuse a release.
 
-**What to do when either fires**
+**What to do when one of these fires**
 
 | Fail line | Do this |
 | --- | --- |
 | `kernel-memory: SUnreclaim ... is N MB` | Capture the evidence *before* you clear it: `cat /proc/meminfo > /tmp/meminfo.txt` and `sudo cat /proc/slabinfo > /tmp/slabinfo.txt` (sort `slabinfo` by the third column to find the cache that is growing - `dentry`, `inode_cache` and networking caches are the usual suspects). Then **schedule a reboot** at the next quiet window: unreclaimable slab is not returned under pressure, so nothing short of a reboot gives it back, and a box left to reach RAM stops scheduling with no warning. Keep the two captures for the follow-up - they name the subsystem to fix. |
+| `survey-sync: ...` | See [When the survey sync stops](#when-the-survey-sync-stops). |
+| `usage-stats: ...` | See [When the statistics job fails](#when-the-statistics-job-fails). |
+| `log-pull: ...` | Run `sudo systemctl start ausmt-frontdoor-logs.service` and read `journalctl -u ausmt-frontdoor-logs.service`: the tailnet, the ssh key or the ACL is the usual cause. `holds no access-frontdoor.json` means the path in `AUSMT_FRONTDOOR_LOG_REMOTE` is wrong or the front door does not write its log. Nothing is lost yet; the statistics job holds its days open (see [How long a day waits for its logs](#how-long-a-day-waits-for-its-logs)). |
 | `acpi: the firmware SCI is storming at N interrupts/min` | Find the runaway event: `sudo grep . /sys/firmware/acpi/interrupts/gpe*` and look for the counter in the millions (everything else sits near zero). Mask it: `echo disable \| sudo tee /sys/firmware/acpi/interrupts/gpe6D` for whichever `gpe*` it is - the core comes back immediately. That masking does **not** survive a reboot, so re-apply it (or add it to a boot-time unit) and check for a firmware update, which is the real fix. |
 
 **When the alert itself cannot judge.** A check counts as OK only when it runs to the end and reports
@@ -787,14 +834,66 @@ no sign, no leading zero, nothing after it. Any other value sends
 pass so a real fault still shows. In both cases the run fails, and its journal line names the checks:
 `checks FAILED (the alert itself could not judge: disk) -- sending fail ping:`. A kernel reading the
 host does not have is not a fault: the journal says there is no verdict to give and the run carries on.
-A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup unit
-are readings the alert could not take, so they fail as above.
+A `docker compose ps` that ends with an error and a `systemctl` that gives no state for the backup or
+statistics unit are readings the alert could not take, so they fail as above.
 
 Keep comments in `deploy/.env` on their own lines. systemd treats everything after the `=` as the
 value, so `AUSMT_ALERT_DISK_PCT=85  # percent` is not a number.
 
 All OK => one success beat to the ping URL. Any failure => a ping to `<url>/fail` with the failure
 lines as the body, **and** a non-zero exit so `journalctl -u ausmt-alert.service` shows it too.
+
+#### When the survey sync stops
+
+The box fetches the survey repository every 15 minutes with the access token (or key) of the account that
+runs `ausmt-reconcile.service`. When that token lapses, every fetch fails. No unit turns red, because one
+failed fetch is a network blip, and the site keeps serving the last build. What you see:
+
+- at once: the serve-state panel shows `sync_failed`, and surveys published since then are not served;
+- after 6 hours without a good sync: the alert goes red with `survey-sync: the last good sync was at ...`
+  and stays red until a sync works.
+
+`no good sync has ever been recorded` means that no fetch has worked since the box began to record them, or
+since the status file was lost. `cannot be read` or `is stamped in the future` means that the age is unknown:
+check the clock (`timedatectl`) and the access to `gateway/state/`.
+
+A failed sync does not clear the line of a **damaged** status file: it records `"last_sync_ok": "unknown"`,
+and the alert stays red until a sync works. A **missing** status file is different. The alert is red with
+`cannot be read (FileNotFoundError)`, and the next pass writes a new file even if its sync failed. That file
+holds no good sync, so the alert can turn **green while the sync is still broken**. It goes red again 6 hours
+after the alert first found a file with no good sync. That moment is kept in `gateway/state/sync-watch.json`
+and never moves, so a box that already has an old one goes red at once. After a lost file or a restore, do
+not trust the green: check that `last_sync_ok` holds a time (step 3).
+
+1. Read what git said: `journalctl -u ausmt-reconcile.service -n 40 --no-pager`. `Authentication failed`,
+   `could not read Username`, `Repository not found` or `Permission denied (publickey)` mean the token or
+   key. `Could not resolve host` or a timeout means the network. `Not possible to fast-forward` means that
+   the checkout diverged: see the `sync_failed` row in §4.
+2. For a lapsed token, issue a new one at the Git host with read access to the survey repository, and note
+   its expiry date somewhere you will see it. As the `User=` of the unit, find where the old one is kept:
+
+   ```sh
+   systemctl show -p User ausmt-reconcile.service
+   git -C "$AUSMT_DATA_DIR/surveys-live" config --show-origin --get-all credential.helper
+   git -C "$AUSMT_DATA_DIR/surveys-live" remote -v    # may print a token kept in the URL: do not share it
+   ```
+
+   Replace it there. The curator publish uses its own copy in `AUSMT_GIT_CREDS_DIR` (see
+   [Curator publish credentials](#curator-publish-credentials)); if that is the same token, replace it
+   there too, or approvals end in `PUBLISH_FAILED`.
+3. Test it, then run a pass. The first command must not ask for a name or a password:
+
+   ```sh
+   GIT_TERMINAL_PROMPT=0 git -C "$AUSMT_DATA_DIR/surveys-live" fetch
+   sudo systemctl start ausmt-reconcile.service      # syncs, and rebuilds if surveys are waiting
+   grep last_sync_ok "$AUSMT_DATA_DIR/gateway/state/reconcile-status.json"
+   ```
+
+   The next alert pass is green. Nothing is lost: the first good sync brings every waiting survey.
+
+**After an update from a version without this record** the status file holds no `last_sync_ok` until the
+first reconcile pass ends. The alert stays green for that time, and goes red after 6 hours if no sync has
+worked by then, so a token that had already lapsed shows on the day of the update.
 
 #### Set up the external check (one-time)
 
@@ -1059,8 +1158,8 @@ systemctl list-timers ausmt-drill.timer          # confirm the next run
 A curator can ask for a restore on the Serve state page. The actions agent
 (`deploy/scripts/actions.sh`, run by `ausmt-actions.timer` as the operator) then:
 
-1. stops the gateway and drills the chosen snapshot. A failed drill ends the restore with the live
-   database untouched;
+1. stops the gateway and drills the chosen snapshot. A failed drill, or one that could not run, ends
+   the restore with the live database untouched and the gateway started again;
 2. moves the live database and its `-wal`/`-shm` sidecars into
    `gateway/state/replaced-db/<utc-ts>/`;
 3. puts a copy of the snapshot in place, with the gateway's group and a group-writable mode. The copy
@@ -1070,7 +1169,10 @@ A curator can ask for a restore on the Serve state page. The actions agent
 4. starts a new gateway container and waits up to 180 seconds for its healthcheck to pass.
 
 `gateway/state/actions-audit.log` records `ok` only if step 4 passes. Any other end is recorded as
-`failed` or `refused`, with the reason. The operator must be in group 10002 (**Ownership prep** above),
+`failed` or `refused`, with the reason. `drill FAILED` means the drill judged against the snapshot.
+`drill could not run` means it ended without judging the snapshot, for example because the scratch
+folder is full or missing, or the host has no `sqlite3`: put that right and ask for the restore again. Either way
+`journalctl -u ausmt-actions.service` shows what the drill said. The operator must be in group 10002 (**Ownership prep** above),
 and `docker compose up` must accept `--wait` and `--wait-timeout`.
 
 After a failed health check the restored database stays in place. To return to the replaced one, take
@@ -1152,19 +1254,67 @@ daily series — **never an address (masked or not) and never a user-agent**.
 
 **Raw-log retention.** The access log is Caddy's own rolled file with a **~7-day retention**
 (`roll_keep_for 168h` in the Caddyfile) — the tail exists only for debugging. The aggregator runs
-daily and the raw lines are **not** the database: once a day is folded into `stats.json` the log is no
-longer needed, and the aggregator tolerates an already-rotated / absent log without error.
+daily and the raw lines are **not** the database: once a day is folded into `stats.json` its log is no
+longer needed and is never read again. That is why a day closes only when its logs are there.
+
+#### How long a day waits for its logs
+
+A day closes when every input is present: the log dir, the box's own log, every log file that can hold
+its lines (a damaged `.json.gz` archive counts as missing), the served `manifest.json` and, where
+`AUSMT_FRONTDOOR_LOG_REMOTE` is set, the front-door log and a good pull that **began after the day ended**
+(00:00 UTC). A pull is good only when the front door still offers its live `access-frontdoor.json`, which
+it does on the quietest day; a pull that finds no such file fails. Otherwise the day stays open, the days
+after it stay open too, and the first pass that has the logs counts them all in full.
+
+| What is missing | What happens |
+| --- | --- |
+| One night's pull | The pass writes nothing and exits 1. The next pass, or one you start by hand after a good pull, closes the day. No figure changes. |
+| An input, for days | Each day waits until the pass **six days after it**, then closes on the lines that did arrive. Its date goes into `incomplete_days` in `stats.json`, its figures stay short for good, and the journal says `SHORT`. One day closes per pass, except that all the days a week old or more close at once: the front door has deleted their rolls and the pulled copies are due to expire. While no log has been written for two days (a wrong clock, or a host just back) even those close one per pass. |
+| Every pull for more than seven days (a host that was switched off) | The front door deleted rolls that nobody pulled. The next good pull records which days that touches, and the pass after it counts what is left of them, lists them in `incomplete_days` and exits 1 once. The later days are counted in full. |
+| Any input, on a first run (no `stats.json` yet) | Every day stays open with no limit. Pulled copies still expire on time, so after a week the history starts later than the logs did. |
+| Every log file (no log dir, an unmounted disk) | Days stay open with no limit: there is nothing to count, and waiting loses nothing. |
+| The statistics file itself is damaged | Nothing closes and `stats.json` is left alone. After seven nights or more of this, logs that were never counted have been deleted for age: the first good pass lists the days that touches in `incomplete_days` and exits 1 once. See [When the statistics job fails](#when-the-statistics-job-fails). |
+
+The limit is six days because the front door deletes its rolls after seven. When
+`AUSMT_STATS_LOG_RETAIN_DAYS` is shorter than six, that number of days is the limit, so an open day never
+keeps a pulled log copy past its stated retention.
+
+A pass that counts nothing still lets pulled copies go for age. It first records how far back logs may be
+gone, in `gateway/state/stats-aged-out.json`: the last day a week old, or as old as a shorter
+`AUSMT_STATS_LOG_RETAIN_DAYS`. A day up to that date that is still open is listed in `incomplete_days` when
+it closes, even if its logs turn out to be there. If the record cannot be written, no copy is removed. Do not
+delete the file; one that cannot be read counts as a loss for every open day that is old enough.
+
+`incomplete_days` lists what the job can tell. It cannot tell a front door that has stopped writing to its
+live log from a quiet one, and after a pull with no earlier record it lists every open day more than a week
+old, even one that lost nothing. The box's own log keeps five rolls: if it rolls more than five times
+while a day is open, or the job does not run at all for more than a week (a stopped timer, an `aborted`
+pass every night) while the web server does, the oldest lines go before they are counted and no day is
+listed. A pull that dies after it copies a new
+roll and before it replaces the live log leaves the same lines in two files; a fold that comes before the
+next good pull may count them twice.
+
+On a box with no recorded pull yet (the first night after an update, or a new curation host), run the
+pull once by hand before the fold: `sudo systemctl start ausmt-frontdoor-logs.service`. Otherwise the
+first fold may hold one day open and the alert may go red until the next pass. That first pull has no
+earlier one to compare with, so any day still open from more than a week before it is listed as short.
+
+While a day is open the Usage page shows the last closed day's figures, and marks itself stale after two
+days. The alert is red the whole time.
 
 The front-door copies the box pulls (`access-frontdoor-*`: the timestamped rolls in `.json` or
 `.json.gz`, and any renamed retired-host copy) expire on the box on the same retention. After
 `stats.json` has been written, the fold removes such a copy when it is a regular file whose
 modification time is more than `AUSMT_STATS_LOG_RETAIN_DAYS` days before the run (default 7; 0
 disables; an invalid value reads as 7) and is also before 00:00 UTC of the day after the fold
-watermark, so a stalled fold never loses a line it has not yet counted. The live
+watermark, so a copy that may hold an uncounted line stays. A pass that closes nothing, or refuses a
+damaged `stats.json`, goes by the age alone, so waiting never keeps a copy longer. A job that stops
+earlier than that (no state dir, a full disk) removes nothing until it is repaired, and copies that hold
+uncounted lines stay while a backlog waits for the first log in two days. The live
 `access-frontdoor.json`, the box's own `access.json` and its rolls, symbolic links and directories are
 never removed. The journal line reports `logs_expired=` and, when a removal failed,
-`logs_expire_failed=`, with no file name. A non-zero failure count means the account the fold runs as
-cannot remove files in the log dir; give it write access to that dir. A copy the serve host still
+`logs_expire_failed=`, with no file name, and the job exits 1. A non-zero failure count means the account
+the fold runs as cannot remove files in the log dir; give it write access to that dir. A copy the serve host still
 holds can be pulled again and expires at the next fold; its lines are not counted twice, because the
 fold never re-reads a day behind its watermark.
 
@@ -1222,12 +1372,13 @@ unanswerable, and unanswerable retroactively.
 | Backups | **Include it.** `backup.sh` copies every non-secret flat file in the state dir, so it rides along already, but verify it is in your snapshots, because it is the one file there whose loss is permanent: once the logs have rotated, nothing can rebuild it. The snapshot scheme keeps 14 copies, so the archive is duplicated into each; at roughly a hundred bytes per active dataset per day that stays trivial for years, but it is the one state file that only grows |
 
 A write failure is warned about on stderr and does **not** break the fold: `stats.json` still lands,
-and the journal line reports `archived_days=`, the number of day lines that actually landed in the
+the job exits 1 so that the alert shows it, and the journal line reports `archived_days=`, the number of day lines that actually landed in the
 archive (0 on a failed append, with the path named on stderr), alongside `files_skipped=`, the number of log files the
 glob matched but could not open, each one named on stderr. `files_skipped` is not cosmetic: on
 2026-07-30 the box's `access.json` was `root:root 0600`, every open failed silently, and the fold ran
-for days on the shipped front-door file alone while writing a complete-looking `stats.json`. A
-non-zero count there means the fold is missing lines it should have had.
+for days on the shipped front-door file alone while writing a complete-looking `stats.json`. Such a
+file now holds the day open. The one exception is a file last written before the oldest open day: it
+can hold no line of that day, so it is named and counted there and holds nothing.
 
 **How far the archive reaches.** The fold records `archive_through` in `stats.json`: the last fold
 watermark the archive is known to hold. It moves to the new watermark only when every newly folded
@@ -1421,8 +1572,52 @@ sudo cp deploy/systemd/ausmt-stats.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now ausmt-stats.timer
 systemctl list-timers ausmt-stats.timer          # confirm the next run (daily, 03:35 UTC + jitter)
+sudo systemctl start ausmt-frontdoor-logs.service # only where front-door logs are pulled: a day needs a pull
 sudo systemctl start ausmt-stats.service         # fold once NOW to test -> writes gateway/state/stats.json
 ```
+
+#### When the statistics job fails
+
+The job exits 1 whenever it could not close every finished day with all of its logs, or could not finish
+its own work. systemd then marks `ausmt-stats.service` **failed**: `systemctl status ausmt-stats.service`
+shows it, the alert sends `usage-stats: systemd reports ausmt-stats.service FAILED` within 15 minutes,
+and both stay red until a pass succeeds. The timer still fires the next night. Read the reason first:
+
+```sh
+journalctl -u ausmt-stats.service -n 20 --no-pager
+```
+
+| The journal says | Do this |
+| --- | --- |
+| `HELD -- <day> and later days stay open: <reason>` | Fix what the reason names. A pull: `sudo systemctl start ausmt-frontdoor-logs.service`. A log file that cannot be read: give the account the job runs as read access to it; if it is a damaged `.json.gz`, put a whole copy in its place or move it out of the log dir. A missing dir: mount the disk. A manifest: check that `site-data/current` holds a build. Then `sudo systemctl start ausmt-stats.service`. Nothing is lost if this is done within six days. |
+| `SHORT -- <days> closed without all of the logs` | Those days are final and their figures are short. Fix the cause as above so the next day is not lost too. If the reason is that no pull came for more than 7 days, or that the job could not count for so long, there is nothing left to fix: the next pass is green. `check the clock` means that no log was written in the two days before the pass: compare `timedatectl` with a clock you trust. |
+| `REFUSED -- the statistics file cannot be used` | The history is damaged and was left alone. If the reason is a `last_folded_date` that has not ended, check the clock first (`timedatectl`): when the clock is wrong, correct it and run the job again. If the clock is right now but was ahead at an earlier pass, that pass closed days too far: restore the file as below. For any other damage restore it as below too, unless the reason is only that the file cannot be opened: then give the account the job runs as read access and run the job again. A repair after seven nights or more ends in one `SHORT` line and exit 1; that is expected. Do **not** delete it to make the job run: with no file at all the job starts a new history from zero. |
+| `could not append ... to the daily archive` or `logs_expire_failed=` | `stats.json` is fine. Fix the write access described above; the next good pass clears the failure. |
+| `aborted (...)` | An unexpected error, named in the brackets, often a full disk or a damaged table under `geoip/`. |
+
+Once the cause is fixed, one good pass clears the failed state and the next alert pass is green.
+
+**Restore a damaged history.** Take `stats.json` and `daily_archive.jsonl` from the **same** snapshot, so
+the archive does not get a second line for a day that folds again. Keep the damaged files.
+
+```sh
+sudo systemctl stop ausmt-stats.timer
+cd "$AUSMT_DATA_DIR/gateway/state"
+for f in stats.json daily_archive.jsonl; do mv "$f" "$f.damaged"; done
+SNAP="$AUSMT_DATA_DIR/backups/latest"            # or the newest snapshot whose stats.json is whole
+python3 -m json.tool "$SNAP/stats.json" > /dev/null && echo "the snapshot reads"
+cp -p "$SNAP/stats.json" "$SNAP/daily_archive.jsonl" .
+sudo systemctl start ausmt-stats.service         # folds again every day whose raw log is still here
+sudo systemctl start ausmt-stats.timer
+```
+
+The raw logs cover about seven days, so a snapshot from the last week costs nothing. Restore it within the
+week: pulled copies still expire on time while the history is refused. After a longer wait, or with an older
+snapshot, the days that were a week old at the last refused pass are counted from what is left and listed in
+`incomplete_days`: the first pass says `SHORT` and exits 1, and the next one is green. This holds for the
+same file made readable again too. The check of the file finds a cut-short file and a missing
+part that every file holds. It cannot see that a whole day or month row, or an optional part such as the
+request labels, is gone, so restore from a snapshot rather than repair the file by hand.
 
 Then open **Curator → Operations → Usage**. Before the first fold it shows an honest empty state;
 a `stats.json` older than ~2 aggregation periods (≈ 2 days) marks the header stale and the health line
@@ -1536,7 +1731,8 @@ those days cannot be folded again once their raw logs have rotated away.
 | Symptom | Cause → fix |
 | --- | --- |
 | Usage page shows "No usage figures yet" | The `ausmt-stats` timer has not produced a `stats.json`. Install + start it (above); check `journalctl -u ausmt-stats.service`. |
-| Usage page header reads **stale** and the health line warns that no count has finished | The timer stopped, or no complete day has been folded since. Check `systemctl list-timers ausmt-stats.timer` and the service journal. |
+| Usage page header reads **stale** and the health line warns that no count has finished | The timer stopped, or the job is holding a day open or refusing the history. Check `systemctl list-timers ausmt-stats.timer`, then "When the statistics job fails" above. |
+| `ausmt-stats.service` is **failed** | A day is open or closed short, or a write failed. See "When the statistics job fails" above. |
 | Usage health line warns that the archive stops at a date | The daily archive append is failing, usually because the fold account cannot write the file. See "How far the archive reaches" above. |
 | Usage health line warns that the archive date is not recorded | The `stats.json` on disk was written by a fold that did not yet record `archive_through`, or no fold since then has appended a day. Expected after an upgrade until the first nightly append; if it persists, read the fold journal (`journalctl -u ausmt-stats.service`) for the archive line. |
 | Every country shows as `unknown` | The db-ip CSV is missing/unreadable at `$AUSMT_DATA_DIR/geoip/dbip-country-lite.csv` (or `AUSMT_STATS_DBIP_CSV`). Place/refresh it (above). Counts are still correct; only the country split degrades. |
@@ -1587,6 +1783,10 @@ Survey page (`GET /add-survey.html`), and the four public gateway routes (`POST 
 wall 2 is the box `:8081` listener behind the port-scoped tailnet ACL. When the subset changes you
 redeploy **both** by hand (either order); a change to one wall alone is not enough.
 
+Five files of a build are operator-only and are not public: the build report, both copies of the QC
+report, the survey digests and the base ids. Wall 2 alone refuses them, by path, whatever build is
+current: the front door passes `/data` through to it. The names are in `deploy/served-files.txt`.
+
 **1. Box reader listener (`:8081`).** The wall lives in the portal image's Caddyfile, so a reload means
 rebuild the portal image and recreate the container (the same operation as C47 RUNBOOK step 1):
 
@@ -1600,6 +1800,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/                
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/add-survey.html           # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/gateway/healthz           # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/gateway/curator/queue     # 404 (walled)
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/data/build_report.json     # 404 (operator-only)
 ```
 
 The `200`s on the public routes with a `404` on `/gateway/curator/*` are wall 2 proving itself: it
@@ -1619,6 +1820,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/add-surve
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/healthz            # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/submit             # 404 (GET is the wrong verb)
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/curator/queue      # 404 (walled)
+curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/build_report.json      # 404 (operator-only)
 # legacy redirect (only when AUSMT_LEGACY_REDIRECT_NAME is set): permanent, path + query preserved
 curl -sSI 'https://ausmt.au/data/mtcat.schema.json?v=1.2' | grep -iE '^(HTTP|location)'
 #   expect: HTTP/2 301  and  location: https://ausmt.auscope.org.au/data/mtcat.schema.json?v=1.2

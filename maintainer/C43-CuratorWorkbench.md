@@ -627,7 +627,10 @@ Refines and supersedes the D8 "Operations floor" bullet where they differ:
   `reconcile-status.json` `action` (not gated behind ops-status staleness), enriched with the streak
   count/duration when derivable from ops-status. Incident-backed: the `sync_failed` **hid for 4 h**
   buried in `reconcile-status.json` while nothing on the curator surface said the box could not reach
-  GitHub. A stale or missing `ops-status.json` (older than ~2 timer periods) makes every dependent
+  GitHub. The same file carries `last_sync_ok`, the time of the last good sync, on every write; a pass
+  that did not sync repeats the stored value, or writes `unknown` where the file before it cannot be
+  read. `deploy/scripts/alert.sh` fails on its age, and the serve
+  screen does not read it. A stale or missing `ops-status.json` (older than ~2 timer periods) makes every dependent
   card render an explicit **STALE** state — never last-known-good silently.
 
 Still explicitly OUT of Stage 2b-i (Stage 2b-ii, per D8/D9): "serve this build…" rollback, the

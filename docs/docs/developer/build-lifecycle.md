@@ -64,7 +64,7 @@ and the output is byte-identical to a build from before the flag existed.
    resolutions applied; station-id variants disambiguated.
 6. QC: duplicate `ausmt_id` values fail the build (exit 2); other findings go to `qc_report.json`.
 7. Emit: the JSON product set, per-station products, canonical EMTF XML, bundles, the SHA-256 manifest
-   and the digest sidecar that verify reads (operator-only, never a served surface). After a served
+   and the digest sidecar that verify reads (operator-only, [refused on the public site](data-files.md#which-files-the-public-site-serves)). After a served
    survey's own bundles, `extract/_other_processing.py` builds that survey's sets of other processing,
    one EDI zip each, from `other-processing.yaml` and the set folders: the only code that reads them
    (see [Other processing](../data-model/survey-package.md#other-processing)). A set is written only
@@ -201,9 +201,10 @@ so this is where the class is kept. It is the difference between a logger a stru
 and one pattern-matched out of a LEMIMT free-text line. Stations whose `>INFO` asserted nothing are
 omitted.
 
-It is not a public surface. The curator workbench reads it over the private listener, and
-`scripts/verify.py`, the alert and doctor scripts read it from disk. It carries no stability promise and
-is not a contract. Its schema is `engine/schema/build_report.schema.json` (JSON Schema draft-07, `$id`
+It is not public. The public listener answers `/data/build_report.json` with the 404 of a missing file,
+because it is working detail of the build rather than published data. The curator workbench reads it
+over the private listener, `scripts/verify.py` and the alert script read it from disk, and the doctors
+ask only that the public listener refuses it. It carries no stability promise and is not a contract. Its schema is `engine/schema/build_report.schema.json` (JSON Schema draft-07, `$id`
 `https://ausmt.org/schema/build-report-1.0.schema.json`); the build validates the document in its
 self-check and the verify step re-checks its presence, its schema and a station-count cross-check
 against the download manifest. Every survey entry is a closed object; `totals` is

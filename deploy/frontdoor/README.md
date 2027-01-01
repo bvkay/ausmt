@@ -48,8 +48,19 @@ rolls reached the box in 7 of the 24 daily windows from 20 September to 13 Octob
 is the most a window could deliver, so on those days the file rolled at least 5 times and any
 further rolls were deleted unseen (`AusMT_2026/HANDOVER-2026-10-14-NECTAR-CUTOVER-AND-HOUSE-STYLE.md`,
 "Analytics"). The depth of 49 is 7 rolls a day for the 168-hour age window: a bound, not a measured
-peak. At or below 7 rolls a day a roll is deleted for age before it is deleted for count, and a
-pull outage of up to a week loses nothing; above it, an outage of a week loses the oldest rolls.
+peak. At or below 7 rolls a day a roll is deleted for age before it is deleted for count, so the log
+files outlast a pull outage of up to a week; above it, an outage of a week loses the oldest rolls.
+
+The figures wait for less time than the files last. A good pull records when it began
+(`frontdoor-pull.json` beside the pulled logs), and the statistics job closes a day only when a pull
+that began after the day ended is on record. A pull that finds no `access-frontdoor.json` on the front
+door fails and records nothing. Each day waits up to six days for its pull. An outage shorter than that
+loses no log and no count: the days close late and in full. In a longer one the oldest open day closes
+each night on what had arrived, stays short for good and is listed in `incomplete_days` in
+`stats.json`. When the box itself was off for more than seven days, no night listed anything; the
+first good pull afterwards records which days had lost rolls, and the next count lists them. `alert.sh`
+reports a pull that is more than 180 minutes old, long before that. `deploy/README.md`, "How long a day
+waits for its logs", has the whole rule.
 The owner should recount the daily rate from the roll timestamps in `/var/log/caddy` on
 ausmt-serve (each rolled file's name carries the time it rolled) and raise `roll_keep` if any day
 exceeds 7.
@@ -73,7 +84,8 @@ workbench) on one port (`:8080`). The tailnet ACL is port-granular, so the C47 b
 dedicated `:8081` listener that the VPS reaches on its own tailnet port. That listener is an
 **independent allowlist of the same public subset**: it proxies only the four public gateway routes to
 the gateway container and serves the reader plus the Add Survey page, refusing every other `/gateway`
-path itself. So even if the front-door config were mis-scoped, the ACL cannot reach the `:8080`
+path itself, and the operator-only files of a build (`deploy/served-files.txt`), which the front door
+does not know about. So even if the front-door config were mis-scoped, the ACL cannot reach the `:8080`
 workbench port, and the `:8081` listener has no route to the workbench either. The two walls are each an
 allowlist of the same subset: the front door (wall 1) and the `:8081` listener behind the port-scoped
 ACL (wall 2). A breach needs both to widen at once.

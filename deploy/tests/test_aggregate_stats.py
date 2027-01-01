@@ -258,7 +258,7 @@ def test_compressed_rolled_logs_are_folded_and_a_corrupt_archive_is_skipped(tmp_
     rolled before that setting shipped (or an operator hand-placing a salvaged archive) has whole days
     sitting in access*.json.gz. The fold reads a day once and then advances its watermark past it, so a
     .gz the glob never opens is a day lost for good. Every compressed sibling must be read, and a
-    corrupt/truncated archive must be skipped SILENTLY without costing the readable ones. FAILS IF a
+    corrupt/truncated archive must be skipped without costing the readable ones. FAILS IF a
     .gz roll is ignored, or if one bad archive raises or suppresses the good ones."""
     logdir = tmp_path / "caddy"
     logdir.mkdir()
@@ -365,18 +365,18 @@ def test_main_writes_stats_json_end_to_end(tmp_path, monkeypatch):
 
 
 def test_main_never_raises_on_broken_env(monkeypatch, tmp_path):
-    """TIMER-SAFETY PIN. main() must never raise into the timer: a state dir that does not exist (so no
-    write can land) still returns 0 with a loud note, not a traceback. FAILS IF main() raises or
-    returns non-zero on a broken environment."""
+    """TIMER-SAFETY PIN. main() must never raise into the timer, and must never call a broken
+    environment a success: a data dir that does not exist returns 1 with a loud note, not a traceback.
+    FAILS IF main() raises or returns 0 on a broken environment."""
     monkeypatch.setenv("AUSMT_DATA_DIR", str(tmp_path / "nonexistent-root"))
     monkeypatch.setenv("AUSMT_STATS_MANIFEST", str(_MANIFEST))
     monkeypatch.setenv("AUSMT_STATS_DBIP_CSV", str(_DBIP))
     monkeypatch.setenv("AUSMT_STATS_NOW", "2026-07-12T03:30:00Z")
     monkeypatch.delenv("AUSMT_STATS_FILE", raising=False)
-    assert AGG.main([]) == 0
+    assert AGG.main([]) == 1
     # And with AUSMT_DATA_DIR entirely unset.
     monkeypatch.delenv("AUSMT_DATA_DIR", raising=False)
-    assert AGG.main([]) == 0
+    assert AGG.main([]) == 1
 
 
 # ==================================================================================================
@@ -1756,13 +1756,13 @@ def test_an_unreadable_log_file_is_named_and_counted_rather_than_swallowed(tmp_p
         assert len(lines) == 1, f"the readable sibling must still fold: {lines}"
         assert skipped == [str(locked)], f"the unreadable file must be counted: {skipped}"
         assert "access-2026-07-09T03-25-02.001.json" in err, f"and named on stderr: {err}"
-        # A corrupt gz is a different case and stays a silent skip: it is the documented salvage
-        # path, not an operational fault, and it must not become a nightly warning.
-        (logdir / "access-2026-07-08T03-25-00.000.json.gz").write_text("not gzip", encoding="utf-8")
-        quiet: list[str] = []
-        AGG.read_log_lines(logdir, skipped=quiet)
-        capsys.readouterr()
-        assert quiet == [str(locked)], f"a corrupt archive is not an unreadable file: {quiet}"
+        # A corrupt archive lost its lines just the same, so it is named and counted too.
+        corrupt = logdir / "access-2026-07-08T03-25-00.000.json.gz"
+        corrupt.write_text("not gzip", encoding="utf-8")
+        both: list[str] = []
+        AGG.read_log_lines(logdir, skipped=both)
+        assert both == [str(locked), str(corrupt)]
+        assert corrupt.name in capsys.readouterr().err
     finally:
         locked.chmod(0o644)
 
@@ -1815,8 +1815,8 @@ def test_main_writes_the_archive_beside_stats_json_outside_the_served_tree(tmp_p
 def test_an_unwritable_archive_warns_and_still_lets_stats_json_land(tmp_path, monkeypatch, capsys):
     """ARCHIVE NEVER-RAISE PIN. The archive is a bonus record, not the fold. An archive path that
     cannot be written (a directory in its place, a read-only mount) must produce a loud note and leave
-    stats.json exactly as the run found it. FAILS IF the run raises, returns non-zero, or costs the
-    stats write."""
+    stats.json exactly as the run found it, and exit non-zero so the timer shows it. FAILS IF the run
+    raises, returns 0, or costs the stats write."""
     data = tmp_path / "data"
     logdir = data / "logs" / "caddy"
     state = data / "gateway" / "state"
@@ -1834,7 +1834,7 @@ def test_an_unwritable_archive_warns_and_still_lets_stats_json_land(tmp_path, mo
     monkeypatch.setenv("AUSMT_STATS_NOW", "2026-07-12T03:30:00Z")
     monkeypatch.delenv("AUSMT_STATS_DAILY_ARCHIVE", raising=False)
 
-    assert AGG.main([]) == 0
+    assert AGG.main([]) == 1
     err = capsys.readouterr().err
     assert "daily archive" in err, f"the failure must be loud: {err}"
     doc = json.loads((state / "stats.json").read_text(encoding="utf-8"))
@@ -1903,9 +1903,9 @@ def _archive_log(tmp_path, days: tuple[str, ...]) -> None:
         encoding="utf-8")
 
 
-def _fold_at(monkeypatch, state: Path, now: str) -> dict:
+def _fold_at(monkeypatch, state: Path, now: str, *, code: int = 0) -> dict:
     monkeypatch.setenv("AUSMT_STATS_NOW", now)
-    assert AGG.main([]) == 0
+    assert AGG.main([]) == code
     return json.loads((state / "stats.json").read_text(encoding="utf-8"))
 
 
@@ -1954,7 +1954,7 @@ def test_archive_through_stays_put_when_the_append_fails(tmp_path, monkeypatch, 
     (state / "daily_archive.jsonl").unlink()
     (state / "daily_archive.jsonl").mkdir()           # a directory in the archive's place
     _archive_log(tmp_path, ("2026-07-09", "2026-07-10", "2026-07-11"))
-    doc = _fold_at(monkeypatch, state, "2026-07-12T03:30:00Z")
+    doc = _fold_at(monkeypatch, state, "2026-07-12T03:30:00Z", code=1)
     assert doc["last_folded_date"] == "2026-07-11"
     assert doc["archive_through"] == "2026-07-09", "a failed append must not move the date"
     err = capsys.readouterr().err
@@ -1972,7 +1972,7 @@ def test_archive_through_stays_put_when_the_append_fails(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(AGG, "write_stats_atomic", second_write_fails)
     _archive_log(tmp_path, ("2026-07-12",))
-    doc = _fold_at(monkeypatch, state, "2026-07-13T03:30:00Z")
+    doc = _fold_at(monkeypatch, state, "2026-07-13T03:30:00Z", code=1)
     assert calls == ["2026-07-09", "2026-07-12"], calls
     assert doc["last_folded_date"] == "2026-07-12"
     assert doc["archive_through"] == "2026-07-09", "the file keeps the older date"
@@ -2249,9 +2249,9 @@ def test_the_retain_setting_zero_disables_and_an_invalid_value_reads_as_seven(tm
 
 
 def test_an_unwritable_log_dir_is_tolerated(tmp_path, monkeypatch, capsys):
-    """A removal that fails is counted, the fold still writes stats.json and exits 0, and the journal
-    carries logs_expire_failed with no file name. FAILS IF the failure raises, aborts the fold, goes
-    uncounted, or names the file."""
+    """A removal that fails is counted, the fold still writes stats.json, the exit code says that raw
+    copies are past their retention, and the journal carries logs_expire_failed with no file name.
+    FAILS IF the failure raises, aborts the fold, goes uncounted, exits 0, or names the file."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
         import pytest
         pytest.skip("root can remove from a read-only directory, so the failure cannot be staged")
@@ -2259,7 +2259,7 @@ def test_an_unwritable_log_dir_is_tolerated(tmp_path, monkeypatch, capsys):
     old = _aged(logdir / "access-frontdoor-2026-07-01T00-00-00.000.json", "2026-07-01T00:00:00Z", "")
     os.chmod(logdir, 0o555)
     try:
-        doc = _fold_at(monkeypatch, state, _EXPIRY_NOW)
+        doc = _fold_at(monkeypatch, state, _EXPIRY_NOW, code=1)
     finally:
         os.chmod(logdir, 0o755)
     assert doc["last_folded_date"] == "2026-07-13"
@@ -2282,11 +2282,11 @@ def test_logs_expire_only_after_stats_json_lands(tmp_path, monkeypatch):
 
     with monkeypatch.context() as m:
         m.setattr(AGG, "write_stats_atomic", refuse)
-        assert AGG.main([]) == 0
+        assert AGG.main([]) == 1
     assert old.is_file() and not (state / "stats.json").exists()
 
     state.rmdir()
-    assert AGG.main([]) == 0
+    assert AGG.main([]) == 1
     assert old.is_file()
 
 
@@ -2986,6 +2986,7 @@ def test_main_reads_the_served_hand_off_index_beside_the_manifest(tmp_path, monk
     monkeypatch.setenv("AUSMT_STATS_MANIFEST", str(served / "manifest.json"))
     monkeypatch.setenv("AUSMT_STATS_DBIP_CSV", str(_DBIP))
     monkeypatch.setenv("AUSMT_STATS_FILE", str(stats_file))
+    (logdir / "access.json").write_text("", encoding="utf-8")     # a quiet box listener
     monkeypatch.setenv("AUSMT_STATS_NOW", "2026-07-12T03:30:00Z")
 
     assert AGG.main([]) == 0

@@ -2518,7 +2518,7 @@ RUNNABLE_TOOLS = (
     ("scripts/prep_au_states.py", ("--help",)),
     ("scripts/prep_nettype.py", ("--help",)),
 )
-READ_NOT_RUN = ("scripts/reconcile.sh", "scripts/aggregate_stats.py")
+READ_NOT_RUN = ("scripts/reconcile.sh", "scripts/aggregate_stats.py", "scripts/stats_inputs.py")
 
 
 def test_every_operator_tool_is_either_run_here_or_named_as_unrunnable():

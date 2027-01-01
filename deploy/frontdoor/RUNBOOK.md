@@ -20,7 +20,8 @@ internet ──▶ VPS front door (public TLS, masked log) ──tailnet(WireGua
 ```
 
 Two independent walls keep the curator/admin workbench private while the public submission subset is
-served. Both walls are allowlists of the SAME subset (the reader, `/data`, `GET /add-survey.html`, and
+served. Both walls are allowlists of the SAME subset (the reader, `/data` less the operator-only files
+of `deploy/served-files.txt`, which wall 2 refuses, `GET /add-survey.html`, and
 the four public gateway routes `POST /gateway/submit`, `POST /gateway/request-key`,
 `GET /gateway/healthz`, `GET /gateway/status/*`): (1) the front door allows only that subset and refuses
 every other `/gateway` path; (2) the box `:8081` listener proxies only the four public gateway routes to
@@ -243,6 +244,12 @@ sudo systemctl enable --now ausmt-frontdoor-logs.timer
 ```
 (You can run it once now to test only after the front door is serving — step 9.4.)
 
+Each good pull writes `frontdoor-pull.json` beside the logs. A pull that finds no `access-frontdoor.json`
+at the remote path fails, so start the front door before the first pull. From the moment
+`AUSMT_FRONTDOOR_LOG_REMOTE` is set, the statistics job closes no day without a pull that began after
+that day ended, and the alert fails when the last good pull is more than 180 minutes old. Set it and
+enable the timer in the same sitting.
+
 The front door keeps 49 rolls (`roll_keep`), 7 rolls a day for the 168-hour age window. That rate is
 a bound, not a measurement: the busiest day's count is unknown and at least 5 (`README.md`, "Log
 retention and the pull cadence"). Recount it from the roll timestamps in `/var/log/caddy` on
@@ -366,6 +373,7 @@ curl -sSI http://ausmt.auscope.org.au/  | grep -i location  # expect a 301/308 t
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/                      # 200
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/catalogue.json   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/build_report.json   # 404 (operator-only)
 curl -s https://ausmt.auscope.org.au/data/catalogue.json | grep -i capricorn     # re-confirm the fix serves publicly
 ```
 
@@ -441,7 +449,7 @@ sudo tail -n1 /var/log/caddy/access-frontdoor.json
 sudo getfacl -p /var/log/caddy/access-frontdoor.json
 # on the box: ship once now, then confirm the file arrived where the aggregator reads it
 sudo systemctl start ausmt-frontdoor-logs.service
-ls -l "$AUSMT_DATA_DIR/logs/caddy/"            # access-frontdoor*.json present
+ls -l "$AUSMT_DATA_DIR/logs/caddy/"            # access-frontdoor*.json and frontdoor-pull.json present
 # fold once and confirm the public counts appear in stats.json (the curator Usage page reads it)
 sudo systemctl start ausmt-stats.service
 ```
@@ -546,8 +554,11 @@ git checkout -- ts-routes.map && ./install-frontdoor.sh              # restore t
 10.4  **Box-side (optional, fully reverts the box):** stop shipping and withdraw the reader port —
 ```sh
 sudo systemctl disable --now ausmt-frontdoor-logs.timer
+rm "$AUSMT_DATA_DIR/logs/caddy/frontdoor-pull.json"   # and unset AUSMT_FRONTDOOR_LOG_REMOTE in deploy/.env
 sudo tailscale serve --tcp=8445 off
 ```
+     With the setting or the record left behind, the alert goes red and the statistics job holds its days
+     open, because both still expect a pull.
      The `:8081` listener may stay (it is loopback-only and harmless) or be removed by reverting the
      C47 portal-image change. Curator/admin access over the tailnet is unaffected throughout.
 
@@ -621,7 +632,9 @@ make -C deploy doctor                 # portal profile
 make -C deploy doctor PROFILE=gateway  # also checks the gateway container + healthz
 ```
 Covers: containers up for the active profile; gateway healthz (gateway profile); the box reader wall on
-loopback `:8445` serves the public subset (200) and refuses the curator workbench (404); surveys-live is a
+loopback `:8445` serves the public subset (200) and refuses the curator workbench (404); the same listener
+refuses every operator-only file, and the current build holds no file that `deploy/served-files.txt` does
+not classify (`deploy/README.md`, "The doctor names an unclassified file"); surveys-live is a
 clean git checkout, group-writable, with a default group ACL (the recurring perms trap); the
 serve-reconcile timer is installed, enabled, and has a recent last-run (its absence is a live suspect when
 a publish did not get served); disk headroom; the served build's `source_commit` versus surveys-live

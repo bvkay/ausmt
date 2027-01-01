@@ -20,7 +20,9 @@
 #      each running image named by its RepoDigest on an INFO line (the tags move, so the digest is
 #      what tells this host's SPA from the curation host's)
 #   2. listeners: the portal answers on 127.0.0.1:8443 and the reader on 127.0.0.1:8445
-#   3. wall: the reader listener refuses the curator workbench (404), wall 2 proving itself here
+#   3. wall: the reader listener refuses the curator workbench (404), wall 2 proving itself here. The
+#      build report, an operator-only file (deploy/served-files.txt), is refused (404) by that listener
+#      and through the front door, by the public name pinned to loopback; anything else is a FAIL
 #   4. gateway: this host runs no gateway; the front door sends the four public submission routes to
 #      the curation host (AUSMT_GATEWAY_UPSTREAM in deploy/frontdoor/.env). GET /gateway/healthz
 #      through the front door, by the public name pinned to loopback; anything but 200 is a WARN that
@@ -176,11 +178,31 @@ check_wall() {
 	fi
 }
 
+_refused() {
+	# $1 names where the build report was asked for, $2 is the answer.
+	if [ "$2" = "404" ]; then
+		pass "wall: $1 refuses /data/build_report.json (404)"
+	else
+		fail "wall: /data/build_report.json -> ${2:-no-response} on $1 (expected 404); a 200 publishes an operator-only file, so check that the portal runs the image of this checkout (re-run deploy/nectar/provision-serve.sh)"
+	fi
+}
+
 _fd_var() {
 	# The last value of $1 in the front-door .env, empty when absent. Read rather than sourced, so no
 	# front-door setting leaks into this run or the front-door doctor it starts.
 	[ -r "$FD_ENV_FILE" ] || return 0
 	sed -n "s/^$1=//p" "$FD_ENV_FILE" | tail -n 1
+}
+
+check_build_report() {
+	_refused "the reader listener" "$(_code 8445 /data/build_report.json)"
+	name="$(_fd_var AUSMT_PUBLIC_NAME)"
+	if [ -z "$name" ]; then
+		warn "wall: AUSMT_PUBLIC_NAME unset in $FD_ENV_FILE, so the public address cannot be asked for the build report"
+		return
+	fi
+	# shellcheck disable=SC2086 # CURL may be a word-split override.
+	_refused "the public address" "$($CURL -sS -o /dev/null -w '%{http_code}' --max-time 8 --resolve "$name:443:127.0.0.1" "https://$name/data/build_report.json" 2>/dev/null)"
 }
 
 check_gateway() {
@@ -371,6 +393,7 @@ SITE="$DATA_DIR/site-data"
 check_containers
 check_listeners
 check_wall
+check_build_report
 check_gateway
 if [ "$ENV_READ" -eq 0 ]; then
 	:

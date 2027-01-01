@@ -1141,12 +1141,11 @@ def test_the_survey_map_draws_the_state_borders_as_dashes(tmp_path):
     assert 25 <= runs <= 35, f"490 px of a line dashed 9 on and 7 off holds about 31 dashes, not {runs}"
 
 
-def test_the_survey_map_draws_the_borders_brought_to_the_fine_coast(tmp_path, monkeypatch):
+def test_the_survey_map_draws_the_borders_of_the_fine_coast_module(tmp_path, monkeypatch):
     """Each outline module is handed a border of its own, on its own meridian, so the one drawn says
     which module the card read, whatever either holds.
 
-    FAILS IF the card draws the schematic outline's borders, which stop short of the fine coast or
-    run past it."""
+    FAILS IF the card draws the schematic outline's borders, or draws none."""
     import _au_coast_fine as fine
     import _au_outline as schematic
     cardmod = _cards_module()

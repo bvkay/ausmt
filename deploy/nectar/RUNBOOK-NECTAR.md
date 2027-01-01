@@ -525,7 +525,8 @@ mv access-frontdoor.json access-frontdoor-ausmt-test.json   # still read by the 
 ```
       That last pull collects what ausmt-test logged between 12.1 and the change. ausmt-test keeps its
       own address and its tailnet path; if the pull fails, only those minutes are missing, because 12.1
-      already pulled the rest.
+      already pulled the rest. The next pull records itself as good whichever host it reads, so the
+      statistics job cannot hold the day open for lines left behind on ausmt-test.
       Then set `AUSMT_FRONTDOOR_LOG_REMOTE=caddylog@ausmt-serve:` in `deploy/.env`, pull once, and
       check that `access-frontdoor.json` is back (it can only have come from ausmt-serve):
 ```sh
@@ -607,6 +608,13 @@ a fresh certificate.
   `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/<OWNER>/ausmt-portal:<TAG>`.
   A serve host whose portal image is older than the box's serves new builds through an old SPA and
   an old wall 2.
+- **Operator-only files:** the build report and four other files of a build are refused on the public
+  listener by path, so the rule covers every build already in `builds/`, a rollback included. The files
+  are still on this host's disk. `sudo ausmt-doctor-serve` asks the reader listener and the public
+  address for `/data/build_report.json` and FAILs unless both answer 404. On a FAIL, re-run provisioning
+  to bring the portal image up to the checkout. The box's `make doctor` checks all five, and names any
+  file of the current build that nobody has classified (`deploy/README.md`, "The doctor names an
+  unclassified file").
 - **Host upgrades:** unattended upgrades apply security updates; a kernel update needs a reboot you
   schedule. The volume mounts by label (`nofail`), and Docker starts only after it is mounted and
   after `tailscaled` (the drop-in of step 8), so the containers come back with the tree under them and
@@ -750,7 +758,9 @@ sudo rm -r /tmp/backups /tmp/gateway
       up (`make doctor PROFILE=gateway` clean) and, from off the tailnet,
       `curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/healthz` answers
       200: submissions are open again, on ausmt-curate. Point its `AUSMT_FRONTDOOR_LOG_REMOTE` at
-      `caddylog@ausmt-serve:` and enable its stats, log-pull, alert and drill timers.
+      `caddylog@ausmt-serve:` and enable its stats, log-pull, alert and drill timers. Pull once by hand
+      first (`sudo systemctl start ausmt-frontdoor-logs.service`): the statistics job closes no day until
+      a good pull is on record there, and the alert goes red after 180 minutes without one.
 16.7  **Retire the box.** In the tailnet policy, drop the box's phase-one rules: the `<BOX_NODE_USER>`
       ssh rule for `publish` and `caddylog`, and `ausmt-box` from the curation-to-serve, serve-to-reader
       and curator rules, and the box's entries in the `tests` and `sshTests` stanzas, replaced by

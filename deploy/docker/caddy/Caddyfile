@@ -526,9 +526,13 @@
 	@addSurveyPage path /add-survey.html
 	header @addSurveyPage Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https://*.tile.openstreetmap.org; connect-src 'self' https://api.ror.org https://api.crossref.org https://api.datacite.org; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'"
 
-	# Generated data volume — identical to :8080 (force-download families included).
+	# Generated data volume, as :8080 serves it (force-download families included), less the operator-only files.
 	handle_path /data/* {
 		root * /srv/data/current
+		# The operator-only files of deploy/served-files.txt answer as a file that does not exist. The
+		# "/*" form covers a trailing slash, which the file server would answer with a redirect.
+		@operatorOnly path /base_ids.json /base_ids.json/* /build_report.json /build_report.json/* /qc_report.json /qc_report.json/* /products/qc_report.json /products/qc_report.json/* /products/survey_digests.json /products/survey_digests.json/*
+		error @operatorOnly 404
 		# Public read-only data is world-readable: ACAO * lets any origin's browser JS fetch it, and
 		# it rides through the front-door reverse_proxy to public clients exactly as the CSP does.
 		# Scoped to /data ONLY by this handler — it must never reach /gateway or any other path.

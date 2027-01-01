@@ -1,8 +1,8 @@
 # Portal data files (the producer and consumer contract)
 
 Not a public surface. The files on this page (`catalogue.json`, `sci.json`, `tf.json`, `tf/<slug>.json`, `surveys.json`,
-`collections.json`, `build_provenance.json`, `coord_policy.json`, `base_ids.json`, `ts_access.json`, the portal-side use of
-`manifest.json`, and the operator-only `build_report.json` and `qc_report.json`) are portal-internal or
+`collections.json`, `build_provenance.json`, `coord_policy.json`, `ts_access.json`, the portal-side use of
+`manifest.json`, and the operator-only `build_report.json`, `qc_report.json` and `base_ids.json`) are portal-internal or
 operator-only: they carry no public contract and no stability promise, and any build may change or drop
 them. This page is the engine-to-portal positional contract, for people working on the portal or the
 engine. A consumer reads the public contracts, `mtcat.json`, `survey-metadata.json` and `station.json`,
@@ -62,6 +62,22 @@ is in [Portal-internal documents](portal-documents.md#coord_policyjson); `ts_acc
 [the same page](portal-documents.md#ts_accessjson); `base_ids.json`,
 `qc_report.json` and `build_report.json` are operator-only and have no public documentation beyond this
 table and [the build report](build-lifecycle.md#the-build-report).
+
+### Which files the public site serves
+
+The web server has two listeners over the same build folder: a public one and a private one, which the
+curator workbench uses. Five files are operator-only: `base_ids.json`, `build_report.json`,
+`qc_report.json`, `products/qc_report.json` and `products/survey_digests.json`. The public listener
+answers each as it answers a file that does not exist, and the private listener serves them. Every other
+file of a build is served on both.
+
+`deploy/served-files.txt` gives the class, `operator` or `public`, of every file a build writes at its
+top level and directly in `products/`. The refusal goes by name, so a file the list does not hold is
+public. A change that makes the build write a new file there adds its line in the same change, and an
+operator-only file also goes in the `@operatorOnly` rule of `deploy/docker/caddy/Caddyfile`.
+`deploy/tests/test_operator_files.py` fails when the builder, the list and the rule disagree, and a pull
+request that changes the builder runs it. `make doctor` on the box fails when the current build holds a
+file the list does not name.
 
 ## `catalogue.json`: one array per station, `r[0..15]`
 

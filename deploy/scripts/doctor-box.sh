@@ -11,6 +11,9 @@
 #   2. gateway healthz (only when the gateway profile is active)
 #   3. the box reader wall on loopback :8445 answers the public subset (200) and refuses the curator
 #      workbench (404) — wall 2 proving itself locally
+#   3b. the same listener refuses every operator-only file of deploy/served-files.txt (404)
+#   3c. every file at the top of the current build, and directly in its products/, is listed in
+#      deploy/served-files.txt: the refusal goes by name, so a file no list names is public
 #   4. surveys-live is a clean git checkout, group-writable, with an ACL present (the recurring perms trap)
 #   5. the serve-reconcile timer is installed, enabled, and has a recent last-run (the agent that should
 #      serve a publish automatically — its absence is a live suspect for a stale wall)
@@ -32,6 +35,7 @@
 #   AUSMT_DOCTOR_ENV        path to deploy/.env (default: ../.env relative to this script) — sources
 #                           AUSMT_DATA_DIR, AUSMT_CODE_DIR, OWNER, TAG
 #   AUSMT_DOCTOR_COMPOSE    compose file (default: deploy/compose.yaml)
+#   AUSMT_DOCTOR_SERVED_FILES the class list of the build's files (default: deploy/served-files.txt)
 #   PROFILE                 portal (default) or gateway — selects the gateway container + healthz checks
 #   AUSMT_DOCTOR_DOCKER     docker command       (default: docker)
 #   AUSMT_DOCTOR_CURL       curl command         (default: curl); every probe also sends
@@ -56,6 +60,7 @@ DEPLOY_DIR="$(cd "$HERE/.." && pwd)"
 
 ENV_FILE="${AUSMT_DOCTOR_ENV:-$DEPLOY_DIR/.env}"
 COMPOSE_FILE="${AUSMT_DOCTOR_COMPOSE:-$DEPLOY_DIR/compose.yaml}"
+SERVED_FILES="${AUSMT_DOCTOR_SERVED_FILES:-$DEPLOY_DIR/served-files.txt}"
 DOCKER="${AUSMT_DOCTOR_DOCKER:-docker}"
 CURL="${AUSMT_DOCTOR_CURL:-curl} -A ausmt-ops/1-doctor-box"
 SYSTEMCTL="${AUSMT_DOCTOR_SYSTEMCTL:-systemctl}"
@@ -145,6 +150,52 @@ check_reader_wall() {
 		pass "reader: /gateway/curator/queue -> 404 (wall 2 refuses the workbench)"
 	else
 		fail "reader: /gateway/curator/queue -> ${curator:-no-response} (expected 404 - WALL 2 BREACH if served)"
+	fi
+}
+
+check_operator_files() {
+	names="$(sed -n 's/^operator //p' "$SERVED_FILES" 2>/dev/null)"
+	if [ -z "$names" ]; then
+		fail "operator-files: no operator-only name read from $SERVED_FILES, so the refusal cannot be checked"
+		return
+	fi
+	open=""
+	for name in $names; do
+		code="$(_reader_code "/data/$name")"
+		[ "$code" = "404" ] || open="$open /data/$name -> ${code:-no-response};"
+	done
+	if [ -z "$open" ]; then
+		pass "operator-files: the reader listener refuses every operator-only file (404)"
+	else
+		fail "operator-files: expected 404 on the public reader listener, got$open the portal image on this host may be older than the rule (pull it, then docker compose up -d portal)"
+	fi
+}
+
+check_build_files() {
+	data="${AUSMT_DATA_DIR:-}"
+	[ -n "$data" ] || return
+	cur="$data/site-data/current"
+	if [ ! -d "$cur" ]; then
+		warn "build-files: no build at $cur, so its files cannot be checked against $SERVED_FILES"
+		return
+	fi
+	# Not "-type f": the file server follows a symlink, so a link is a served file too.
+	if ! found="$(cd "$cur" && find . -maxdepth 1 ! -type d && { [ ! -d products ] || find ./products -maxdepth 1 ! -type d; })"; then
+		fail "build-files: cannot list the files of $cur, so an unclassified file would go unseen"
+		return
+	fi
+	unlisted=""
+	while IFS= read -r name; do
+		name="${name#./}"
+		[ -n "$name" ] || continue
+		grep -qxF -e "operator $name" -e "public $name" "$SERVED_FILES" 2>/dev/null || unlisted="$unlisted $name"
+	done <<EOF
+$found
+EOF
+	if [ -z "$unlisted" ]; then
+		pass "build-files: every top-level file of the current build is listed in $SERVED_FILES"
+	else
+		fail "build-files: not listed in $SERVED_FILES, so PUBLIC whatever they hold:$unlisted (classify each one: deploy/README.md, \"The doctor names an unclassified file\")"
 	fi
 }
 
@@ -414,6 +465,8 @@ printf '=====================================================\n'
 check_containers
 check_gateway_healthz
 check_reader_wall
+check_operator_files
+check_build_files
 check_basemap
 check_surveys_live
 check_reconcile_timer
