@@ -145,10 +145,12 @@ def test_the_rule_and_the_list_name_the_same_files():
 
 
 def test_the_list_holds_exactly_the_files_the_build_writes():
-    """Reads the source for every dotted name joined to one of the folder variables `out`, `prod` and
-    `_pdir`, whatever is done with the path, and for a name without a dot that is written directly. FAILS
-    IF one is not classified, or the list names one the build does not write. A computed name, a folder
-    held in another variable and a write in another module are not seen: the box doctor catches those."""
+    """Reads the source for every quoted name joined to one of the folder variables `out`, `prod` and
+    `_pdir`, by `/` or by `joinpath`, in either kind of quote. A dotted name counts whatever is done with
+    the path, and a name without a dot counts when it is written directly. FAILS IF one is not classified,
+    or the list names one the build does not write. A computed name, a folder held in another variable and
+    a write in another module are not seen: the box doctor catches those."""
     src = _BUILDER.read_text(encoding="utf-8")
-    named = re.findall(r'\b(out|prod|_pdir) / "([^"/]+\.[^"/]+|[^"/]+(?="\)\.write_))"', src)
-    assert set(_classes()) == {("" if folder == "out" else "products/") + name for folder, name in named}
+    joined = re.finditer(r"""\b(out|prod|_pdir)(?:\s*/\s*|\.joinpath\(\s*)(["'])([^"'/]+)\2(\)\.write_)?""", src)
+    named = {("" if m[1] == "out" else "products/") + m[3] for m in joined if "." in m[3] or m[4]}
+    assert set(_classes()) == named
