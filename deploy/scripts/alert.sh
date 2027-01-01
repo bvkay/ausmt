@@ -156,8 +156,8 @@ number_setting AUSMT_ALERT_DISK_PCT "${AUSMT_ALERT_DISK_PCT:-}" 85 disk
 DISK_PCT_MAX="$NUMBER"
 number_setting AUSMT_ALERT_RECONCILE_MAX_MIN "${AUSMT_ALERT_RECONCILE_MAX_MIN:-}" 45 reconcile
 RECONCILE_MAX_MIN="$NUMBER"
-# A pass writes its record only when it ends, so behind two cold rebuilds in a row (about 93 min each)
-# a healthy record is more than 3 h old.
+# A pass writes its record only when it ends, so behind two cold rebuilds in a row a healthy record is
+# hours old.
 number_setting AUSMT_ALERT_SYNC_MAX_H "${AUSMT_ALERT_SYNC_MAX_H:-}" 6 survey-sync
 SYNC_MAX_H="$NUMBER"
 number_setting AUSMT_ALERT_BACKUP_MAX_H "${AUSMT_ALERT_BACKUP_MAX_H:-}" 26 backup
