@@ -28,7 +28,7 @@
 #   * a full disk (uploads + builds + the DB all live under $AUSMT_DATA_DIR).
 #   * a stale / failed serve-reconcile pass (reconcile-status.json age + action), and a failed
 #     publish to the serving replica (publish=failed in the same document).
-#   * a survey repository that can no longer be fetched (last_sync_ok in the same document), which
+#   * a survey repository that cannot be fetched (last_sync_ok in the same document), which
 #     fails no unit and leaves the last build serving.
 #   * a stale or failed nightly backup (newest snapshot age + `systemctl is-failed`).
 #   * a statistics job that stops closing its days, and a front-door log pull that stops.
