@@ -213,7 +213,7 @@ def test_a_build_of_listed_files_only_passes(tmp_path):
         assert any(ln.startswith(f"PASS {label}:") for ln in r.stdout.splitlines()), (label, r.stdout)
 
 
-@pytest.mark.parametrize("name", ["new_report.json", ".hidden", "products/new_report.json", "catalogue_json"])
+@pytest.mark.parametrize("name", ["new_report.json", ".hidden", "products/new_report.json", "catalogue.js.n"])
 def test_an_unclassified_build_file_fails_by_name(tmp_path, name):
     """The refusal goes by name, so a file nobody classified is public. FAILS IF it goes unreported, is
     only a warning, or if a name is matched as a pattern rather than whole."""
