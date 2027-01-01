@@ -6,8 +6,8 @@ watermarks without a key and is retiring. The self-hosted replacement serves two
 requests, so the whole map rides our own edge, cache policy and privacy posture. These pins hold
 the serving surface:
 
-  * both box listeners serve /basemap/ from the mounted basemap volume with file_server (range
-    requests are what the renderer lives on);
+  * both listeners of the portal container (:8080 and :8081) serve /basemap/ from the mounted basemap
+    volume with file_server (range requests are what the renderer lives on);
   * the basemap files carry a daily Cache-Control (max-age=86400): they change ~yearly by a
     deliberate re-extract, so daily revalidation is generous, and the no-cache default matcher
     must EXCLUDE /basemap or every range request would revalidate;
@@ -41,7 +41,7 @@ _CADDY = shutil.which("caddy")
 
 
 def test_both_listeners_serve_basemap_with_daily_cache():
-    """FAILS IF either box vhost loses the /basemap handle, its file_server, its daily
+    """FAILS IF either listener loses the /basemap handle, its file_server, its daily
     Cache-Control, or lets the no-cache default swallow it (which would put an If-None-Match on
     every tile range request)."""
     text = _BOX.read_text(encoding="utf-8")

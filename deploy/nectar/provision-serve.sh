@@ -170,7 +170,8 @@ fi
 
 # ----- 8. the portal, then the front door ---------------------------------------------------------
 # The tags move (main, latest), so a re-run pulls first and the stack picks up the image the
-# curation host now runs. This is the serve step of every deploy, run before the curation host's.
+# curation host now runs. This is the serve step of a deploy: deploy/README.md, "Update to a new image
+# tag", says when it runs before the curation host's pass and when it waits for the publish.
 log "pulling the portal and front-door images"
 (cd "$DEPLOY" && docker compose -f compose.yaml pull portal) \
   || die "pulling the portal image failed (the GHCR images are public: check OWNER and TAG in $DEPLOY/.env)"

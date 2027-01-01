@@ -3,7 +3,7 @@ name: gateway-ci
 # The gateway (submission intake + antivirus + curator publish flow) is a first-class subsystem
 # that takes real community submissions, so a workflow must run its unit suite and ruff must not
 # exclude it. This job does both: it runs the
-# gateway unit suite and lints gateway/ on every gateway-touching push/PR, so a gateway source
+# gateway unit suite and lints gateway/ on every gateway-touching PR and push to main, so a gateway source
 # change is TESTED before it can ship inside an unrelated deploy-triggered image rebuild.
 #
 # The pytest command below covers gateway/tests AND deploy/tests. Measured on the dev box
@@ -29,7 +29,10 @@ on:
   # check lives here, the surveys repo is only the trigger.
   repository_dispatch:
     types: [ts-registers-changed]
+  # Main only: a pull request is covered by the pull_request trigger below, so a push to its branch
+  # would run the same check a second time.
   push:
+    branches: [main]
     paths:
       - "gateway/**"
       - "deploy/**"

@@ -1159,8 +1159,8 @@ systemctl list-timers ausmt-drill.timer          # confirm the next run
 A curator can ask for a restore on the Serve state page. The actions agent
 (`deploy/scripts/actions.sh`, run by `ausmt-actions.timer` as the operator) then:
 
-1. stops the gateway and drills the chosen snapshot. A failed drill ends the restore with the live
-   database untouched;
+1. stops the gateway and drills the chosen snapshot. A failed drill, or one that could not run, ends
+   the restore with the live database untouched and the gateway started again;
 2. moves the live database and its `-wal`/`-shm` sidecars into
    `gateway/state/replaced-db/<utc-ts>/`;
 3. puts a copy of the snapshot in place, with the gateway's group and a group-writable mode. The copy
@@ -1170,7 +1170,10 @@ A curator can ask for a restore on the Serve state page. The actions agent
 4. starts a new gateway container and waits up to 180 seconds for its healthcheck to pass.
 
 `gateway/state/actions-audit.log` records `ok` only if step 4 passes. Any other end is recorded as
-`failed` or `refused`, with the reason. The operator must be in group 10002 (**Ownership prep** above),
+`failed` or `refused`, with the reason. `drill FAILED` means the drill judged against the snapshot.
+`drill could not run` means it ended without judging the snapshot, for example because the scratch
+folder is full or missing, or the host has no `sqlite3`: put that right and ask for the restore again. Either way
+`journalctl -u ausmt-actions.service` shows what the drill said. The operator must be in group 10002 (**Ownership prep** above),
 and `docker compose up` must accept `--wait` and `--wait-timeout`.
 
 After a failed health check the restored database stays in place. To return to the replaced one, take

@@ -72,14 +72,16 @@ def _symlinks_work(tmp: Path) -> bool:
 _SYMLINKS = None  # resolved per-test against its own tmp_path
 
 
-def _shim(path: Path, mark: Path, *, rc: int = 0) -> None:
+def _shim(path: Path, mark: Path, *, rc: int = 0, stderr: str = "") -> None:
     """Write a recording shim that appends its argv (prefixed by an uppercase tag = the basename) to
-    `mark` and exits `rc`. The tag lets one marker file record several shims unambiguously."""
+    `mark`, prints `stderr` to its error output and exits `rc`. The tag lets one marker file record
+    several shims unambiguously."""
     tag = path.stem.upper().replace("-SHIM", "")
     path.write_text(
         "#!/bin/sh\n"
         f'echo "{tag} $*" >> "{mark.as_posix()}"\n'
-        f"exit {rc}\n",
+        + (f'echo "{stderr}" >&2\n' if stderr else "")
+        + f"exit {rc}\n",
         encoding="utf-8",
     )
     path.chmod(0o755)
@@ -133,7 +135,8 @@ def _make_tree(tmp: Path, *, builds=("20260101T000000Z", "20260202T000000Z"),
     _shim(tmp / "compose-shim.sh", mark)
     _shim(tmp / "git-shim.sh", mark)
     _shim(tmp / "backup-shim.sh", mark)
-    _shim(tmp / "drill-shim.sh", mark, rc=drill_rc)
+    _shim(tmp / "drill-shim.sh", mark, rc=drill_rc,
+          stderr="restore-drill: FAIL: integrity_check did NOT return ok" if drill_rc else "")
 
     env = dict(os.environ)
     env.update(
@@ -148,6 +151,8 @@ def _make_tree(tmp: Path, *, builds=("20260101T000000Z", "20260202T000000Z"),
         AUSMT_ACTIONS_GIT=(tmp / "git-shim.sh").as_posix(),
         AUSMT_ACTIONS_BACKUP=(tmp / "backup-shim.sh").as_posix(),
         AUSMT_ACTIONS_DRILL=(tmp / "drill-shim.sh").as_posix(),
+        # A failed drill reads as one that could not run where sqlite3 is missing, so name one that exists.
+        AUSMT_BACKUP_SQLITE=_sqlite_shim(tmp),
         AUSMT_ACTIONS_RATELIMIT_S=str(ratelimit_s),
         # Deterministic lock path under tmp so parallel test runs never collide.
         AUSMT_ACTIONS_LOCK=str(tmp / "actions.lock"),
@@ -465,6 +470,33 @@ def test_restore_of_a_good_newest_snapshot_does_not_need_the_drill_record(tmp_pa
                    for ln in audit), f"{case}: {audit}"
         assert live.read_bytes() == (newest.read_bytes() if sound else b"LIVE-DB-ORIGINAL"), case
         assert not (t["backups"] / "latest-drill.json").exists(), "the folder must have refused the record"
+
+
+@pytest.mark.parametrize("fault", ["no scratch folder", "no drill script", "no sqlite3"])
+def test_a_drill_that_could_not_run_is_not_reported_as_a_failed_drill(tmp_path, fault):
+    """A drill that ends without a verdict says nothing about the snapshot, and the audit line that the
+    workbench shows must say so. The restore still stops. The real restore-drill.sh runs here.
+
+    FAILS IF the audit line calls the drill FAILED, the operator is not told why it could not run, the
+    live DB changes, or the gateway stays down."""
+    t = _make_tree(tmp_path)
+    live = _live_db(t["state"])
+    _good_db(t["backups"] / "20260303T000000Z" / "gateway.sqlite")
+    missing = tmp_path / "missing"
+    drill = (_REPO / "deploy/scripts/restore-drill.sh").as_posix()
+    # TMPDIR is set for the drill alone, because the shell that runs actions.sh may need it too.
+    t["env"].update(AUSMT_BACKUP_SQLITE=missing.as_posix() if fault == "no sqlite3" else _sqlite_shim(tmp_path),
+                    AUSMT_ACTIONS_DRILL={"no scratch folder": f"env TMPDIR={missing.as_posix()} sh {drill}",
+                                         "no drill script": f"sh {missing.as_posix()}",
+                                         "no sqlite3": f"sh {drill}"}[fault])
+    _write_intent(t["state"], "restore", requested_by="c1", snapshot_id="20260303T000000Z")
+    r = _run(t["env"])
+    audit = [ln for ln in _audit_lines(t["state"]) if "intent=restore" in ln]
+    assert r.returncode == 1, f"{r.stderr}\n{audit}"
+    assert len(audit) == 1 and "drill could not run" in audit[0] and "drill FAILED" not in audit[0], audit
+    assert missing.as_posix() in r.stderr, r.stderr
+    assert live.read_bytes() == b"LIVE-DB-ORIGINAL"
+    assert any("up -d gateway" in m for m in _marks(t["mark"])), _marks(t["mark"])
 
 
 def test_restore_puts_the_live_db_back_when_the_swap_fails(tmp_path):

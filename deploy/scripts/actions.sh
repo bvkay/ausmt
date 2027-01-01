@@ -400,10 +400,21 @@ recipe_restore() {
   # From here on the gateway is DOWN, so EVERY exit path must start it again: it is the only
   # operations page, and it must not stay down because a restore failed.
   _gateway_stop
+  # The drill exits non-zero for a bad snapshot and for a run that never judged it, and either one stops
+  # the restore. Its FAIL line tells them apart, except that a missing sqlite3 also prints one.
   # shellcheck disable=SC2086 -- DRILL_CMD may be a multi-word override.
-  if ! $DRILL_CMD "$_snap" >/dev/null 2>&1; then
-    RESTORE_OUTCOME="refused: drill FAILED — live DB untouched"
-    printf 'actions: restore ABORTED — the snapshot failed the restore drill; the live DB was NOT touched.\n' >&2
+  if ! _drill_said=$($DRILL_CMD "$_snap" 2>&1 >/dev/null); then
+    printf '%s\n' "$_drill_said" >&2
+    _sqlite=${AUSMT_BACKUP_SQLITE:-sqlite3}
+    command -v "${_sqlite%% *}" >/dev/null 2>&1 || _drill_said="no sqlite3"
+    case "$_drill_said" in
+      *"restore-drill: FAIL:"*)
+        RESTORE_OUTCOME="refused: drill FAILED; live DB untouched"
+        printf 'actions: restore ABORTED: the snapshot failed the restore drill; the live DB was NOT touched.\n' >&2 ;;
+      *)
+        RESTORE_OUTCOME="failed: drill could not run, so the snapshot was not judged; live DB untouched"
+        printf 'actions: restore ABORTED: the restore drill could not run; the live DB was NOT touched.\n' >&2 ;;
+    esac
     _gateway_start
     return 1
   fi
