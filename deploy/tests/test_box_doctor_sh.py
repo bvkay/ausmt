@@ -43,6 +43,8 @@ case "$url" in
   *"/gateway/curator/queue") echo "${CURATOR_CODE:-404}" ;;
   *"/gateway/healthz") echo "${HEALTHZ_CODE:-200}" ;;
   *"/data/ts_access.json") printf '%s' "${TSACCESS_BODY-}" ;;
+  *":8445/data/${OPERATOR_OPEN:-none}") echo "${OPEN_CODE:-200}" ;;
+  *":8445/data/base_ids.json"|*":8445/data/build_report.json"|*"/qc_report.json"|*"/survey_digests.json") echo 404 ;;
   *) echo 200 ;;
 esac
 """
@@ -162,6 +164,75 @@ def test_wall_breach_curator_served_fails(tmp_path):
     assert any("WALL 2 BREACH" in ln and ln.startswith("FAIL") for ln in r.stdout.splitlines()), (
         f"a served curator path must FAIL as a wall breach:\n{r.stdout}")
     assert r.returncode != 0, "a wall breach must make the doctor exit non-zero"
+
+
+_SERVED_FILES = _REPO / "deploy" / "served-files.txt"
+
+
+def _listed() -> list[tuple[str, str]]:
+    return [tuple(ln.split(" ", 1)) for ln in _SERVED_FILES.read_text(encoding="utf-8").splitlines()
+            if ln and not ln.startswith("#")]
+
+
+def _write_listed_files(data: Path) -> Path:
+    """Every file the list names, in the current build, with a file below products/ that no top-level
+    list should have to name."""
+    cur = data / "site-data" / "current"
+    for _cls, name in _listed():
+        (cur / name).parent.mkdir(exist_ok=True)
+        if name != "build.json":
+            (cur / name).write_text("{}", encoding="utf-8")
+    (cur / "products" / "demo").mkdir()
+    (cur / "products" / "demo" / "survey-metadata.json").write_text("{}", encoding="utf-8")
+    return cur
+
+
+def test_operator_files_open_on_the_public_listener_fail(tmp_path):
+    """Each operator-only file of the list is asked for, and anything but a 404 fails the run by name.
+    FAILS IF one of them can be served, or go unanswered, while the doctor is green."""
+    data = _make_tree(tmp_path)
+    operator = [name for cls, name in _listed() if cls == "operator"]
+    assert len(operator) == 5
+    for i, name in enumerate(operator):
+        for code in ("200", "000"):
+            (root := tmp_path / f"{i}-{code}").mkdir()
+            r = _run(_env(root, data, OPERATOR_OPEN=name, OPEN_CODE=code))
+            assert any(ln.startswith("FAIL operator-files:") and f"/data/{name} -> {code}" in ln
+                       for ln in r.stdout.splitlines()), (name, code, r.stdout)
+            assert r.returncode != 0
+
+
+def test_a_build_of_listed_files_only_passes(tmp_path):
+    """A build that holds every listed file is healthy. FAILS IF the doctor reds a box over a file the
+    build writes today, or over a file in a survey folder."""
+    data = _make_tree(tmp_path)
+    _write_listed_files(data)
+    r = _run(_env(tmp_path, data))
+    assert r.returncode == 0, r.stdout
+    for label in ("operator-files", "build-files"):
+        assert any(ln.startswith(f"PASS {label}:") for ln in r.stdout.splitlines()), (label, r.stdout)
+
+
+@pytest.mark.parametrize("name", ["new_report.json", ".hidden", "products/new_report.json", "catalogue_json"])
+def test_an_unclassified_build_file_fails_by_name(tmp_path, name):
+    """The refusal goes by name, so a file nobody classified is public. FAILS IF it goes unreported, is
+    only a warning, or if a name is matched as a pattern rather than whole."""
+    data = _make_tree(tmp_path)
+    cur = _write_listed_files(data)
+    (cur / name).write_text("{}", encoding="utf-8")
+    r = _run(_env(tmp_path, data))
+    line = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL build-files:")]
+    assert line and f" {name} " in line[0], r.stdout
+    assert "catalogue.json" not in line[0], line[0]
+    assert r.returncode != 0
+
+
+def test_a_missing_class_list_fails(tmp_path):
+    """No list, no check. FAILS IF a doctor that cannot read the list reports the build as classified."""
+    data = _make_tree(tmp_path)
+    r = _run(_env(tmp_path, data, AUSMT_DOCTOR_SERVED_FILES=str(tmp_path / "none.txt")))
+    for label in ("operator-files", "build-files"):
+        assert any(ln.startswith(f"FAIL {label}:") for ln in r.stdout.splitlines()), (label, r.stdout)
 
 
 def test_served_behind_head_warns(tmp_path):

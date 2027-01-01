@@ -50,6 +50,8 @@ for a in "$@"; do url="$a"; done
 case "$url" in
   *":8443/") echo "${PORTAL_CODE:-200}" ;;
   *":8445/gateway/curator/queue") echo "${CURATOR_CODE:-404}" ;;
+  *":8445/data/build_report.json") echo "${READER_REPORT_CODE:-404}" ;;
+  "https://"*"/data/build_report.json") echo "${PUBLIC_REPORT_CODE:-404}" ;;
   *"/gateway/healthz") echo "${HEALTHZ_CODE:-200}" ;;
   *":8445/") echo "${READER_CODE:-200}" ;;
   *) echo 200 ;;
@@ -243,6 +245,30 @@ def test_an_open_public_wall_fails(tmp_path):
     r = _run(_env(tmp_path, data, CURATOR_CODE="200"))
     assert r.returncode != 0
     assert any("WALL 2 BREACH" in ln for ln in _lines(r, "FAIL")), r.stdout
+
+
+def test_a_served_build_report_fails(tmp_path):
+    """The build report is an operator-only file. It is asked for at the reader listener and at the
+    public address, and anything but a 404 fails the run. FAILS IF either leg is missing, or an answer
+    that is not a refusal passes."""
+    data = _tree(tmp_path)
+    for var in ("READER_REPORT_CODE", "PUBLIC_REPORT_CODE"):
+        for code in ("200", "000", "502"):
+            (root := tmp_path / f"{var}-{code}").mkdir()
+            r = _run(_env(root, data, **{var: code}))
+            assert r.returncode != 0, (var, code)
+            fails = _lines(r, "FAIL")
+            assert len(fails) == 1 and f"/data/build_report.json -> {code}" in fails[0], (var, r.stdout)
+
+
+def test_the_build_report_is_asked_for_at_the_public_name(tmp_path):
+    data = _tree(tmp_path)
+    env = _env(tmp_path, data)
+    r = _run(env)
+    assert len([ln for ln in _lines(r, "PASS") if "/data/build_report.json" in ln]) == 2, r.stdout
+    calls = Path(env["CURL_LOG"]).read_text(encoding="utf-8").splitlines()
+    assert any("--resolve ausmt.auscope.org.au:443:127.0.0.1" in ln
+               and ln.endswith("https://ausmt.auscope.org.au/data/build_report.json") for ln in calls), calls
 
 
 def test_a_silent_loopback_listener_fails(tmp_path):
