@@ -75,10 +75,9 @@ file of a build is served on both.
 top level and directly in `products/`. The refusal goes by name, so a file the list does not hold is
 public. A change that makes the build write a new file there adds its line in the same change, and an
 operator-only file also goes in the `@operatorOnly` rule of `deploy/docker/caddy/Caddyfile`.
-`deploy/tests/test_operator_files.py` fails when the builder, the list and the rule disagree. A pull
-request that changes only the builder does not start the workflow that runs this test, so run it yourself
-with such a change. `make doctor` on the box fails when the current build holds a file the list does not
-name.
+`deploy/tests/test_operator_files.py` fails when the builder, the list and the rule disagree, and a pull
+request that changes the builder runs it. `make doctor` on the box fails when the current build holds a
+file the list does not name.
 
 ## `catalogue.json`: one array per station, `r[0..15]`
 

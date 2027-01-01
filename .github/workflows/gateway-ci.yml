@@ -49,6 +49,9 @@ on:
       - "docs/docs/reference/mtcat-schema.md"
       - "docs/docs/reference/survey-yaml.md"
       - "engine/extract/_pages.py"
+      # deploy/tests/test_operator_files.py reads the builder for the files a build writes, so a
+      # change that makes the build write a new file runs that test in its own pull request.
+      - "engine/extract/build_portal.py"
       - ".github/workflows/gateway-ci.yml"
   pull_request:
     paths:
@@ -67,6 +70,9 @@ on:
       - "docs/docs/reference/mtcat-schema.md"
       - "docs/docs/reference/survey-yaml.md"
       - "engine/extract/_pages.py"
+      # deploy/tests/test_operator_files.py reads the builder for the files a build writes, so a
+      # change that makes the build write a new file runs that test in its own pull request.
+      - "engine/extract/build_portal.py"
       - ".github/workflows/gateway-ci.yml"
 
 concurrency:

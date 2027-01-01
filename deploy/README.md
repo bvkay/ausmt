@@ -746,9 +746,8 @@ publish. What to do:
 2. Add its line to `deploy/served-files.txt`. For an `operator` file also add `/<name>` and `/<name>/*` to
    the `@operatorOnly` rule of the `:8081` block in `deploy/docker/caddy/Caddyfile`, and the name to
    `deploy/tests/test_operator_files.py`. This belongs in the same change that makes the build write the
-   file. `test_operator_files.py` fails without it, but a pull request that changes only
-   `engine/extract/build_portal.py` does not start the workflow that runs it, so run it yourself:
-   `python -m pytest -q deploy/tests/test_operator_files.py` from the repository root.
+   file. `test_operator_files.py` fails without it, and a pull request that changes
+   `engine/extract/build_portal.py` runs it.
 3. For an `operator` file, deploy the new portal image on ausmt-serve first ("Update to a new image tag",
    above), then on the box. The rule needs no rebuild. Until then the file is served wherever a build that
    holds it is current.
