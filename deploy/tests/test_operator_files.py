@@ -145,10 +145,10 @@ def test_the_rule_and_the_list_name_the_same_files():
 
 
 def test_the_list_holds_exactly_the_files_the_build_writes():
-    """Every write of build_portal.py to the top of the build or of products/ has the form
-    (<folder> / "<name>").write_..., read here from the source. FAILS IF the build writes a file
-    that nobody has classified, or the list names one that the build does not write."""
+    """Reads the source for every dotted name joined to one of the folder variables `out`, `prod` and
+    `_pdir`, whatever is done with the path, and for a name without a dot that is written directly. FAILS
+    IF one is not classified, or the list names one the build does not write. A computed name, a folder
+    held in another variable and a write in another module are not seen: the box doctor catches those."""
     src = _BUILDER.read_text(encoding="utf-8")
-    written = {("" if folder == "out" else "products/") + name for folder, name in
-               re.findall(r'\((out|prod|_pdir) / "([^"/]+)"\)\.write_(?:text|bytes)\(', src)}
-    assert set(_classes()) == written
+    named = re.findall(r'\b(out|prod|_pdir) / "([^"/]+\.[^"/]+|[^"/]+(?="\)\.write_))"', src)
+    assert set(_classes()) == {("" if folder == "out" else "products/") + name for folder, name in named}
