@@ -1,0 +1,35 @@
+# The class of every file a build writes at its top level and directly in products/: an "operator" file
+# is refused on the public listener and served on the private one, a "public" file is served on both.
+# deploy/scripts/doctor-box.sh fails on a file that is not listed, and an operator line also needs its
+# path in the @operatorOnly rule of deploy/docker/caddy/Caddyfile.
+
+operator base_ids.json
+operator build_report.json
+operator qc_report.json
+operator products/qc_report.json
+operator products/survey_digests.json
+
+public ausmt-station.schema.json
+public ausmt-survey-metadata.schema.json
+public build.json
+public build_provenance.json
+public catalogue.json
+public collections.json
+public coord_policy.json
+public feed.xml
+public manifest.json
+public mtcat.json
+public mtcat.schema.json
+public sci.json
+public sitemap.xml
+public stations.geojson
+public surveys.json
+public tf.json
+public ts_access.json
+public products/catalogue.json
+public products/coord_policy.json
+public products/manifest.json
+public products/mtcat.json
+public products/stations.geojson
+public products/surveys.json
+public products/ts_access.json
