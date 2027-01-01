@@ -20,7 +20,8 @@ internet ──▶ VPS front door (public TLS, masked log) ──tailnet(WireGua
 ```
 
 Two independent walls keep the curator/admin workbench private while the public submission subset is
-served. Both walls are allowlists of the SAME subset (the reader, `/data`, `GET /add-survey.html`, and
+served. Both walls are allowlists of the SAME subset (the reader, `/data` less the operator-only files
+of `deploy/served-files.txt`, which wall 2 refuses, `GET /add-survey.html`, and
 the four public gateway routes `POST /gateway/submit`, `POST /gateway/request-key`,
 `GET /gateway/healthz`, `GET /gateway/status/*`): (1) the front door allows only that subset and refuses
 every other `/gateway` path; (2) the box `:8081` listener proxies only the four public gateway routes to
@@ -372,6 +373,7 @@ curl -sSI http://ausmt.auscope.org.au/  | grep -i location  # expect a 301/308 t
 ```sh
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/                      # 200
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/catalogue.json   # 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/build_report.json   # 404 (operator-only)
 curl -s https://ausmt.auscope.org.au/data/catalogue.json | grep -i capricorn     # re-confirm the fix serves publicly
 ```
 
@@ -630,7 +632,9 @@ make -C deploy doctor                 # portal profile
 make -C deploy doctor PROFILE=gateway  # also checks the gateway container + healthz
 ```
 Covers: containers up for the active profile; gateway healthz (gateway profile); the box reader wall on
-loopback `:8445` serves the public subset (200) and refuses the curator workbench (404); surveys-live is a
+loopback `:8445` serves the public subset (200) and refuses the curator workbench (404); the same listener
+refuses every operator-only file, and the current build holds no file that `deploy/served-files.txt` does
+not classify (`deploy/README.md`, "The doctor names an unclassified file"); surveys-live is a
 clean git checkout, group-writable, with a default group ACL (the recurring perms trap); the
 serve-reconcile timer is installed, enabled, and has a recent last-run (its absence is a live suspect when
 a publish did not get served); disk headroom; the served build's `source_commit` versus surveys-live

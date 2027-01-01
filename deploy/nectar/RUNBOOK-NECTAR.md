@@ -608,6 +608,13 @@ a fresh certificate.
   `docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/<OWNER>/ausmt-portal:<TAG>`.
   A serve host whose portal image is older than the box's serves new builds through an old SPA and
   an old wall 2.
+- **Operator-only files:** the build report and four other files of a build are refused on the public
+  listener by path, so the rule covers every build already in `builds/`, a rollback included. The files
+  are still on this host's disk. `sudo ausmt-doctor-serve` asks the reader listener and the public
+  address for `/data/build_report.json` and FAILs unless both answer 404. On a FAIL, re-run provisioning
+  to bring the portal image up to the checkout. The box's `make doctor` checks all five, and names any
+  file of the current build that nobody has classified (`deploy/README.md`, "The doctor names an
+  unclassified file").
 - **Host upgrades:** unattended upgrades apply security updates; a kernel update needs a reboot you
   schedule. The volume mounts by label (`nofail`), and Docker starts only after it is mounted and
   after `tailscaled` (the drop-in of step 8), so the containers come back with the tree under them and

@@ -728,6 +728,33 @@ freshness, plus the two kernel-side legs no user-space measure can see) and ping
 dead-man monitor that emails the curator. Install it; then the manual
 loop is a backstop, not the only line of defence.
 
+### The doctor names an unclassified file
+
+`make doctor` on the box compares the files at the top of the current build, and directly in its
+`products/`, with `deploy/served-files.txt`, which calls each one `operator` or `public`. A file it does
+not hold is a FAIL:
+
+```
+FAIL build-files: not listed in <checkout>/deploy/served-files.txt, so PUBLIC whatever they hold: <name> (classify each one: ...)
+```
+
+The public listener refuses operator-only files by name, so an unlisted file is public from the next
+publish. What to do:
+
+1. Read the file and decide. It is `public` only when it holds nothing about a withheld station and no
+   working detail of the build. If in doubt, call it `operator`.
+2. Add its line to `deploy/served-files.txt`. For an `operator` file also add `/<name>` and `/<name>/*` to
+   the `@operatorOnly` rule of the `:8081` block in `deploy/docker/caddy/Caddyfile`, and the name to
+   `deploy/tests/test_operator_files.py`. This belongs in the same change that makes the build write the
+   file; `test_operator_files.py` fails without it.
+3. For an `operator` file, deploy the new portal image on ausmt-serve first ("Update to a new image tag",
+   above), then on the box. The rule needs no rebuild. Until then the file is served wherever a build that
+   holds it is current.
+
+`FAIL operator-files` is the other half: the public listener did not refuse a listed operator-only file.
+The usual cause is a portal image older than the checkout, so pull it and recreate the container. The
+serve doctor reports the same fault on its `wall` lines.
+
 ### Alerting
 
 Compose healthchecks and the reconcile/backup timers all *detect* problems, but nothing on the box
@@ -1752,6 +1779,10 @@ Survey page (`GET /add-survey.html`), and the four public gateway routes (`POST 
 wall 2 is the box `:8081` listener behind the port-scoped tailnet ACL. When the subset changes you
 redeploy **both** by hand (either order); a change to one wall alone is not enough.
 
+Five files of a build are operator-only and are not public: the build report, both copies of the QC
+report, the survey digests and the base ids. Wall 2 alone refuses them, by path, whatever build is
+current: the front door passes `/data` through to it. The names are in `deploy/served-files.txt`.
+
 **1. Box reader listener (`:8081`).** The wall lives in the portal image's Caddyfile, so a reload means
 rebuild the portal image and recreate the container (the same operation as C47 RUNBOOK step 1):
 
@@ -1765,6 +1796,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/                
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/add-survey.html           # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/gateway/healthz           # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/gateway/curator/queue     # 404 (walled)
+curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8445/data/build_report.json     # 404 (operator-only)
 ```
 
 The `200`s on the public routes with a `404` on `/gateway/curator/*` are wall 2 proving itself: it
@@ -1784,6 +1816,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/add-surve
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/healthz            # 200 (public)
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/submit             # 404 (GET is the wrong verb)
 curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/gateway/curator/queue      # 404 (walled)
+curl -sS -o /dev/null -w '%{http_code}\n' https://ausmt.auscope.org.au/data/build_report.json      # 404 (operator-only)
 # legacy redirect (only when AUSMT_LEGACY_REDIRECT_NAME is set): permanent, path + query preserved
 curl -sSI 'https://ausmt.au/data/mtcat.schema.json?v=1.2' | grep -iE '^(HTTP|location)'
 #   expect: HTTP/2 301  and  location: https://ausmt.auscope.org.au/data/mtcat.schema.json?v=1.2

@@ -47,8 +47,9 @@ its row shape (`url`, `size`, `sha256`, `format`, `tier`, `license`) and nothing
 | Stations GeoJSON | `/data/stations.geojson`, a GIS export (RFC 7946) | [stations.geojson](../interoperability/api-reference.md#stationsgeojson) |
 | Releases tier | `/data/releases/releases.json`, `/data/releases/<tag>/` | [Releases tier](releases.md) |
 
-Everything else under `/data` is portal-internal or operator-only: served because the site needs it,
-with no contract and no stability promise, and documented only in the Developer section.
+Everything else the public site serves under `/data` is portal-internal: served because the site needs
+it, with no contract and no stability promise, and documented only in the Developer section. The
+operator-only files of a build are not served on the public site.
 
 ## Source documents
 

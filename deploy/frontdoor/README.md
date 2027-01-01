@@ -84,7 +84,8 @@ workbench) on one port (`:8080`). The tailnet ACL is port-granular, so the C47 b
 dedicated `:8081` listener that the VPS reaches on its own tailnet port. That listener is an
 **independent allowlist of the same public subset**: it proxies only the four public gateway routes to
 the gateway container and serves the reader plus the Add Survey page, refusing every other `/gateway`
-path itself. So even if the front-door config were mis-scoped, the ACL cannot reach the `:8080`
+path itself, and the operator-only files of a build (`deploy/served-files.txt`), which the front door
+does not know about. So even if the front-door config were mis-scoped, the ACL cannot reach the `:8080`
 workbench port, and the `:8081` listener has no route to the workbench either. The two walls are each an
 allowlist of the same subset: the front door (wall 1) and the `:8081` listener behind the port-scoped
 ACL (wall 2). A breach needs both to widen at once.
