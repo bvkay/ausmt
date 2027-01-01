@@ -825,10 +825,17 @@ failed fetch is a network blip, and the site keeps serving the last build. What 
 - after 6 hours without a good sync: the alert goes red with `survey-sync: the last good sync was at ...`
   and stays red until a sync works.
 
-`no good sync has ever been recorded` means that no fetch has worked since the box began to record them.
-`cannot be read` or `is stamped in the future` means that the age is unknown: check the clock
-(`timedatectl`) and the access to `gateway/state/`. A failed sync does not clear either line: after a
-damaged status file it records `"last_sync_ok": "unknown"`, and the alert stays red until a sync works.
+`no good sync has ever been recorded` means that no fetch has worked since the box began to record them, or
+since the status file was lost. `cannot be read` or `is stamped in the future` means that the age is unknown:
+check the clock (`timedatectl`) and the access to `gateway/state/`.
+
+A failed sync does not clear the line of a **damaged** status file: it records `"last_sync_ok": "unknown"`,
+and the alert stays red until a sync works. A **missing** status file is different. The alert is red with
+`cannot be read (FileNotFoundError)`, and the next pass writes a new file even if its sync failed. That file
+holds no good sync, so the alert can turn **green while the sync is still broken**. It goes red again 6 hours
+after the alert first found a file with no good sync. That moment is kept in `gateway/state/sync-watch.json`
+and never moves, so a box that already has an old one goes red at once. After a lost file or a restore, do
+not trust the green: check that `last_sync_ok` holds a time (step 3).
 
 1. Read what git said: `journalctl -u ausmt-reconcile.service -n 40 --no-pager`. `Authentication failed`,
    `could not read Username`, `Repository not found` or `Permission denied (publickey)` mean the token or

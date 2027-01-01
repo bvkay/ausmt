@@ -282,6 +282,34 @@ def test_a_host_that_never_syncs_goes_red_and_stays_red(tmp_path, record):
         assert watch.read_text(encoding="utf-8") == started
 
 
+@pytest.mark.parametrize("old_watch", [False, True])
+def test_a_lost_status_file_gets_one_grace_after_a_failed_pass(tmp_path, old_watch):
+    """Both scripts, from a missing file to a failed pass, as the runbook tells it. FAILS IF the grace
+    that the new file earns has no end, or is given again where an old watch file is there."""
+    (tmp_path / "repo").mkdir()
+    repo = rec._make_tree(tmp_path / "repo", source_commit="deadbeef")
+    _break_remote(repo)
+    tree = _alert_tree(tmp_path / "host")
+    (tree["state"] / _STATUS).unlink()
+    watch = tree["state"] / _WATCH
+    started = json.dumps({"first_missing": alert._ago(hours=6, minutes=10)})
+    if old_watch:
+        watch.write_text(started, encoding="utf-8")
+    _assert_red(tree, alert._run(tree), f"{_STATUS} cannot be read (FileNotFoundError)")
+    assert watch.exists() == old_watch, "a missing file starts no grace"
+
+    def after_a_failed_pass() -> subprocess.CompletedProcess:
+        assert rec._run(repo).returncode == 0
+        assert rec._status(repo)["action"] == "sync_failed"
+        _judge(tree, **rec._status(repo))
+        return alert._run(tree)
+
+    if not old_watch:
+        alert._assert_all_ok(tree, after_a_failed_pass())
+        watch.write_text(started, encoding="utf-8")
+    alert._assert_fail_ping(tree, after_a_failed_pass(), "survey-sync: no good sync has ever been recorded")
+
+
 def test_a_grace_that_cannot_be_kept_is_not_ok(tmp_path):
     """FAILS IF a damaged watch file, or one that cannot be written, reads as a fresh grace."""
     tree = _alert_tree(tmp_path / "damaged")
